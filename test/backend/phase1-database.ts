@@ -8,7 +8,7 @@ import { liveStateSQL } from '../../backends/worker/src/lib/db/sql/live-state';
 import { dailySyncSQL } from '../../backends/worker/src/lib/db/sql/daily-sync';
 import { monitorSQL } from '../../backends/worker/src/lib/db/sql/monitors';
 import { monitorTagWrites } from '../../backends/worker/src/lib/group/tags';
-import { loadLiveFresh, loadPushHeartbeats, loadUptime, upsertDay } from '../../backends/worker/src/lib/monitor/store';
+import { invalidateConfig, loadLiveFresh, loadPushHeartbeats, loadUptime, upsertDay } from '../../backends/worker/src/lib/monitor/store';
 import { writeSettings, readAll, resetSettingsCache, SettingsConflict } from '../../backends/worker/src/lib/settings/store';
 import { runMonitorCheck, runClaimedTick } from '../../backends/worker/src/lib/jobs/tick';
 import { ExternalRequestBudget } from '../../backends/worker/src/lib/http/request-budget';
@@ -166,6 +166,9 @@ export async function testPhase1Database(db: DBAdapter, env: Env): Promise<void>
     finish.release();
     try { assert.equal((await checking).status, 'superseded'); } finally { globalThis.fetch = originalFetch; }
     assert.equal((await loadLiveFresh(env))[monitorId].msg, 'newer probe');
+    const pushMonitorId = crypto.randomUUID();
+    await db.execute(monitorSQL.d1.insert, [pushMonitorId, 'Phase 1 Push', 'push', '', 'GET', '200-299', null, 60, 1000, 14, 0, 0, 0, '{}', 'push-token', null, 1, null, now, now]);
+    invalidateConfig();
     const broken = { ...env, DB: new Proxy(env.DB, { get(target, key) {
       if (key !== 'prepare') return Reflect.get(target, key, target);
       return (sql: string) => { if (sql.includes('push_heartbeats')) throw new Error('push query unavailable'); return target.prepare(sql); };

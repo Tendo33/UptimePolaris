@@ -6,17 +6,49 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: go-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  dependency-audit:
+    name: Dependency security audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Audit production dependencies (hard gate on high/critical)
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm --prefix frontend audit --omit=dev --audit-level=high
+          npm --prefix backends/worker audit --omit=dev --audit-level=high
+      - name: Report full dependency audit (informational)
+        run: |
+          echo "=== Root full audit ==="
+          npm audit || true
+          echo "=== Frontend full audit ==="
+          npm --prefix frontend audit || true
+          echo "=== Worker full audit ==="
+          npm --prefix backends/worker audit || true
+
   release:
+    needs: [ci, dependency-audit]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: write
+      packages: write
     steps:
       # Tags and the previous release commit are needed to scope the notes.
       # 生成说明需要 tag 和上一个发布提交，因此取完整历史。
