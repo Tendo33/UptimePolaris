@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Miniflare } from 'miniflare';
 import { api } from '../../backends/worker/src/api';
-import { loadPresentation, savePresentation } from '../../backends/worker/src/lib/presentation/store';
+import { invalidatePresentationCache, loadPresentation, savePresentation } from '../../backends/worker/src/lib/presentation/store';
 import { AiStore } from '../../backends/worker/src/lib/ai/store';
 import { runTick } from '../../backends/worker/src/lib/jobs/tick';
 import { runAiTick, archiveAiDays } from '../../backends/worker/src/lib/ai/runtime';
@@ -22,6 +22,7 @@ import { aiNextCheckAt } from '../../shared/ai-runtime';
 import { aiChecksApiScenario } from './checks-api.test';
 
 export async function runtimeScenario(env: Env, db: DBAdapter) {
+ invalidatePresentationCache(env);
  const feature=await loadPresentation(env);await savePresentation(env,{...feature.config,aiEnabled:true},feature.revision);
   const fetchBeforeHeaders=globalThis.fetch;
   try {
@@ -136,10 +137,12 @@ export async function runtimeScenario(env: Env, db: DBAdapter) {
     assert.equal((await request('GET',`/api/public/ai/models/${concurrent.id}/history`,undefined,false)).status,404);
     const presentation=defaultPresentation();presentation.aiEnabled=true;presentation.agentEnabled=true;presentation.domains=[{hostname:'fixture.test',page:'agent'}];
     await db.execute(sql('INSERT INTO presentation_state(config_json,revision,id,updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,revision=excluded.revision'),[JSON.stringify(presentation),crypto.randomUUID(),'main',clock]);
+    invalidatePresentationCache(env);
     assert.equal((await request('GET','/api/public/ai/models',undefined,false)).status,404);
     assert.equal((await request('GET','/api/public/ai/models?preview=monitor',undefined,false)).status,401);
     assert.equal((await request('GET','/api/public/ai/models?preview=monitor&pageId=default')).status,200);
     await db.execute(sql('UPDATE presentation_state SET config_json=?,revision=? WHERE id=?'),[JSON.stringify({...defaultPresentation(),aiEnabled:true}),crypto.randomUUID(),'main']);
+    invalidatePresentationCache(env);
     const validRuntime=await store.runtime();await db.execute(sql('UPDATE ai_runtime SET json=? WHERE id=1'),['{broken']);
     assert.equal((await request('GET','/api/public/ai/models',undefined,false)).status,503);
     await db.execute(sql('UPDATE ai_runtime SET json=? WHERE id=1'),[JSON.stringify(validRuntime.state)]);

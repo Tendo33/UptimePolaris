@@ -35,7 +35,7 @@ const worker = await build({
   stdin: { contents: `import { api } from './backends/worker/src/api'; export default { fetch: (req, env, ctx) => api.fetch(req, env, ctx) };`, resolveDir: process.cwd() },
   bundle: true, write: false, format: 'esm', target: 'es2022', logLevel: 'error',
   plugins: [{ name: 'test-transports', setup(b) {
-    b.onResolve({ filter: /^cloudflare:sockets$|^postgres$/ }, args => ({ path: args.path, namespace: 'fixture' }));
+    b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); b.onResolve({ filter: /^cloudflare:sockets$|^postgres$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'postgres'
       ? `export default function postgres() { throw new Error('unexpected PostgreSQL connection'); }`
       : `export function connect() { throw new Error('unexpected socket probe'); }` }));

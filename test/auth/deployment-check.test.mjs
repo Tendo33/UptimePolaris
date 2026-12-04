@@ -13,7 +13,7 @@ const bundled = await build({
   platform: 'neutral',
   target: 'es2022',
   write: false,
-  external: ['cloudflare:sockets'],
+  external: ['cloudflare:sockets', 'cloudflare:workers'],
   logLevel: 'error',
   plugins: [{
     name: 'stub-postgres',
@@ -209,7 +209,7 @@ const pgOnly = await build({
   platform: 'neutral',
   target: 'es2022',
   write: false,
-  external: ['cloudflare:sockets'],
+  external: ['cloudflare:sockets', 'cloudflare:workers'],
   plugins: [{ name: 'unused-postgres', setup(builder) {
     builder.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres', namespace: 'stub' }));
     builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: "export default function postgres() { throw new Error('unexpected connection'); }" }));

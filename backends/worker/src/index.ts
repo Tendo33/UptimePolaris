@@ -19,6 +19,7 @@ import { brandIconSvg } from './lib/brand';
 import { consumeCheckQueue } from './lib/queue/consumer';
 import { queueRouting } from './lib/queue/control';
 import { publicCacheKey } from './lib/public/cache';
+import { readPublicStatusSnapshot } from './lib/public/r2-snapshot';
 
 declare global {
   namespace Cloudflare {
@@ -111,6 +112,10 @@ async function handleDatabaseRequest(request: Request, env: Env, ctx: ExecutionC
 
 /** 在请求数据库作用域内处理初始化和结构检查，再进入页面或 API 路由。 / Handle setup and schema checks in the request database scope before page or API routing. */
 async function handleWorkerFetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (env.THEMES && request.method === 'GET' && new URL(request.url).pathname === '/api/public/status.json') {
+    const snapshot = await readPublicStatusSnapshot(env, { ifNoneMatch: request.headers.get('if-none-match') });
+    if (snapshot) return snapshot;
+  }
   let response: Response;
   try {
     response = await withDBScope(env, async (scopedEnv, scopedCtx) => {
@@ -155,13 +160,13 @@ export default {
             if (!databaseConfigured(scopedEnv)) return;
             await requireReadyDatabase(scopedEnv);
             const now = Math.floor(Date.now() / 1000);
-            let result = await runTick(scopedEnv, now);
+            let result = await runTick(scopedEnv, now, { ctx });
             let queueEnabled=false;
-            if(scopedEnv.CHECK_QUEUE)try{queueEnabled=await queueRouting(scopedEnv);}catch{}
+            if(scopedEnv.CHECK_QUEUE)try{queueEnabled=await queueRouting(scopedEnv);}catch(error){console.warn(JSON.stringify({event:'queue_control_unavailable',err:String(error)}));}
             const waitUntil=Math.floor(now/60)*60+50;
             while(queueEnabled&&result.status==='skipped'&&result.reason==='leased'&&Date.now()/1000<waitUntil){
               await new Promise(resolve=>setTimeout(resolve,2000));
-              result=await runTick(scopedEnv,Math.floor(Date.now()/1000));
+              result=await runTick(scopedEnv,Math.floor(Date.now()/1000),{ctx});
             }
             /** The tick lease serializes minutes, so the daily sync runs at most once. / tick 租约保证每分钟只有一个实例，每日同步不会重复。 */
             if (result.status === 'completed') {

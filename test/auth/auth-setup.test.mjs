@@ -24,7 +24,7 @@ const built = await build({
   stdin: { contents: harness, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, format: 'esm', write: false, target: 'es2022',
   plugins: [{ name: 'unused-adapter-stubs', setup(builder) {
-    builder.onResolve({ filter: /^(cloudflare:sockets|postgres)$/ }, () => ({ path: 'adapter', namespace: 'fixture' }));
+    builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); builder.onResolve({ filter: /^(cloudflare:sockets|postgres)$/ }, () => ({ path: 'adapter', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export const connect = () => { throw new Error("unused"); }; export default connect;' }));
   } }],
 });

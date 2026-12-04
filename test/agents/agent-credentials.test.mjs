@@ -15,7 +15,7 @@ const bundled = await build({
   platform: 'neutral',
   target: 'es2022',
   write: false,
-  external: ['cloudflare:sockets'],
+  external: ['cloudflare:sockets', 'cloudflare:workers'],
   logLevel: 'error',
   plugins: [{
     name: 'stub-postgres',

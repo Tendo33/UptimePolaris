@@ -17,7 +17,7 @@ export default { async fetch(request, env) {
 const bundle = await build({
   stdin: { contents: source, resolveDir: process.cwd(), sourcefile: 'maintenance-gate.ts' },
   bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
-  external: ['cloudflare:sockets'], logLevel: 'error',
+  external: ['cloudflare:sockets', 'cloudflare:workers'], logLevel: 'error',
   plugins: [{ name: 'pg', setup(builder) {
     builder.onResolve({ filter: /^postgres$/ }, () => ({ path: 'pg', namespace: 'stub' }));
     builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default function() {}' }));

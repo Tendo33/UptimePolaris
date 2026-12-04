@@ -20,7 +20,7 @@ export default { async fetch(request, env, ctx) {
 } };
 `;
 const bundle = await build({ stdin: { contents: harness, resolveDir: process.cwd(), loader: 'ts' }, bundle: true,
-  write: false, format: 'esm', platform: 'neutral', target: 'es2022', external: ['cloudflare:sockets'], logLevel: 'error',
+  write: false, format: 'esm', platform: 'neutral', target: 'es2022', external: ['cloudflare:sockets', 'cloudflare:workers'], logLevel: 'error',
   plugins: [{ name: 'unused-postgres', setup(b) {
     b.onResolve({filter:/^postgres$/}, () => ({path:'postgres', namespace:'stub'}));
     b.onLoad({filter:/.*/,namespace:'stub'}, () => ({contents:'export default function postgres(){throw new Error("unused postgres")}'}));
@@ -83,6 +83,8 @@ try {
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM agent_probe_jobs').first()).n,2);
   const migration=migrationPlan().find(f=>f.name==='0062_agent_probe_capabilities.sql');
   await db.batch(migration.statements.map(sql=>db.prepare(sql)));
+  const indexMigration=migrationPlan().find(f=>f.name==='0065_d1_read_indexes.sql');
+  await db.batch(indexMigration.statements.map(sql=>db.prepare(sql)));
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM agent_probe_jobs').first()).n,2);
   for (const agent of agents) {
     const detail=await request(`/api/admin/agents/${agent.id}/detail`);assert.equal(detail.status,200);assert.equal(detail.body.probe_targets.length,1);

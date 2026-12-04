@@ -50,7 +50,7 @@ export default { async fetch(request, env) {
 `;
 const bundle = await build({
   stdin: { contents: entry, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false,
-  format: 'esm', platform: 'neutral', target: 'es2022', external: ['cloudflare:sockets'], logLevel: 'error',
+  format: 'esm', platform: 'neutral', target: 'es2022', external: ['cloudflare:sockets', 'cloudflare:workers'], logLevel: 'error',
   plugins: [{ name: 'd1-only', setup(builder) {
     builder.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: "export default function postgres() { throw new Error('D1 fixture'); }" }));

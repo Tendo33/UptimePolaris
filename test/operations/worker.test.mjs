@@ -15,7 +15,7 @@ export default {async fetch(req,env,ctx){
  if(url.pathname==='/__reset'){invalidateLive();invalidateConfig();return Response.json({ok:true})}
  if(url.pathname.startsWith('/__entry/')){url.pathname=url.pathname.slice('/__entry'.length);return worker.fetch(new Request(url,req),env,ctx)}
  return api.fetch(req,env,ctx)
-}};`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'neutral',target:'es2022',external:['cloudflare:sockets'],logLevel:'error',plugins:[{name:'postgres-stub',setup(b){b.onResolve({filter:/^postgres$/},()=>({path:'postgres',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export default function(){throw new Error("unused postgres")}' }));}}] });
+}};`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'neutral',target:'es2022',external:['cloudflare:sockets','cloudflare:workers'],logLevel:'error',plugins:[{name:'postgres-stub',setup(b){b.onResolve({filter:/^postgres$/},()=>({path:'postgres',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export default function(){throw new Error("unused postgres")}' }));}}] });
 const token = 'fixture-operations-admin';
 const mf = new Miniflare({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2025-01-01',compatibilityFlags:['nodejs_compat'],bindings:{ADMIN_TOKEN:token},d1Databases:{DB:'operations'},kvNamespaces:['CONFIG']});
 try {

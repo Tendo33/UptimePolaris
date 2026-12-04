@@ -26,7 +26,7 @@ try {
   const outfile = join(root, 'worker.mjs');
   await build({ entryPoints: ['test/api/page-layouts-postgres.ts'], outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external',
     plugins: [{ name: 'worker-sockets', setup(b) {
-      b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'fixture' }));
+      b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare-workers-stub', namespace: 'cf-workers-stub' })); b.onLoad({ filter: /.*/, namespace: 'cf-workers-stub' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', loader: 'js' })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'fixture' }));
       b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export function connect(){throw new Error("unexpected Worker socket")}' }));
     } }],
   });

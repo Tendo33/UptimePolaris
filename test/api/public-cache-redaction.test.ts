@@ -2,10 +2,12 @@
 // Check public redaction, UTC timestamps, and cache invalidation requests.
 
 import { toIsoTimestamp } from '../../backends/worker/src/lib/public/payload';
-import { cachePublicResponse, invalidateMonitorDetail, invalidatePublicCache, publicCacheKey } from '../../backends/worker/src/lib/public/cache';
+import { PUBLIC_CACHE_CONTROL, cachePublicResponse, invalidateMonitorDetail, invalidatePublicCache, publicCacheKey, publicCacheTags } from '../../backends/worker/src/lib/public/cache';
+import { PUBLIC_STATUS_SNAPSHOT_KEY, readPublicStatusSnapshot, writePublicStatusSnapshot } from '../../backends/worker/src/lib/public/r2-snapshot';
+import { publicRoutes } from '../../backends/worker/src/lib/public/routes';
 import { publicAgentLive, publicMessage, publicTarget } from '../../backends/worker/src/lib/public/redaction';
 import { publicProbeAvailable } from '../../backends/worker/src/lib/public/probe-source';
-import type { MonitorType } from '../../backends/worker/src/types';
+import type { Env, MonitorType } from '../../backends/worker/src/types';
 
 const equal = (label: string, actual: unknown, expected: unknown) => {
   if (actual !== expected) throw new Error(`${label}: ${String(actual)} !== ${String(expected)}`);
@@ -18,6 +20,9 @@ const key = (url: string, headers?: HeadersInit, method = 'GET') =>
   publicCacheKey(new Request(`https://status.example${url}`, { headers, method }));
 
 equal('status GET has a cache key', key('/api/public/status')?.url, 'https://status.example/api/public/status');
+equal('status snapshot GET has a cache key', key('/api/public/status.json')?.url, 'https://status.example/api/public/status.json');
+equal('status snapshot has its purge tag', JSON.stringify(publicCacheTags('/api/public/status.json')), JSON.stringify(['public-status']));
+equal('snapshot queries bypass edge caching', key('/api/public/status.json?debug=1'), null);
 equal('server list GET has a cache key', key('/api/public/servers')?.url, 'https://status.example/api/public/servers');
 equal('server detail GET has a cache key', key('/api/public/servers/agent-1')?.url, 'https://status.example/api/public/servers/agent-1');
 equal('auth header skips cache', key('/api/public/status', { authorization: 'Bearer secret' }), null);
@@ -37,7 +42,7 @@ const fakeCache = {
 const cacheKey = key('/api/public/status')!;
 await cachePublicResponse(fakeCache, cacheKey, Response.json({ ok: true }));
 equal('successful response cached', responseCache.size, 1);
-equal('cache TTL is bounded', responseCache.get(cacheKey.url)?.headers.get('cache-control'), 'public, max-age=15, stale-while-revalidate=45');
+equal('cache TTL is bounded', responseCache.get(cacheKey.url)?.headers.get('cache-control'), 'public, max-age=65, stale-while-revalidate=60');
 equal('status cache has its purge tag', responseCache.get(cacheKey.url)?.headers.get('cache-tag'), 'public-status');
 await cachePublicResponse(fakeCache, cacheKey, Response.json({ error: 'internal_error' }, { status: 500 }));
 equal('errors are not cached', responseCache.size, 1);
@@ -111,6 +116,7 @@ equal('a fractional second is preserved', beatsAt(1760882400.5), 1760882400500);
   deleted.length = 0;
   await invalidatePublicCache(fakeCache, 'https://status.example');
   truthy('invalidation drops the aggregate status row', deleted.includes('https://status.example/api/public/status'));
+  truthy('invalidation drops the static status row', deleted.includes('https://status.example/api/public/status.json'));
   truthy('invalidation drops the default monitor feed', deleted.includes('https://status.example/api/public/monitors?pageId=default'));
   truthy('invalidation drops the default config', deleted.includes('https://status.example/api/public/config?pageId=default'));
   truthy('invalidation drops the public machine feed', deleted.includes('https://status.example/api/public/servers'));
@@ -134,4 +140,108 @@ equal('a fractional second is preserved', beatsAt(1760882400.5), 1760882400500);
   equal('no ids evicts nothing', deleted.length, 0);
 }
 
-console.log('public cache, quality, and redaction: 66 passed');
+{
+  let d1Queries = 0;
+  let rejectD1 = false;
+  const db = {
+    prepare(sql: string) {
+      d1Queries++;
+      if (rejectD1) throw new Error('R2 snapshot hit must not read D1');
+      const statement = {
+        bind: () => statement,
+        all: async () => {
+          let results: unknown[];
+          if (sql.includes("id='public-visibility'")) results = [{ json: JSON.stringify({ revision: 'visibility-1' }) }];
+          else if (sql.includes('FROM live_state')) results = [{ json: '{}' }];
+          else if (/FROM (presentation_state|monitors|monitor_groups|agents)\b/.test(sql)) results = [];
+          else throw new Error(`Unexpected snapshot query: ${sql}`);
+          return { success: true, results, meta: { rows_read: results.length, rows_written: 0, duration: 0 } };
+        },
+      };
+      return statement;
+    },
+  } as unknown as D1Database;
+  const env = { DB: db, ADMIN_TOKEN: 'snapshot-fixture' } as Env;
+  equal('unbound snapshot writer has a clean fallback', (await writePublicStatusSnapshot(env)).written, false);
+  equal('unbound snapshot writer explains the fallback', JSON.stringify(await writePublicStatusSnapshot(env)), JSON.stringify({ written: false, reason: 'no_r2_binding' }));
+  equal('unbound snapshot reader falls back', await readPublicStatusSnapshot(env), null);
+  equal('unbound snapshot helpers do not query D1', d1Queries, 0);
+  const fallback = await publicRoutes.request('https://status.example/api/public/status.json', undefined, env);
+  equal('unbound snapshot route serves live JSON', fallback.status, 200);
+  equal('live fallback identifies its source', fallback.headers.get('x-status-snapshot'), 'LIVE');
+  equal('live fallback uses the public TTL', fallback.headers.get('cache-control'), PUBLIC_CACHE_CONTROL);
+  const fallbackPayload = await fallback.json() as { now: number; monitors: unknown[] };
+  truthy('live fallback keeps the status shape', typeof fallbackPayload.now === 'number' && Array.isArray(fallbackPayload.monitors));
+
+  let stored: { key: string; body: string; options: R2PutOptions } | undefined;
+  const bucket = {
+    put: async (key: string, body: string, options: R2PutOptions) => { stored = { key, body, options }; },
+    get: async (key: string) => {
+      equal('snapshot reader uses the public object key', key, PUBLIC_STATUS_SNAPSHOT_KEY);
+      if (!stored) return null;
+      return { body: new Response(stored.body).body, customMetadata: stored.options.customMetadata, httpEtag: '"r2-object-etag"' };
+    },
+  } as unknown as R2Bucket;
+  const r2Env = { ...env, THEMES: bucket };
+  equal('absent R2 object falls back', await readPublicStatusSnapshot(r2Env), null);
+  const now = 1760882400;
+  equal('bound snapshot is written', (await writePublicStatusSnapshot(r2Env, now)).written, true);
+  truthy('R2 put was called', stored);
+  const snapshot = stored!;
+  equal('snapshot object key is stable', snapshot.key, 'public/status.json');
+  const httpMetadata = snapshot.options.httpMetadata as R2HTTPMetadata;
+  equal('snapshot JSON has a charset', httpMetadata.contentType, 'application/json; charset=utf-8');
+  equal('snapshot metadata has the public TTL', httpMetadata.cacheControl, PUBLIC_CACHE_CONTROL);
+  equal('snapshot records visibility revision', snapshot.options.customMetadata?.visibilityRevision, 'visibility-1');
+  equal('snapshot records generation time', snapshot.options.customMetadata?.generatedAt, String(now));
+  const payload = JSON.parse(snapshot.body);
+  equal('snapshot contains now', payload.now, now);
+  equal('snapshot contains generated_at', payload.generated_at, now);
+  equal('snapshot contains visibility_revision', payload.visibility_revision, 'visibility-1');
+  truthy('snapshot contains the public monitor array', Array.isArray(payload.monitors));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(snapshot.body));
+  const expectedEtag = `"${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')}"`;
+  equal('snapshot etag hashes the exact JSON body', snapshot.options.customMetadata?.etag, expectedEtag);
+  await writePublicStatusSnapshot(r2Env, now);
+  equal('identical content has a deterministic etag', stored!.options.customMetadata?.etag, expectedEtag);
+
+  const beforeRead = d1Queries;
+  rejectD1 = true;
+  const hit = await readPublicStatusSnapshot(r2Env, { expectedVisibilityRevision: 'visibility-1' });
+  equal('R2 snapshot hit returns 200', hit?.status, 200);
+  equal('R2 response identifies its source', hit?.headers.get('x-status-snapshot'), 'R2');
+  equal('R2 response keeps JSON content type', hit?.headers.get('content-type'), 'application/json; charset=utf-8');
+  equal('R2 response has the public TTL', hit?.headers.get('cache-control'), PUBLIC_CACHE_CONTROL);
+  equal('R2 response has the purge tag', hit?.headers.get('cache-tag'), 'public-status');
+  equal('R2 response has the content etag', hit?.headers.get('etag'), expectedEtag);
+  equal('R2 returns the stored JSON without rebuilding', await hit?.text(), snapshot.body);
+  const notModified = await readPublicStatusSnapshot(r2Env, { ifNoneMatch: expectedEtag });
+  equal('matching If-None-Match returns 304', notModified?.status, 304);
+  equal('304 response has no body', await notModified?.text(), '');
+  equal('304 response retains the etag', notModified?.headers.get('etag'), expectedEtag);
+  equal('304 response retains the TTL', notModified?.headers.get('cache-control'), PUBLIC_CACHE_CONTROL);
+  equal('weak etag validators match', (await readPublicStatusSnapshot(r2Env, { ifNoneMatch: `"other", W/${expectedEtag}` }))?.status, 304);
+  equal('stale visibility revisions miss', await readPublicStatusSnapshot(r2Env, { expectedVisibilityRevision: 'visibility-2', ifNoneMatch: expectedEtag }), null);
+  const routed = await publicRoutes.request('https://status.example/api/public/status.json', undefined, r2Env);
+  equal('snapshot route returns the R2 hit', routed.headers.get('x-status-snapshot'), 'R2');
+  equal('snapshot reads and route hits use zero D1 queries', d1Queries, beforeRead);
+
+  rejectD1 = false;
+  const errors: string[] = [];
+  const originalError = console.error;
+  console.error = (message: unknown) => { errors.push(String(message)); };
+  try {
+    const failingEnv = { ...env, THEMES: {
+      put: async () => { throw new Error('fixture R2 write failed'); },
+      get: async () => { throw new Error('fixture R2 read failed'); },
+    } as unknown as R2Bucket };
+    equal('R2 write errors do not escape', JSON.stringify(await writePublicStatusSnapshot(failingEnv, now)), JSON.stringify({ written: false, reason: 'write_failed' }));
+    equal('R2 read errors fall back', await readPublicStatusSnapshot(failingEnv), null);
+    truthy('R2 write errors are structured', errors.some(line => JSON.parse(line).event === 'r2_status_snapshot_write_failed'));
+    truthy('R2 read errors are structured', errors.some(line => JSON.parse(line).event === 'r2_status_snapshot_read_failed'));
+  } finally {
+    console.error = originalError;
+  }
+}
+
+console.log('public cache, redaction, and R2 status snapshots: passed');

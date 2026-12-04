@@ -2,11 +2,19 @@ name: Backend and UI checks
 
 on:
   push:
+    branches-ignore: [gh-pages]
+    paths-ignore: ['**/*.md', 'docs/**', 'promo-video-mh/**']
   pull_request:
+    branches-ignore: [gh-pages]
+    paths-ignore: ['**/*.md', 'docs/**', 'promo-video-mh/**']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   go-updates:
@@ -17,8 +25,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backends/go/go.mod
           cache-dependency-path: backends/go/go.sum
@@ -36,15 +44,15 @@ jobs:
       run:
         working-directory: backends/go
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backends/go/go.mod
           cache-dependency-path: backends/go/go.sum
       - run: go vet ./...
       - run: go test ./...
       - run: go build ./cmd/polaris
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -56,12 +64,12 @@ jobs:
       - run: npm run test:go-release
         working-directory: .
 
-  checks:
+  preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -70,90 +78,40 @@ jobs:
             frontend/package-lock.json
       - run: npm ci
       - run: npm --prefix frontend ci
-      - run: node backends/go/tools/sync-contracts.mjs --check
-      - run: npm run typecheck
-      # Before `build`, which regenerates the file: run afterwards this would
-      # always pass, because the build it just ran would have fixed the drift.
-      # 必须先于 build 检查；build 会重新生成文件，使后续检查无法发现偏差。
-      - run: npm run schema:check
-      - run: npm run build
-      - name: Core and public data
-        run: |
-          set -euo pipefail
-          npm run test:unit
-          npm run test:ssl-ct
-          npm run test:admin
-          npm run test:frontend-recovery
-          npm run test:public-cache
-          npm run test:i18n
-          npm run test:i18n-messages
-          npm run test:overflow-tooltip
-          npm run test:ui-prefetch
-      - name: Auth and setup
-        run: |
-          set -euo pipefail
-          npm run test:auth
-          npm run test:avatar
-          npm run test:auth-setup
-      - name: Controlled Worker checks
-        run: |
-          set -euo pipefail
-          npm run test:e2e
-          npm run test:api-errors
-          npm run test:checks
-          npm run test:monitor-check
-          npm run test:addons
-          npm run test:pending
-          npm run test:notify
-          npm run test:types
-          npm run test:groups
-          npm run test:presentation
-          npm run test:management
-          npm run test:settings
-          npm run test:settings-wiring
-          npm run test:site-icon
-          npm run test:public-maintenance
-          npm run test:scope
-          node test/monitors/cron-lease.test.mjs
-          node test/monitors/budget-capacity.test.mjs
-          node test/monitors/sync-recovery.test.mjs
-      - name: AI monitoring and Queue contracts
-        run: |
-          set -euo pipefail
-          npm run test:ai-probe
-          node test/ai/run-api.mjs
-          node test/ai/run-runtime.mjs
-          npm run test:ai-ui
-          node test/queue/run.mjs
-          node test/subscriptions/run.mjs
-      - name: Agent and theme contracts
-        run: |
-          set -euo pipefail
-          npm run test:agent
-          npm run test:agent-credentials
-          npm run test:agent-probes
-          npm run test:agent-command
-          npm run test:agent-commands
-          npm run test:agent-runtime-config
-          npm run test:agent-config-edit
-          npm run test:agent-report-recovery
-          npm run test:agent-network
-          npm run test:agent-transport-recovery
-          npm run test:installer
-          npm run test:theme
-          npm run test:theme-cache
-      - name: DB scope, migrations and rolling availability
-        run: |
-          set -euo pipefail
-          node test/helpers/build.mjs test/db/db-lifecycle.test.mjs artifacts/tmp/db-lifecycle.mjs
-          node artifacts/tmp/db-lifecycle.mjs
-          npm run test:schema-bootstrap
-          npm run test:availability-metrics
-          npm run test:database-migration-ui
-          npm run test:database-migration-cli
-          node scripts/deploy-preflight.mjs --validate-only
-          npm run test:deploy-button
+      - run: npm run ci:preflight
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: public
+          retention-days: 1
+
+  checks:
+    name: Checks (${{ matrix.suite }})
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, worker, ai-queue, agent-theme, db-deploy]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: public
+      - run: npm ci
+      - run: npm --prefix frontend ci
+      - run: npm run ci:${{ matrix.suite }}
       - name: Required and optional deployment bindings
+        if: matrix.suite == 'db-deploy'
         run: |
           node <<'JS'
           const assert = require('node:assert/strict');
@@ -185,12 +143,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backends/go/go.mod
           cache-dependency-path: backends/go/go.sum

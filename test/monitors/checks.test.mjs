@@ -42,7 +42,7 @@ const bundled = await build({
   stdin: { contents: harness, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
   plugins: [{ name: 'controlled-sockets', setup(builder) {
-    builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'fixture' }));
+    builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `
       export function connect({ hostname }) {
         if (hostname === 'fixture-closed') throw new Error('fixture connection refused');

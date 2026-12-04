@@ -66,7 +66,7 @@ export default { async fetch(request, env, ctx) {
 `;
 const bundled = await build({
   stdin: { contents: harness, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
-  external: ['cloudflare:sockets'], logLevel: 'error',
+  external: ['cloudflare:sockets', 'cloudflare:workers'], logLevel: 'error',
   plugins: [{ name: 'stub-postgres', setup(builder) {
     builder.onResolve({ filter: /^postgres$/ }, () => ({ path: 'pg-stub', namespace: 'stub' }));
     builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: "export default function postgres() { throw new Error('postgres unavailable in D1 fixture'); }" }));

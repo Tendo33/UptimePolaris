@@ -94,6 +94,53 @@ export default { async fetch(request, env) {
     const tick = await runTick(withDB(env, mode), now);
     return Response.json({ tick, sql: mode.sql, renewals: mode.renewals });
   }
+  if (url.pathname === '/__cooldown') {
+    const start = now, id = 'tick-lease-monitor';
+    const cooldownEnv = Object.create(env);
+    cooldownEnv.STEADY_STATE_WRITE_COOLDOWN_SEC = '180';
+    await env.DB.prepare("UPDATE live_state SET json = ?, updated_at = ? WHERE id = 'all'")
+      .bind(JSON.stringify({ [id]: { st: 1, ts: start - 60, v: 1, code: 200, msg: 'fixture ok', fails: 0, successes: 0, stable_st: 1 } }), start - 60).run();
+    const runAt = async (at, fault = '', extra = {}) => {
+      wallNow = at * 1000;
+      globalThis.__faults.http = fault;
+      const mode = { sql: [], failBatch: extra.failBatch ?? '' };
+      const purges = [], background = [];
+      const ctx = { cache: { purge: async (request) => { purges.push(request.tags); } } };
+      if (!url.searchParams.has('no-wait')) ctx.waitUntil = promise => { background.push(promise); };
+      const beforePoints = globalThis.__aePoints.length;
+      let tick, error;
+      try {
+        tick = await runTick(withDB(cooldownEnv, mode), at, {
+          ctx,
+          ...(extra.cooldown !== undefined ? { steadyStateWriteCooldownSec: extra.cooldown } : {}),
+        });
+      } catch (err) {
+        error = String(err);
+      }
+      await Promise.all(background);
+      const entry = JSON.parse((await env.DB.prepare("SELECT json FROM live_state WHERE id='all'").first()).json)[id];
+      const events = await env.DB.prepare('SELECT status, message FROM events WHERE monitor_id=? AND created_at>=? ORDER BY created_at')
+        .bind(id, start).all();
+      return { tick, error, entry, purges, events: events.results, aePoints: globalThis.__aePoints.length - beforePoints,
+        liveWrites: mode.sql.filter(sql => sql.startsWith('INSERT INTO live_state')).length };
+    };
+    try {
+      const steady = [];
+      for (const offset of [0, 60, 120, 180]) steady.push(await runAt(start + offset));
+      const failure = await runAt(start + 240, 'down');
+      const recovery = await runAt(start + 300);
+      const exceptions = [];
+      for (const offset of [360, 420, 480]) exceptions.push(await runAt(start + offset, 'throw'));
+      const exceptionRecovery = await runAt(start + 540);
+      const failedCommit = await runAt(start + 600, 'down', { failBatch: 'before' });
+      const retry = await runAt(start + 600, 'down');
+      const retryRecovery = await runAt(start + 660);
+      const disabled = await runAt(start + 720, '', { cooldown: 0 });
+      return Response.json({ start, steady, failure, recovery, exceptions, exceptionRecovery, failedCommit, retry, retryRecovery, disabled });
+    } finally {
+      globalThis.__faults.http = '';
+    }
+  }
   if (url.pathname === '/__atomic') {
     if (url.searchParams.has('reset')) globalThis.__aePoints.length = 0;
     wallNow = now * 1000;
@@ -294,13 +341,14 @@ export default { async fetch(request, env) {
 const bundled = await build({
   stdin: { contents: harness, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
-  external: ['cloudflare:sockets'], logLevel: 'error',
+  external: ['cloudflare:sockets', 'cloudflare:workers'], logLevel: 'error',
   plugins: [{ name: 'controlled-probe', setup(builder) {
     builder.onResolve({ filter: /(?:^|[/\\])http(?:\.ts)?$/ }, args => /[/\\]check[/\\]run\.ts$/.test(args.importer)
       ? { path: 'http-check', namespace: 'lease-fixture' } : null);
     builder.onLoad({ filter: /.*/, namespace: 'lease-fixture' }, () => ({ contents: `
       export async function checkHttp() {
         if (globalThis.__faults.http === 'throw') throw new TypeError("Cannot read properties of undefined (reading 'split')");
+        if (globalThis.__faults.http === 'down') return { status: 0, latencyMs: 1, statusCode: 503, message: 'fixture down' };
         const gate = globalThis.__cronLeaseProbe.next;
         if (gate) {
           globalThis.__cronLeaseProbe.next = null;
@@ -504,8 +552,48 @@ try {
   assert.deepEqual(await db.prepare("SELECT json FROM live_state WHERE id='all'").first(), beforeChanged);
   assert.deepEqual(await db.prepare("SELECT json FROM heartbeat_ring WHERE id='tick-lease-monitor'").first(), beforeChangedRing);
 
+  for (const [offset, context] of [[1800, ''], [3000, '&no-wait=1']]) {
+    const cooldownMinute = minute + offset;
+    const cooldown = await request(`/__cooldown?now=${cooldownMinute}${context}`);
+    for (const round of cooldown.steady) assert.deepEqual(round.tick, { status: 'completed' });
+    assert.deepEqual(cooldown.steady.map(round => round.liveWrites), [1, 0, 0, 1], 'steady live_state writes cool down for 180 seconds');
+    assert.deepEqual(cooldown.steady.map(round => round.entry.ts), [cooldownMinute, cooldownMinute, cooldownMinute, cooldownMinute + 180]);
+    assert.deepEqual(cooldown.steady.map(round => round.aePoints), [1, 1, 1, 1], 'skipped live snapshots still publish AE history');
+    assert.deepEqual(cooldown.steady.map(round => round.purges.length), [0, 0, 0, 0], 'steady checks never spend a purge');
+    assert.equal(cooldown.failure.liveWrites, 1, 'failure penetrates cooldown immediately');
+    assert.equal(cooldown.failure.entry.ts, cooldownMinute + 240);
+    assert.equal(cooldown.failure.entry.fails, 1);
+    assert.equal(cooldown.failure.events.length, 1, 'the PENDING transition commits with live_state');
+    assert.deepEqual(cooldown.failure.purges, [['public-status', 'public-monitors']]);
+    assert.equal(cooldown.recovery.liveWrites, 1, 'recovery penetrates cooldown immediately');
+    assert.equal(cooldown.recovery.entry.st, 1);
+    assert.equal(cooldown.recovery.events.length, 2);
+    assert.deepEqual(cooldown.recovery.purges, [['public-status', 'public-monitors']]);
+    assert.deepEqual(cooldown.exceptions.map(round => round.liveWrites), [1, 1, 1], 'all checker exceptions bypass cooldown');
+    assert.deepEqual(cooldown.exceptions.map(round => round.entry.fails), [1, 2, 3]);
+    assert.deepEqual(cooldown.exceptions.map(round => round.entry.ts), [360, 420, 480].map(offset => cooldownMinute + offset));
+    assert.deepEqual(cooldown.exceptions.map(round => round.purges.length), [0, 0, 1], 'retry counter changes alone do not purge');
+    assert.equal(cooldown.exceptions[2].entry.st, 0);
+    assert.equal(cooldown.exceptions[2].events.at(-1).status, 0);
+    assert.deepEqual(cooldown.exceptions[2].purges, [['public-status', 'public-monitors']]);
+    assert.equal(cooldown.exceptionRecovery.liveWrites, 1);
+    assert.equal(cooldown.exceptionRecovery.entry.st, 1);
+    assert.deepEqual(cooldown.exceptionRecovery.purges, [['public-status', 'public-monitors']]);
+    assert.match(cooldown.failedCommit.error, /fixture batch failure before commit/);
+    assert.equal(cooldown.failedCommit.entry.ts, cooldownMinute + 540);
+    assert.deepEqual(cooldown.failedCommit.purges, [], 'failed commits never purge');
+    assert.equal(cooldown.failedCommit.aePoints, 0, 'failed commits do not publish history');
+    assert.equal(cooldown.retry.liveWrites, 1);
+    assert.deepEqual(cooldown.retry.purges, [['public-status', 'public-monitors']]);
+    assert.equal(cooldown.retryRecovery.entry.st, 1);
+    assert.equal(cooldown.disabled.liveWrites, 1, 'an explicit zero overrides the environment cooldown');
+    assert.equal(cooldown.disabled.entry.ts, cooldownMinute + 720);
+    assert.deepEqual(cooldown.disabled.purges, []);
+  }
+
   console.log('PASS cron lease: atomic race, completed-minute guard, retry after failure, expired owner, renewal, and lost-owner fencing');
   console.log('PASS cron loop: an incomplete checker settles after the retry budget; an add-on failure keeps the primary reading');
+  console.log('PASS steady-state cooldown: history continues, failures and recovery persist, and only committed transitions purge');
 } finally {
   await mf.dispose();
 }

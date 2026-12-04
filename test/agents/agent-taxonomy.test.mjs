@@ -10,7 +10,7 @@ const bundle = await build({
   stdin: { resolveDir: process.cwd(), loader: 'ts', contents: "import { api } from './backends/worker/src/api'; export default { fetch: api.fetch };" },
   bundle: true, write: false, format: 'esm', target: 'es2022', logLevel: 'error',
   plugins: [{ name: 'transports', setup(builder) {
-    builder.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
+    builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); builder.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'postgres'
       ? 'export default function postgres(){throw new Error("Unexpected Postgres connection")}'
       : 'export function connect(){throw new Error("Unexpected TCP probe")}' }));

@@ -138,7 +138,7 @@ const bundle = await build({
   stdin: { contents: source, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'error',
   plugins: [{ name: 'stubs', setup(builder) {
-    builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket-stub', namespace: 'stub' }));
+    builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket-stub', namespace: 'stub' }));
     builder.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres-stub', namespace: 'stub' }));
     builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({ contents: args.path === 'postgres-stub' ? "export default function postgres() { throw new Error('postgres fixture only'); }" : "export function connect() { throw new Error('socket not used in fixture'); }" }));
   } }],

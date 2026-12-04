@@ -33,7 +33,7 @@ assert.equal(resolveBuiltinPageView('agent', { theme: null, themeOptions: { show
 assert.equal(resolveBuiltinPageView('monitor', { theme: { short: 'x', version: '1', theme: 'x' }, themeOptions: { radius: 99 } }).radius, 12, 'installed options are not built-in view overrides');
 
 const bundle = await build({ entryPoints: ['backends/worker/src/api.ts'], bundle: true, write: false, format: 'esm', target: 'es2022', logLevel: 'error',
-  plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, ({ path }) => ({ path, namespace: 'fixture' })); b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'postgres' ? 'export default function(){throw new Error("unexpected postgres")}' : 'export function connect(){throw new Error("unexpected connect")}' })); } }],
+  plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); b.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, ({ path }) => ({ path, namespace: 'fixture' })); b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'postgres' ? 'export default function(){throw new Error("unexpected postgres")}' : 'export function connect(){throw new Error("unexpected connect")}' })); } }],
   footer: { js: 'export default { fetch: api.fetch.bind(api) };' },
 });
 const mf = new Miniflare({ modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2025-01-01', d1Databases: { DB: 'builtin-theme' }, r2Buckets: { THEMES: 'builtin-theme' }, bindings: { ADMIN_TOKEN: 'fixture', DATABASE_TYPE: 'd1' } });

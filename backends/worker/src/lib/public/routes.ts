@@ -21,8 +21,6 @@ import { brandIconSvg } from '../brand';
 import { getDB } from '../db/factory';
 import { agentSQL } from '../db/sql/agent';
 import { monitorSQL } from '../db/sql/monitors';
-import { loadGroups } from '../group/groups';
-import { loadMonitorTags } from '../group/tags';
 import { overallAvailability } from '../monitor/daily-stats';
 import { monitorIconResponse } from '../monitor/icon';
 import { loadHeartbeats, loadLive, loadUptime } from '../monitor/store';
@@ -33,69 +31,28 @@ import { pageTheme } from '../theme/registry';
 import { pageMonitorById, pageMonitorByNumId, pageMonitors, requestPage } from '../presentation/context';
 import { publicServers } from '../presentation/servers';
 import { buildMaintenanceNotices, maintenanceState, publicMaintenance } from './maintenance';
-import { buildPublicConfig, buildPublicMonitorPayload, publicGroupName } from './payload';
-import { getProbeSourceState, staleProbeReading } from './probe-source';
+import { buildPublicConfig, buildPublicMonitorPayload } from './payload';
+import { staleProbeReading } from './probe-source';
 import { publicAgentLive, publicMessage, publicTarget } from './redaction';
 import { pushRoutes } from './push';
 import { monitorProbeDetail, multiProbeOptions } from '../monitor/consensus';
 import { PUBLIC_CACHE_CONTROL } from './cache';
+import { buildPublicStatusPayload } from './status';
+import { readPublicStatusSnapshot } from './r2-snapshot';
 
-publicRoutes.get('/api/public/status', async (c) => {
-  const monitors = await pageMonitors(c.env, c.req.raw);
-  const live = await loadLive(c.env);
-  const history = await loadUptime(c.env, monitors.map((m) => m.id));
-  const heartbeats = await loadHeartbeats(c.env, monitors.map((m) => m.id), live);
+publicRoutes.get('/api/public/status', async (c) => c.json(
+  await buildPublicStatusPayload(c.env, c.req.raw),
+));
 
-  /** Load labels for the full page rather than per monitor. / 一次加载整个页面的标签，而非逐监控加载。 */
-  const groups = new Map((await loadGroups(c.env)).map((g) => [g.id, g]));
-  const tags = await loadMonitorTags(c.env, monitors.map((m) => m.id));
-  const db = getDB(c.env);
-  const sourceRows = await db.query<Record<string, unknown>>(db.type === 'postgres'
-    ? "SELECT m.id, m.name, m.active, m.options_json, ml.version, ml.probe_capabilities, ml.reported_at, ml.report_interval_secs FROM agents m LEFT JOIN machine_live ml ON ml.agent_id=m.id WHERE 1=1"
-    : "SELECT m.id, m.name, m.active, m.options_json, ml.version, ml.probe_capabilities, ml.reported_at, ml.report_interval_secs FROM agents m LEFT JOIN machine_live ml ON ml.agent_id=m.id WHERE 1=1");
-  const sourceById = new Map(sourceRows.map((row) => [String(row.id), row]));
-
-  const now = Math.floor(Date.now() / 1000);
-  return c.json({
-    now,
-    monitors: monitors.map((m) => {
-      const days = history.get(m.id) ?? [];
-
-      const source = getProbeSourceState(m, live[m.id], sourceById, now);
-      const sourceAvailable = source.source_available !== false;
-      const unavailable = !sourceAvailable;
-
-      /** Unknown or absent group references render as ungrouped; the UI supplies the localized label. / 未知或缺失的分组引用显示为未分组；界面提供本地化标签。 */
-      const group = m.group_id ? groups.get(m.group_id) : undefined;
-
-      return {
-        id: m.id,
-        num_id: m.num_id,
-        name: m.name,
-        type: m.type,
-        target: publicTarget(m.target, m.type),
-        st: unavailable ? null : live[m.id]?.st ?? 0,
-        msg: unavailable ? 'source unavailable' : publicMessage(m.type, live[m.id]?.st, live[m.id]?.msg ?? ''),
-        v: unavailable || m.type === 'push' ? null : live[m.id]?.v ?? 0,
-        source: source.source,
-        source_pending: source.source_pending,
-        source_last_observed_at: source.source_last_observed_at,
-        source_available: sourceAvailable,
-        ...(!unavailable && days.length ? { uptime: Math.round(overallAvailability(days) * 10000) / 100 } : { uptime: null }),
-        days: days.slice(-90),
-        /** Raw ring observations with this project's status codes (0/1/2/4). / 环形缓冲区中的原始观测值，使用本项目状态码（0/1/2/4）。 */
-        ring: (heartbeats.get(m.id) ?? []).map((point, index, points) => m.type === 'push' || unavailable && index === points.length - 1 ? { ...point, ms: null } : point),
-        group_id: m.group_id,
-        group: publicGroupName(group),
-        // `group: null` marks ungrouped; the frontend localises the heading. / `group: null` 表示未分组；标题由前端本地化。
-        is_ungrouped: !group,
-        // The same tag shape as `/api/public/monitors`:
-        // one tag representation across every read path, so a renderer has one
-        // thing to understand.
-        // 与 `/api/public/monitors` 使用相同标签结构；所有读取路径共用一种表示，方便渲染器处理。
-        tags: tags.get(m.id) ?? [],
-      };
-    }),
+publicRoutes.get('/api/public/status.json', async (c) => {
+  if (c.env.THEMES) {
+    const snapshot = await readPublicStatusSnapshot(c.env, { ifNoneMatch: c.req.header('if-none-match') });
+    if (snapshot) return snapshot;
+  }
+  return c.json(await buildPublicStatusPayload(c.env, c.req.raw), 200, {
+    'cache-control': PUBLIC_CACHE_CONTROL,
+    'cache-tag': 'public-status',
+    'x-status-snapshot': 'LIVE',
   });
 });
 

@@ -199,7 +199,7 @@ const worker = await build({
       return api.fetch(request, env, ctx);
     } };
   `, resolveDir: process.cwd() },
-  bundle: true, write: false, format: 'esm', platform: 'neutral', target: 'es2022', external: ['cloudflare:sockets'], logLevel: 'error',
+  bundle: true, write: false, format: 'esm', platform: 'neutral', target: 'es2022', external: ['cloudflare:sockets', 'cloudflare:workers'], logLevel: 'error',
   plugins: [{ name: 'postgres-stub', setup(builder) {
     builder.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres-stub', namespace: 'stub' }));
     builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default function() { throw new Error("unused Postgres driver"); }' }));

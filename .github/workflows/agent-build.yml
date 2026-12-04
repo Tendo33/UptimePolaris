@@ -2,11 +2,19 @@ name: Agent integration
 
 on:
   push:
+    branches-ignore: [gh-pages]
+    paths-ignore: ['**/*.md', 'docs/**', 'promo-video-mh/**']
   pull_request:
+    branches-ignore: [gh-pages]
+    paths-ignore: ['**/*.md', 'docs/**', 'promo-video-mh/**']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   integration:
@@ -17,13 +25,13 @@ jobs:
       # The runner context is only available inside steps; using it in job-level env fails workflow validation.
       UPTIME_AGENT_NATIVE_REQUIRED: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: XingLingQAQ/Polaris-Agent
           path: agent
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -35,6 +43,9 @@ jobs:
             echo "AGENT_NATIVE_BINARY=$RUNNER_TEMP/polaris-agent-target/debug/polaris-agent.exe"
             echo "AGENT_RUNTIME_TEST_BIN=$RUNNER_TEMP/polaris-agent-target/debug/polaris-agent.exe"
           } >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
       - run: npm ci
       - run: cargo build --locked --manifest-path agent/Cargo.toml
       - run: npm run test:agent-native

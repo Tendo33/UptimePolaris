@@ -18,7 +18,7 @@ await build({
     {
       name: 'stub-cf-sockets',
       setup(b) {
-        b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({
+        b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare-workers-stub', namespace: 'cf-workers-stub' })); b.onLoad({ filter: /.*/, namespace: 'cf-workers-stub' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', loader: 'js' })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({
           path: 'cf-sockets-stub',
           namespace: 'stub',
         }));

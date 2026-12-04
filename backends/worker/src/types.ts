@@ -367,6 +367,7 @@ export interface Env {
   DB: D1Database;
   CONFIG?: KVNamespace;
   AUTOMATIC_NOTIFICATIONS_DISABLED?: string;
+  STEADY_STATE_WRITE_COOLDOWN_SEC?: string;
   /** Worker 初始化需要启用 Analytics Engine。 / Worker setup requires Analytics Engine. */
   UPTIME?: AnalyticsEngineDataset;
   UPTIME_DATASET?: string;

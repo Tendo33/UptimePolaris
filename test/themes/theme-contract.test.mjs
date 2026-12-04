@@ -17,6 +17,7 @@ import { api } from './backends/worker/src/api';
 import { handlePageRequest } from './backends/worker/src/lib/theme/page-handler';
 import { checkThemeUpdate, installPackage, readBoundedResponse, readBoundedStream } from './backends/worker/src/lib/theme/install';
 import { defaultPresentation } from './shared/presentation';
+import { invalidatePresentationCache } from './backends/worker/src/lib/presentation/store';
 export default { async fetch(request, env, ctx) {
   const url = new URL(request.url);
   if (url.pathname.startsWith('/__fixture/')) {
@@ -29,6 +30,7 @@ export default { async fetch(request, env, ctx) {
       config.pages.monitor.theme = selections.monitor ?? null;
       config.pages.agent.theme = selections.agent ?? null;
       await env.DB.prepare("INSERT INTO presentation_state VALUES ('main',?,?,0) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,revision=excluded.revision").bind(JSON.stringify(config),crypto.randomUUID()).run();
+      invalidatePresentationCache(env);
       return Response.json({ok:true});
     }
     if (url.pathname === '/__fixture/remove') {
@@ -94,7 +96,7 @@ export default { async fetch(request, env, ctx) {
 const bundled = await build({
   stdin: { contents: entry, resolveDir: process.cwd(), sourcefile: 'artifacts/tmp/theme-contract-worker.ts' },
   bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
-  external: ['cloudflare:sockets'], logLevel: 'error',
+  external: ['cloudflare:sockets', 'cloudflare:workers'], logLevel: 'error',
   plugins: [{ name: 'stub-postgres', setup(build) {
     build.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres-stub', namespace: 'pgstub' }));
     build.onLoad({ filter: /.*/, namespace: 'pgstub' }, () => ({ contents: "export default function postgres() { throw new Error('postgres stub reached'); }" }));

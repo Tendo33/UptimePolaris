@@ -170,7 +170,7 @@ async function harness() {
           // The transport is the global fetch; sockets are only reached by tcp
           // and ssl checks, and no monitor in this file uses either.
           // 传输使用全局 fetch；只有 TCP 和 SSL 检查会访问 socket，本文件没有监控使用它们。
-          b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'stub' }));
+          b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'stub' }));
           b.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres-stub', namespace: 'pgstub' }));
           b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
             contents: 'export const connect = () => { throw new Error("sockets are stubbed in this test bundle"); };',

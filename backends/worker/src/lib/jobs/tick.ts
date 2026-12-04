@@ -26,7 +26,7 @@ import { checkPush } from '../check/push';
 import { runAddons, runCheck } from '../check/run';
 import type { CheckResult } from '../check/types';
 import { mapConcurrent } from '../concurrency';
-import { getDB, withDBScope } from '../db/factory';
+import { getDB, withDBScope, withIndependentDBScope } from '../db/factory';
 import { eventsSQL } from '../db/sql/events';
 import { tickLeaseSQL } from '../db/sql/heartbeat';
 import { liveStateSQL } from '../db/sql/live-state';
@@ -60,6 +60,8 @@ import { queueRouting } from '../queue/control';
 import { enqueueDueChecks } from '../queue/producer';
 import { loadMonitorAlertDependencies, monitorAlertPolicy, monitorParentSuppressesAlerts, settleMonitorReading, settledMonitorStatus } from '../monitor/alerts';
 import { multiProbeOptions, runConsensusRound } from '../monitor/consensus';
+import { purgePublicCacheTags } from '../public/cache';
+import { writePublicStatusSnapshot } from '../public/r2-snapshot';
 
 /** Must stay at or below the 6-connection cap for simultaneous egress. / 必须不超过同时外发连接的 6 条上限。 */
 const CONCURRENCY = 6;
@@ -86,6 +88,66 @@ const TICK_RENEW_MS = 15_000;
 
 type TickResult = { status: 'completed' } | { status: 'skipped'; reason: 'leased' | 'completed' | 'lease_lost' | 'monitors_changed' };
 
+export interface TickExecutionContext {
+  waitUntil?: ExecutionContext['waitUntil'];
+  cache?: Pick<CacheContext, 'purge'>;
+}
+
+export interface RunTickOptions {
+  ctx?: TickExecutionContext;
+  steadyStateWriteCooldownSec?: number;
+}
+
+function steadyStateWriteCooldown(env: Env, options: RunTickOptions): number {
+  const raw = options.steadyStateWriteCooldownSec ?? env.STEADY_STATE_WRITE_COOLDOWN_SEC;
+  if (raw === undefined) return 0;
+  const value = typeof raw === 'number' ? raw : /^\d+$/.test(raw.trim()) ? Number(raw) : NaN;
+  if (Number.isInteger(value) && value >= 0 && value <= 3600) return value;
+  console.warn(JSON.stringify({ event: 'steady_state_write_cooldown_invalid', value: String(raw) }));
+  return 0;
+}
+
+function shouldSkipSteadyStateLiveWrite(
+  previous: LiveState,
+  next: LiveState,
+  nowSec: number,
+  cooldownSec: number,
+  hasPendingWrites: boolean,
+): boolean {
+  const ids = Object.keys(next);
+  return cooldownSec > 0 && !hasPendingWrites && ids.length > 0 && ids.every(id => {
+    const live = previous[id], entry = next[id];
+    return live && live.ts > 0 && nowSec - live.ts < cooldownSec &&
+      live.st === entry.st && live.fails === entry.fails &&
+      (live.successes ?? 0) === (entry.successes ?? 0) &&
+      (live.stable_st ?? live.st) === (entry.stable_st ?? entry.st) &&
+      live.source_available === entry.source_available &&
+      Boolean(live.alert_pending) === Boolean(entry.alert_pending) &&
+      live.last_alert_at === entry.last_alert_at &&
+      JSON.stringify(live.resource_alerts) === JSON.stringify(entry.resource_alerts) &&
+      live.ssl?.st === entry.ssl?.st && live.domain?.st === entry.domain?.st && live.dns?.st === entry.dns?.st;
+  });
+}
+
+async function publishPublicStatusUpdate(
+  env: Env,
+  nowSec: number,
+  options: RunTickOptions,
+  transitioned: boolean,
+  liveWritten: boolean,
+): Promise<void> {
+  if (env.THEMES && (transitioned || liveWritten) && options.ctx?.waitUntil) {
+    const snapshot = withIndependentDBScope(env, snapEnv => writePublicStatusSnapshot(snapEnv, nowSec)).catch(error => {
+      console.error(JSON.stringify({ event: 'r2_status_snapshot_scope_failed', err: String(error) }));
+    });
+    options.ctx.waitUntil(snapshot);
+  }
+  if (!transitioned) return;
+  const purge = purgePublicCacheTags(options.ctx, ['public-status', 'public-monitors']);
+  if (options.ctx?.waitUntil) options.ctx.waitUntil(purge);
+  else await purge;
+}
+
 async function claimTickLease(env: Env, owner: string, minute: number): Promise<boolean> {
   const db = getDB(env);
   const wallNow = Math.floor(Date.now() / 1000);
@@ -105,7 +167,7 @@ async function renewTickLease(env: Env, owner: string): Promise<boolean> {
  * Worker egress is metered across all of them; D1 usage is logged separately.
  * 一次 tick；外发请求统一计量，D1 用量单独记录。
  */
-export function runTick(env: Env, now: number): Promise<TickResult> {
+export function runTick(env: Env, now: number, options: RunTickOptions = {}): Promise<TickResult> {
   return withDBScope(env, async (scopedEnv) => {
     /**
      * External-request high-water mark, read before the DB scope closes.
@@ -115,7 +177,7 @@ export function runTick(env: Env, now: number): Promise<TickResult> {
      */
     let peakSubrequests = 0;
     try {
-      const result = await runTickScoped(scopedEnv, now, (budget) => {
+      const result = await runTickScoped(scopedEnv, now, options, (budget) => {
         peakSubrequests = Math.max(peakSubrequests, WORKER_SUBREQUEST_LIMIT - budget.remaining);
       });
       return result;
@@ -136,6 +198,7 @@ export function runTick(env: Env, now: number): Promise<TickResult> {
 async function runTickScoped(
   env: Env,
   now: number,
+  options: RunTickOptions,
   /** Receives the tick's budget so the caller can record its high-water mark. / 接收 tick 预算，供调用方记录峰值。 */
   onBudget?: (budget: ExternalRequestBudget) => void,
 ): Promise<TickResult> {
@@ -184,7 +247,7 @@ async function runTickScoped(
   let queued=false;
   try {
     try{queued=await queueRouting(env);}catch{queued=true;console.warn(JSON.stringify({event:'queue_control_unavailable'}));}
-    await runClaimedTick(env, now, owner, ensureOwned, externalBudget,queued?{passiveOnly:true,deferNotifications:true}:{});
+    await runClaimedTick(env, now, owner, ensureOwned, externalBudget, { ...options, ...(queued ? { passiveOnly: true, deferNotifications: true } : {}) });
     if(queued){try{await enqueueDueChecks(env,now,owner,ensureOwned,externalBudget);}catch(error){if(error instanceof TickLeaseLost)throw error;console.warn(JSON.stringify({event:'queue_enqueue_incomplete'}));}}
     else {
       await runAiTick(env, now, owner, ensureOwned, externalBudget);
@@ -231,8 +294,10 @@ async function runTickScoped(
   return outcome;
 }
 
-export interface ClaimedTickOptions { ids?: Set<string>; passiveOnly?: boolean; batch?: TickWriteBatch; onProcessed?: (id:string)=>void; beforeCheck?: (monitor:Monitor)=>boolean|Promise<boolean>; deferNotifications?: boolean }
+export interface ClaimedTickOptions extends RunTickOptions { ids?: Set<string>; passiveOnly?: boolean; batch?: TickWriteBatch; onProcessed?: (id:string)=>void; beforeCheck?: (monitor:Monitor)=>boolean|Promise<boolean>; deferNotifications?: boolean }
 export async function runClaimedTick(env: Env, now: number, tickOwner: string, ensureOwned: () => Promise<void>, externalBudget: ExternalRequestBudget, options:ClaimedTickOptions={}): Promise<void> {
+  const cooldownSec = steadyStateWriteCooldown(env, options);
+  let hadCheckError = false;
   if(!options.batch&&!options.deferNotifications)await retryPending(env, now, externalBudget, 10);
   await ensureOwned();
   const monitors = (await loadMonitors(env)).filter(m=>(options.ids?options.ids.has(m.id):options.passiveOnly?!isQueueMonitor(m):true)&&(!options.batch||isQueueMonitor(m)));
@@ -311,6 +376,7 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
       agentEntries = r.entries;
       agentAlerts = r.alerts;
     } catch (e) {
+      hadCheckError = true;
       console.error(JSON.stringify({ event: 'agent_rollup_failed', err: String(e) }));
     }
   }
@@ -341,10 +407,20 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
     const outbox = await prepareNotificationOutbox(env, alertEvents, Math.floor(Date.now() / 1000));
     for (const entry of Object.values(next)) entry.revision = crypto.randomUUID();
     const snapshotIds = Object.keys(next);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const transitioned = agentAlerts.length > 0 || snapshotIds.some(id => live[id]?.st !== next[id].st);
+    const availabilityWrites = await prepareAvailabilityDayWrites(env, completedDays, nowSec);
+    const heartbeatWrites = await prepareHeartbeatWrites(env, ring, live);
+    const liveStateSkipped = !options.batch && !hadCheckError && shouldSkipSteadyStateLiveWrite(
+      live, next, nowSec, cooldownSec,
+      transitioned || agentAlertEvents.length > 0 || alertEvents.length > 0 || outbox.length > 0 ||
+        availabilityWrites.length > 0 || heartbeatWrites.length > 0,
+    );
+    const liveWritten = snapshotIds.length > 0 && !liveStateSkipped;
     const writes = [
-      ...(snapshotIds.length ? [{ sql: liveStateSQL[db.type].merge, params: ['all', JSON.stringify(next), Math.floor(Date.now() / 1000)], liveSnapshot: { previous: live, ids: snapshotIds } }] : []),
-      ...await prepareAvailabilityDayWrites(env, completedDays, Math.floor(Date.now() / 1000)),
-      ...await prepareHeartbeatWrites(env, ring, live),
+      ...(liveWritten ? [{ sql: liveStateSQL[db.type].merge, params: ['all', JSON.stringify(next), nowSec], liveSnapshot: { previous: live, ids: snapshotIds } }] : []),
+      ...availabilityWrites,
+      ...heartbeatWrites,
       ...agentAlerts.map((alert) => ({
         sql: eventsSQL[db.type].insert,
         params: [alert.monitor.id, alert.status, alert.message.slice(0, 512), alert.at],
@@ -353,12 +429,14 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
     ];
     if (writes.length) await commitTickWrites(getDB(env), tickOwner, Math.floor(Date.now() / 1000), writes, monitors, [tx => lockLiveSnapshots(tx, live, snapshotIds)]);
     invalidateLive();
+    await publishPublicStatusUpdate(env, nowSec, options, transitioned, liveWritten);
     if (alertEvents.length&&!options.deferNotifications) await retryPending(env, Math.floor(Date.now() / 1000), externalBudget, 10);
     console.log(JSON.stringify({
       event: 'tick',
       checked: 0,
       agents: agentEntries.size,
       total: monitors.length,
+      ...(liveStateSkipped ? { live_state_skipped: true, cooldown_sec: cooldownSec } : {}),
       // Same as below: a held alert is correct silence, so count it.
       // 同下方：告警被暂缓时“没有通知”是正确的，故计数。
       ...(maintenance.suppressed ? { alerts_held: agentAlertEvents.length, maintenance: true } : {}),
@@ -385,6 +463,7 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
         ? checkPush(pushHeartbeats.get(m.id), m.interval_sec, now)
         : runCheck(m, externalBudget),
       monitorProbeSource(m).type === 'agent' ? Promise.resolve(agentProbeResults.get(m.id)!.addons) : runAddons(m, externalBudget, live[m.id]?.ssl).catch((error: unknown) => {
+        hadCheckError = true;
         console.error(JSON.stringify({ monitor: m.id, event: 'addon_check_failed', err: String(error) }));
         return {};
       }),
@@ -472,6 +551,7 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
     }
     const r = results[i];
     if (r.status !== 'fulfilled') {
+      hadCheckError = true;
       if(options.batch)continue;
       if (r.reason instanceof ExternalBudgetExceeded) {
         /**
@@ -556,10 +636,20 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
   const outbox = await prepareNotificationOutbox(env, alertEvents, nowSec);
   for (const entry of Object.values(next)) entry.revision = crypto.randomUUID();
   const snapshotIds = Object.keys(next);
+  const transitioned = eventWrites.length > 0 || agentAlerts.length > 0 || snapshotIds.some(id => live[id]?.st !== next[id].st);
+  const availabilityWrites = await prepareAvailabilityDayWrites(env, completedDays, nowSec);
+  const heartbeatWrites = await prepareHeartbeatWrites(env, ring, live);
+  const liveStateSkipped = !options.batch && !hadCheckError && shouldSkipSteadyStateLiveWrite(
+    live, next, nowSec, cooldownSec,
+    transitioned || eventWrites.length > 0 || agentAlerts.length > 0 || notifyEvents.length > 0 ||
+      alertEvents.length > 0 || outbox.length > 0 || consumedProbeRuns.length > 0 ||
+      availabilityWrites.length > 0 || heartbeatWrites.length > 0,
+  );
+  const liveWritten = snapshotIds.length > 0 && !liveStateSkipped;
   const commitWrites = [
-    ...(snapshotIds.length ? [{ sql: liveStateSQL[db.type].merge, params: ['all', JSON.stringify(next), nowSec], liveSnapshot: { previous: live, ids: snapshotIds } }] : []),
-    ...await prepareAvailabilityDayWrites(env, completedDays, nowSec),
-    ...await prepareHeartbeatWrites(env, ring, live),
+    ...(liveWritten ? [{ sql: liveStateSQL[db.type].merge, params: ['all', JSON.stringify(next), nowSec], liveSnapshot: { previous: live, ids: snapshotIds } }] : []),
+    ...availabilityWrites,
+    ...heartbeatWrites,
     ...eventWrites,
     ...agentAlerts.map((alert) => ({
       sql: eventsSQL[db.type].insert,
@@ -581,9 +671,10 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
   } else {
     writeHeartbeatBatch(env, historyPoints, nowSec);
   }};
-  if(options.batch){options.batch.writes.push(...commitWrites);options.batch.checks.push(tx => lockLiveSnapshots(tx, live, snapshotIds));options.batch.monitors.push(...monitors);options.batch.afterCommit.push(publish);return;}
+  if(options.batch){options.batch.writes.push(...commitWrites);options.batch.checks.push(tx => lockLiveSnapshots(tx, live, snapshotIds));options.batch.monitors.push(...monitors);options.batch.afterCommit.push(publish, () => publishPublicStatusUpdate(env, nowSec, options, transitioned, liveWritten));return;}
   if (commitWrites.length) await commitTickWrites(getDB(env), tickOwner, Math.floor(Date.now() / 1000), commitWrites, monitors, [tx => lockLiveSnapshots(tx, live, snapshotIds)]);
   publish();
+  await publishPublicStatusUpdate(env, nowSec, options, transitioned, liveWritten);
 
   /** Send eligible outbox notifications after live state, history and transitions commit together. / 实时状态、历史和状态变化一起提交后，发送符合条件的发件箱通知。 */
   await ensureOwned();
@@ -595,6 +686,7 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
       checked: probeDue.length,
       agents: agentEntries.size,
       total: monitors.length,
+      ...(liveStateSkipped ? { live_state_skipped: true, cooldown_sec: cooldownSec } : {}),
       /**
        * Report held alerts: during maintenance, silence is correct, so the count is
        * the only thing that distinguishes a working window from broken delivery.

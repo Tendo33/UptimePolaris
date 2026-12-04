@@ -17,7 +17,7 @@ const bundle = await build({ stdin: { resolveDir: process.cwd(), loader: 'ts', c
     return api.fetch(request, env, ctx);
   } };
 ` }, bundle: true, write: false, format: 'esm', target: 'es2022', logLevel: 'error',
-  plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, ({ path }) => ({ path, namespace: 'fixture' })); b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'postgres' ? 'export default function postgres(){throw new Error("unexpected postgres")}' : 'export function connect(){throw new Error("unexpected connect")}' })); } }],
+  plugins: [{ name: 'stub', setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); b.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, ({ path }) => ({ path, namespace: 'fixture' })); b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'postgres' ? 'export default function postgres(){throw new Error("unexpected postgres")}' : 'export function connect(){throw new Error("unexpected connect")}' })); } }],
 });
 const mf = new Miniflare({ modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2025-01-01', d1Databases: { DB: 'presentation' }, r2Buckets: { THEMES: 'presentation-themes' }, bindings: { ADMIN_TOKEN: 'fixture', DATABASE_TYPE: 'd1' } });
 const auth = { authorization: 'Bearer fixture', 'content-type': 'application/json' };

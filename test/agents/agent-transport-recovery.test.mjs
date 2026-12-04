@@ -10,7 +10,7 @@ const built = await build({
   stdin: { contents: "import { api } from './backends/worker/src/api'; let clock = null; const realNow = Date.now; Date.now = () => clock ?? realNow(); export default { fetch: (req, env, ctx) => { const url = new URL(req.url); if (url.pathname === '/__clock') { clock = Number(url.searchParams.get('now')) * 1000; return Response.json({ ok: true }); } return api.fetch(req, env, ctx); } };", resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, format: 'esm', write: false, target: 'es2022', logLevel: 'error',
   plugins: [{ name: 'stubs', setup(b) {
-    b.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, args => ({ path: args.path, namespace: 'stub' }));
+    b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); b.onResolve({ filter: /^(postgres|cloudflare:sockets)$/ }, args => ({ path: args.path, namespace: 'stub' }));
     b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: args.path === 'postgres' ? "export default function postgres() { throw Error('stub'); }" : "export const connect = () => { throw Error('stub'); };" }));
   } }],
 });

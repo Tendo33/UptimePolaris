@@ -38,7 +38,7 @@ export default { async fetch(request, env, ctx) {
   return app.fetch(request, env, ctx);
 } }`;
 const bundle = await build({ stdin: { contents: source, resolveDir: process.cwd(), loader: 'ts' }, bundle: true,
-  format: 'esm', platform: 'neutral', target: 'es2022', write: false, external: ['cloudflare:sockets'],
+  format: 'esm', platform: 'neutral', target: 'es2022', write: false, external: ['cloudflare:sockets', 'cloudflare:workers'],
   plugins: [{ name: 'failing-postgres', setup(builder) {
     builder.onResolve({ filter: /^postgres$/ }, () => ({ path: 'pg', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `import {pgCall} from './entry'; export default function postgres(){ pgCall(); throw new Error('fixture connection failure'); }` }));

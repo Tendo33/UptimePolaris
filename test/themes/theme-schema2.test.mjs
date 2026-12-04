@@ -34,7 +34,7 @@ export default { async fetch(request,env) {
  }
  return new Response('not found',{status:404});
 }};`;
-const bundle=await build({stdin:{contents:code,resolveDir:process.cwd(),sourcefile:'theme-test.ts'},bundle:true,format:'esm',platform:'neutral',target:'es2022',write:false,external:['cloudflare:sockets'],logLevel:'error',plugins:[{name:'pg',setup(b){b.onResolve({filter:/^postgres$/},()=>({path:'pg',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export default function() {}'}));}}]});
+const bundle=await build({stdin:{contents:code,resolveDir:process.cwd(),sourcefile:'theme-test.ts'},bundle:true,format:'esm',platform:'neutral',target:'es2022',write:false,external: ['cloudflare:sockets', 'cloudflare:workers'],logLevel:'error',plugins:[{name:'pg',setup(b){b.onResolve({filter:/^postgres$/},()=>({path:'pg',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export default function() {}'}));}}]});
 const mf=new Miniflare({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2025-01-01',compatibilityFlags:['nodejs_compat','no_handle_cross_request_promise_resolution'],d1Databases:{DB:'theme-schema2'},r2Buckets:{THEMES:'theme-schema2'}});
 const db=await mf.getD1Database('DB'), bucket=await mf.getR2Bucket('THEMES');
 await db.exec(`CREATE TABLE themes(short TEXT PRIMARY KEY,id TEXT UNIQUE,name TEXT,version TEXT,description TEXT,author TEXT,source_url TEXT,manifest_json TEXT,installed_at INTEGER,updated_at INTEGER, deleting INTEGER NOT NULL DEFAULT 0);

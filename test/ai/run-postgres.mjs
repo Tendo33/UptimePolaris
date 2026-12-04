@@ -25,7 +25,7 @@ try {
   const runtime=process.argv.includes('--runtime'),queue=process.argv.includes('--queue'),subscriptions=process.argv.includes('--subscriptions');
   await build({ entryPoints: [subscriptions?'test/subscriptions/postgres.test.ts':queue?'test/queue/postgres.test.ts':runtime?'test/ai/runtime-postgres.test.ts':'test/ai/management-postgres.test.ts'], outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external',
     plugins: [{ name: 'worker-socket', setup(b) {
-      b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket', namespace: 'fixture' }));
+      b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare-workers-stub', namespace: 'cf-workers-stub' })); b.onLoad({ filter: /.*/, namespace: 'cf-workers-stub' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', loader: 'js' })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket', namespace: 'fixture' }));
       b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export function connect(){throw new Error("unexpected socket")}' }));
     } }],
   });

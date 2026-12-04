@@ -50,7 +50,7 @@ export default { async fetch(request, env, ctx) {
 } };`;
 const workerBundle = await build({
   stdin: { contents: workerSource, resolveDir: process.cwd(), sourcefile: 'theme-layout-worker.ts' },
-  bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'error', external: ['cloudflare:sockets'],
+  bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'error', external: ['cloudflare:sockets', 'cloudflare:workers'],
   plugins: [{ name: 'stub-postgres', setup(build) {
     build.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres-stub', namespace: 'pgstub' }));
     build.onLoad({ filter: /.*/, namespace: 'pgstub' }, () => ({ contents: "export default function postgres() { throw new Error('postgres stub reached'); }" }));

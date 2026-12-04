@@ -2,7 +2,7 @@ import type { Env } from '../../types';
 import { getDB } from '../db/factory';
 import { databaseIdentity } from '../db/setup-control';
 
-export const PUBLIC_CACHE_CONTROL = 'public, max-age=15, stale-while-revalidate=45';
+export const PUBLIC_CACHE_CONTROL = 'public, max-age=65, stale-while-revalidate=60';
 
 const PAGE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -36,7 +36,7 @@ export function publicCacheKey(request: Request, revision?: string): Request | n
 
   const path = url.pathname;
   let canonical: URL | null = null;
-  if (path === '/api/public/status' && values.size === 0) {
+  if ((path === '/api/public/status' || path === '/api/public/status.json') && values.size === 0) {
     canonical = new URL(path, url.origin);
   } else if (path === '/api/public/servers' && values.size === 0) {
     canonical = new URL(path, url.origin);
@@ -82,7 +82,7 @@ export function publicCacheKey(request: Request, revision?: string): Request | n
 export function publicCacheTags(target: Request | URL | string): string[] {
   const url = target instanceof URL ? target : new URL(typeof target === 'string' ? target : target.url, 'https://public-cache.invalid');
   const path = url.pathname;
-  if (path === '/api/public/status' || path === '/api/public/status/detail') return ['public-status'];
+  if (path === '/api/public/status' || path === '/api/public/status.json' || path === '/api/public/status/detail') return ['public-status'];
   if (path === '/api/public/config') return ['public-config'];
   if (path === '/api/public/monitors' || /^\/api\/public\/(?:monitors\/\d+|agent\/detail\/\d+)$/.test(path)) return ['public-monitors'];
   if (path === '/api/public/servers' || /^\/api\/public\/servers\/[^/]+$/.test(path)) return ['public-servers'];
@@ -99,7 +99,7 @@ export function publicWritePurgeTags(path: string): string[] {
   return [];
 }
 
-export async function purgePublicCacheTags(ctx: (Pick<ExecutionContext, 'waitUntil'> & { cache?: Pick<CacheContext, 'purge'> }) | undefined, tags: string[]): Promise<void> {
+export async function purgePublicCacheTags(ctx: { waitUntil?: ExecutionContext['waitUntil']; cache?: Pick<CacheContext, 'purge'> } | undefined, tags: string[]): Promise<void> {
   if (!tags.length || typeof ctx?.cache?.purge !== 'function') return;
   try {
     await ctx.cache.purge({ tags });
@@ -155,6 +155,7 @@ export async function cachePublicResponse(
 export async function invalidatePublicCache(cache: Cache, origin: string): Promise<void> {
   await Promise.all([
     cache.delete(new Request(new URL('/api/public/status', origin))),
+    cache.delete(new Request(new URL('/api/public/status.json', origin))),
     cache.delete(new Request(new URL('/api/public/config?pageId=default', origin))),
     cache.delete(new Request(new URL('/api/public/monitors?pageId=default', origin))),
     cache.delete(new Request(new URL('/api/public/servers', origin))),

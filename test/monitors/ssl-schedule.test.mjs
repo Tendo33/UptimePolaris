@@ -8,7 +8,7 @@ const bundle = await build({
   stdin: { contents: "export { runAddons } from './backends/worker/src/lib/check/run'; export { ExternalRequestBudget } from './backends/worker/src/lib/http/request-budget';", resolveDir: process.cwd() },
   bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'error',
   plugins: [{ name: 'no-transport-check', setup(builder) {
-    builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'fixture' }));
+    builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare-workers-stub', namespace: 'cf-workers-stub' })); builder.onLoad({ filter: /.*/, namespace: 'cf-workers-stub' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', loader: 'js' })); builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: "export function connect() { throw new Error('SSL schedule must not invoke a transport check'); }" }));
   } }],
 });

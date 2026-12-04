@@ -35,7 +35,7 @@ const bundled = await build({
   plugins: [{
     name: 'runtime-stubs',
     setup(builder) {
-      builder.onResolve({ filter: /^(cloudflare:sockets|postgres)$/ }, ({ path }) => ({ path, namespace: 'stub' }));
+      builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); builder.onResolve({ filter: /^(cloudflare:sockets|postgres)$/ }, ({ path }) => ({ path, namespace: 'stub' }));
       builder.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => ({
         contents: path === 'postgres'
           ? 'export default function() { throw Error("unused Postgres driver"); }'

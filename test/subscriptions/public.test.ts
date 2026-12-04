@@ -61,6 +61,7 @@ try {
         assert.notEqual(await publicVisibilityRevision(env), revision, 'subscription writes rotate the public cache generation');
         assert.deepEqual(deleted.sort(), [
           'https://fixture.test/api/public/status',
+          'https://fixture.test/api/public/status.json',
           'https://fixture.test/api/public/config?pageId=default',
           'https://fixture.test/api/public/monitors?pageId=default',
           'https://fixture.test/api/public/servers',

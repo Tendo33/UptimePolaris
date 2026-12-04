@@ -47,7 +47,7 @@ const built = await build({
     {
       name: 'site-icon-stubs',
       setup(b) {
-        b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'stub' }));
+        b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'stub' }));
         b.onResolve({ filter: /^postgres$/ }, () => ({ path: 'postgres-stub', namespace: 'pgstub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
           contents: 'export const connect = () => { throw new Error("no sockets in this test"); };',

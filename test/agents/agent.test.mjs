@@ -66,7 +66,7 @@ async function harness() {
         setup(b) {
           /* 本套件不执行原始 socket；替身被调用时立即失败。
            * Raw sockets are outside this fixture; fail if the stub is called. */
-          b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({
+          b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare:workers', external: true })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({
             path: 'cloudflare-sockets',
             namespace: 'stub',
           }));

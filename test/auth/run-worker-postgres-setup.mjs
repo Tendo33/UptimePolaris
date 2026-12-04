@@ -46,7 +46,7 @@ try {
           parsed.searchParams.set('sslmode', 'disable');
           return postgres(parsed.toString(), {...options, ssl: false});
         }` }));
-      b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket', namespace: 'fixture' }));
+      b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare-workers-stub', namespace: 'cf-workers-stub' })); b.onLoad({ filter: /.*/, namespace: 'cf-workers-stub' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', loader: 'js' })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket', namespace: 'fixture' }));
       b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export function connect(){throw new Error("unexpected Worker socket")}' }));
     } }] });
   execFileSync(process.execPath, [outfile], { stdio: 'inherit', windowsHide: true, env: { ...process.env, UPTIME_FIXTURE_PORT: String(port) } });

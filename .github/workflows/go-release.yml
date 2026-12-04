@@ -20,15 +20,15 @@ jobs:
     steps:
       # Tags and the previous release commit are needed to scope the notes.
       # 生成说明需要 tag 和上一个发布提交，因此取完整历史。
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: backends/go/go.mod
           cache-dependency-path: backends/go/go.sum

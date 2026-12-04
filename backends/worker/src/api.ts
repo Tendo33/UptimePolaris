@@ -24,6 +24,7 @@ import { invalidateConfig } from './lib/monitor/store';
 import { notifyRoutes } from './lib/notification/routes';
 import { PUBLIC_CACHE_CONTROL, cachePublicResponse, invalidatePublicCache, invalidateVisibilityRevisionCache, publicCacheKey, publicCacheTags, publicVisibilityRevision, publicWritePurgeTags, purgePublicCacheTags, visibilityRevisionWrite } from './lib/public/cache';
 import { publicRoutes } from './lib/public/routes';
+import { PUBLIC_STATUS_SNAPSHOT_KEY } from './lib/public/r2-snapshot';
 import { settingsRoutes } from './lib/settings/routes';
 import { themeRoutes } from './lib/theme/routes';
 import { themeStoreRoutes } from './lib/theme/store';
@@ -59,6 +60,7 @@ api.use('/api/*', async (c, next) => {
 api.use('/api/*', async (c, next) => {
   if (!new URL(c.req.url).pathname.startsWith('/api/public/')) return next();
   const outputPath = new URL(c.req.url).pathname;
+  if (outputPath === '/api/public/status.json' && c.env.THEMES) return next();
   if (outputPath.startsWith('/api/public/badge/') || outputPath.startsWith('/api/public/feed.') || outputPath === '/api/public/incidents') return next();
   const baseKey = publicCacheKey(c.req.raw);
   const key = baseKey ? publicCacheKey(c.req.raw, await publicVisibilityRevision(c.env)) : null;
@@ -72,7 +74,9 @@ api.use('/api/*', async (c, next) => {
 
   const cache = caches.default;
   let cached: Response | undefined;
-  try { cached = await cache.match(key) ?? undefined; } catch { cached = undefined; }
+  try { cached = await cache.match(key) ?? undefined; } catch (error) {
+    console.error(JSON.stringify({ event: 'public_cache_read_failed', err: String(error) }));
+  }
   if (cached) {
     const headers = new Headers(cached.headers);
     headers.set('x-public-cache', 'HIT');
@@ -90,7 +94,9 @@ api.use('/api/*', async (c, next) => {
   if (tags.length) headers.set('cache-tag', tags.join(','));
   headers.set('x-public-cache', 'MISS');
   const miss = new Response(response.clone().body, { status: response.status, statusText: response.statusText, headers });
-  try { await cachePublicResponse(cache, key, miss); } catch {}
+  try { await cachePublicResponse(cache, key, miss); } catch (error) {
+    console.error(JSON.stringify({ event: 'public_cache_write_failed', err: String(error) }));
+  }
   c.res = miss;
   return miss;
 });
@@ -114,10 +120,18 @@ api.use('/api/*', async (c, next) => {
     const revision = visibilityRevisionWrite(Math.floor(Date.now() / 1000), db.type === 'postgres');
     await db.execute(revision.sql, revision.params);
     invalidateVisibilityRevisionCache(c.env);
+    if (c.env.THEMES) {
+      try { await c.env.THEMES.delete(PUBLIC_STATUS_SNAPSHOT_KEY); } catch (error) {
+        console.error(JSON.stringify({ event: 'r2_status_snapshot_invalidation_failed', key: PUBLIC_STATUS_SNAPSHOT_KEY, err: String(error) }));
+        throw error;
+      }
+    }
     // Invalidate this isolate as well as the edge cache.
     // 同时使当前 isolate 和边缘缓存失效。
     if (path === '/api/admin/settings' || path.startsWith('/api/admin/settings/') || path.startsWith('/api/admin/agents/')) invalidateConfig();
-    try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin); } catch {}
+    try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin); } catch (error) {
+      console.error(JSON.stringify({ event: 'public_cache_invalidation_failed', err: String(error) }));
+    }
     await purgePublicCacheTags(c.executionCtx, publicWritePurgeTags(path));
   }
 });
@@ -169,6 +183,7 @@ api.use('/api/*', async (c, next) => {
     '/api/public/feed.rss',
     '/api/public/feed.atom',
     '/api/public/status',
+    '/api/public/status.json',
     '/api/public/status/detail',
     '/api/public/config',
     '/api/public/maintenance',

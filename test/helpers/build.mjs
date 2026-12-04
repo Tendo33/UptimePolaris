@@ -21,7 +21,7 @@ if (!entry || !outfile) {
 const stubWorkersModules = {
   name: 'stub-workers-modules',
   setup(b) {
-    b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({
+    b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare-workers-stub', namespace: 'cf-workers-stub' })); b.onLoad({ filter: /.*/, namespace: 'cf-workers-stub' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', loader: 'js' })); b.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({
       path: 'cloudflare-sockets-stub',
       namespace: 'stub',
     }));

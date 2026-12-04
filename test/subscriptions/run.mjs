@@ -8,7 +8,7 @@ try {
   for (const name of process.argv[2] ? [process.argv[2]] : ['descriptor', 'fetch', 'destination', 'runtime', 'pagination', 'cache', 'icon', 'worker', 'public', 'repositories']) {
     const outfile = join(directory, `subscription-${name}.mjs`);
     await build({ entryPoints: [`test/subscriptions/${name}.test.ts`], outfile, bundle: true, platform: 'node', format: 'esm', packages: 'external', plugins: [{ name: 'worker-socket', setup(builder) {
-      builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket', namespace: 'fixture' }));
+      builder.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'cloudflare-workers-stub', namespace: 'cf-workers-stub' })); builder.onLoad({ filter: /.*/, namespace: 'cf-workers-stub' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', loader: 'js' })); builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'socket', namespace: 'fixture' }));
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export function connect(){throw new Error("unexpected socket")}' }));
     } }] });
     try {

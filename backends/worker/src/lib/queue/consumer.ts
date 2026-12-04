@@ -125,6 +125,7 @@ export async function consumeCheckQueue(batch: MessageBatch<unknown>, env: Env, 
           try {
             if (nativeTasks.length) {
               await runClaimedTick(scoped, now, owner, ensure, budget, {
+                ctx,
                 ids: new Set(nativeTasks.map(task => task.id)), batch: writes,
                 onProcessed: id => onProcessed('monitor', id),
                 beforeCheck: async monitor => Date.now() + monitor.timeout_ms + 5000 <= deadline &&
