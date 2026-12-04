@@ -141,7 +141,7 @@
     "esbuild@0.25.4": true
   },
   "dependencies": {
-    "hono": "^4.13.21",
+    "hono": "^4.13.23",
     "postgres": "^3.4.9"
   }
 }
