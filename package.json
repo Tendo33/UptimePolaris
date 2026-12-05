@@ -143,5 +143,10 @@
   "dependencies": {
     "hono": "^4.13.23",
     "postgres": "^3.4.10"
+  },
+  "overrides": {
+    "sharp": "^0.35.5",
+    "undici": "^7.30.1",
+    "ws": "^8.23.0"
   }
 }
