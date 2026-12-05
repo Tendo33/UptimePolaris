@@ -2,12 +2,14 @@
 
 import type { Context } from 'hono';
 import { Hono } from 'hono';
+import { TWO_FACTOR_MAX_ATTEMPTS } from '../../../../../shared/two-factor';
 import type { Env } from '../../types';
 import { readBoundedBody } from '../http/binary';
 import { boundedRequestBody } from '../http/body-limit';
 import { parseTargetUrl } from '../db/data-migration';
 import { bootstrapSchema } from '../db/bootstrap';
 import { getDB, withSelectedDatabase } from '../db/factory';
+import { authSQL } from '../db/sql/auth';
 import { databaseType, deployedDatabaseType } from '../db/setup-control';
 import { initializePostgres } from '../db/setup-postgres';
 import { abandonDatabaseClaim, claimDatabase, completedOperation, d1HasUsers, databaseClaimActive, deployedDatabase, discardPendingDatabase, finishDatabaseClaim, markAccountStarted, pendingDatabase, pendingDatabaseUrl, releaseDatabaseClaim, resetAccountStarted, saveDatabaseConfiguration, setupDatabaseOptions } from '../db/setup-control';
@@ -49,6 +51,20 @@ import {
   verifyPassword,
   type User,
 } from './service';
+import {
+  consumeRecoveryCode,
+  decryptTotpSecret,
+  normalizeTotpCode,
+  parseRecoveryHashes,
+  TwoFactorError,
+  verifyTotpCode,
+} from './totp';
+import {
+  createTwoFactorChallenge,
+  findUserById,
+  getUserTotp,
+  type TwoFactorChallengeRow,
+} from './two-factor-routes';
 
 /** 初始化账号、登录会话及账号资料接口。 / Endpoints for account setup, login sessions, and account details. */
 export const authRoutes = new Hono<{ Bindings: Env }>();
@@ -504,6 +520,17 @@ authRoutes.post('/api/auth/login', async (c) => {
     }
   }
 
+  const totp = await getUserTotp(c.env, user.id);
+  if (totp && totp.enabled === 1) {
+    const challenge = await createTwoFactorChallenge(c.env, user.id);
+    return c.json({
+      ok: true,
+      requiresTwoFactor: true,
+      challengeToken: challenge.challengeToken,
+      expiresAt: challenge.expiresAt,
+    });
+  }
+
   const { token, expiresAt } = await createSession(
     c.env,
     user.id,
@@ -518,6 +545,106 @@ authRoutes.post('/api/auth/login', async (c) => {
     ok: true,
     user: { id: user.id, username: user.username },
     /** Returned with login so the console can warn about default credentials without another request. / 登录响应一并返回，控制台无需再次请求即可提示默认凭据。 */
+    expiresAt,
+  });
+});
+
+authRoutes.post('/api/auth/2fa/verify', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json<unknown>();
+  } catch {
+    return c.json({ error: 'invalid_request' }, 400);
+  }
+  if (!isObjectBody(body) || typeof body.challengeToken !== 'string' || typeof body.code !== 'string') {
+    return c.json({ error: 'invalid_request' }, 400);
+  }
+
+  const challengeToken = body.challengeToken.trim();
+  const code = body.code.trim();
+  if (!challengeToken || !code) return c.json({ error: 'invalid_request' }, 400);
+
+  const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown';
+  const ipKey = `2fa-ip:${await sha256Hex(ip)}`;
+  let allowed: boolean;
+  try {
+    allowed = await reserveLoginAttempt(c.env, [ipKey]);
+  } catch {
+    return c.json({ error: 'database_unavailable' }, 503);
+  }
+  if (!allowed) return c.json({ error: 'too_many_attempts' }, 429);
+
+  const db = getDB(c.env);
+  const now = Math.floor(Date.now() / 1000);
+  const tokenHash = await sha256Hex(challengeToken);
+  const challenge = await db.queryOne<TwoFactorChallengeRow>(authSQL[db.type].getTwoFactorChallenge, [tokenHash]);
+  if (!challenge || challenge.expires_at <= now) {
+    if (challenge) await db.execute(authSQL[db.type].deleteTwoFactorChallenge, [tokenHash]);
+    return c.json({ error: 'two_factor_challenge_expired' }, 401);
+  }
+  if (challenge.attempts >= TWO_FACTOR_MAX_ATTEMPTS) {
+    await db.execute(authSQL[db.type].deleteTwoFactorChallenge, [tokenHash]);
+    return c.json({ error: 'too_many_attempts' }, 429);
+  }
+
+  const user = await findUserById(c.env, challenge.user_id);
+  const totp = user ? await getUserTotp(c.env, user.id) : null;
+  if (!user || !totp || totp.enabled !== 1) {
+    await db.execute(authSQL[db.type].deleteTwoFactorChallenge, [tokenHash]);
+    return c.json({ error: 'two_factor_challenge_expired' }, 401);
+  }
+
+  let verified = false;
+  try {
+    if (normalizeTotpCode(code)) {
+      const secret = await decryptTotpSecret(totp.secret_ciphertext, user.id, c.env.ADMIN_TOKEN ?? '');
+      const check = await verifyTotpCode(secret, code, { nowSec: now, lastUsedStep: totp.last_used_step });
+      if (check.ok) {
+        const updated = await db.execute(authSQL[db.type].advanceTotpStep, [check.step, now, user.id, check.step]);
+        verified = updated.rowsAffected === 1;
+      }
+    } else {
+      const check = await consumeRecoveryCode(user.id, code, parseRecoveryHashes(totp.recovery_codes_json));
+      if (check.ok) {
+        const updated = await db.execute(authSQL[db.type].updateRecoveryCodes, [
+          JSON.stringify(check.remainingHashes),
+          now,
+          user.id,
+        ]);
+        verified = updated.rowsAffected === 1;
+      }
+    }
+  } catch (error) {
+    if (error instanceof TwoFactorError) {
+      return c.json({ error: error.code }, error.status as 400 | 401 | 403 | 409 | 429 | 503);
+    }
+    throw error;
+  }
+
+  if (!verified) {
+    if (challenge.attempts + 1 >= TWO_FACTOR_MAX_ATTEMPTS) {
+      await db.execute(authSQL[db.type].deleteTwoFactorChallenge, [tokenHash]);
+    } else {
+      await db.execute(authSQL[db.type].incrementTwoFactorChallengeAttempts, [tokenHash]);
+    }
+    return c.json({ error: 'invalid_two_factor_code' }, 401);
+  }
+
+  await db.execute(authSQL[db.type].deleteTwoFactorChallenge, [tokenHash]);
+  await clearLoginAttempts(c.env, [ipKey]);
+
+  const { token, expiresAt } = await createSession(
+    c.env,
+    user.id,
+    c.req.header('user-agent') ?? null,
+  );
+  c.header(
+    'set-cookie',
+    sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url)),
+  );
+  return c.json({
+    ok: true,
+    user: { id: user.id, username: user.username },
     expiresAt,
   });
 });

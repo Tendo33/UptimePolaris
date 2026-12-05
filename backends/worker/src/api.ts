@@ -11,6 +11,7 @@ import { HTTPException } from 'hono/http-exception';
 import { agentRoutes } from './lib/agent/routes';
 import { agentTransportRoutes } from './lib/agent/transport-routes';
 import { authRoutes, currentUser } from './lib/auth/routes';
+import { twoFactorAdminRoutes } from './lib/auth/two-factor-routes';
 import { safeEqual } from './lib/auth/service';
 import { trustedWriteOrigin } from './lib/auth/origin';
 import { dbScopeMiddleware, getDB } from './lib/db/factory';
@@ -178,6 +179,7 @@ api.use('/api/*', async (c, next) => {
     '/api/auth/session',
     '/api/auth/external',
     '/api/auth/login',
+    '/api/auth/2fa/verify',
     '/api/auth/logout',
     '/api/public/incidents',
     '/api/public/feed.rss',
@@ -246,6 +248,7 @@ api.use('/api/*', async (c, next) => {
 });
 
 /** Hono applies middleware in registration order; management routes must follow the gate. / Hono 按注册顺序执行中间件；管理路由必须位于鉴权之后。 */
+api.route('/', twoFactorAdminRoutes);
 api.route('/', incidentRoutes);
 api.route('/', operationsRoutes);
 api.route('/', notifyRoutes);

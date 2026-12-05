@@ -72,6 +72,14 @@ const ERROR_KEYS: Record<string, string> = {
   internal_error: 'error.server', database_unavailable: 'error.server',
   avatar_invalid: 'admin.account.avatarInvalid',
   external_account_managed: 'admin.account.externalManaged',
+  invalid_two_factor_code: 'admin.twoFactor.errors.invalidCode',
+  two_factor_challenge_expired: 'admin.twoFactor.errors.challengeExpired',
+  too_many_attempts: 'admin.twoFactor.errors.tooManyAttempts',
+  two_factor_already_enabled: 'admin.twoFactor.errors.alreadyEnabled',
+  two_factor_not_enabled: 'admin.twoFactor.errors.notEnabled',
+  two_factor_setup_required: 'admin.twoFactor.errors.setupRequired',
+  two_factor_key_unavailable: 'admin.twoFactor.errors.keyUnavailable',
+  two_factor_decryption_failed: 'admin.twoFactor.errors.decryptionFailed',
   empty_upload: 'error.themePackage', empty_download: 'error.themePackage',
 
   // 输入校验错误提示修改字段；精确业务码仍保留在 ApiError 中。

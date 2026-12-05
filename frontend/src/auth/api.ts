@@ -1,6 +1,15 @@
 import { requestJson as request } from '../api/client';
 import type { AccountAvatarInfo, SessionInfo } from './types';
 import type { SetupDatabaseSelection } from '../../../shared/setup';
+import type {
+  LoginResponse,
+  LoginSessionResponse,
+  TwoFactorDisableResponse,
+  TwoFactorEnableResponse,
+  TwoFactorRegenerateRecoveryResponse,
+  TwoFactorSetupPayload,
+  TwoFactorStatus,
+} from '../../../shared/two-factor';
 
 /** Requires the current password; omitted next/username fields are unchanged, but omitting both is rejected. / 需要当前密码；省略的 next 或 username 保持不变，但不能同时省略。 */
 function changeAccount(current: string, fields: { next?: string; username?: string }) {
@@ -27,11 +36,20 @@ export const authApi = {
     }),
 
   login: (username: string, password: string) =>
-    request<{ ok: true; user: { id: string; username: string } }>(
+    request<LoginResponse>(
       '/api/auth/login',
       {
         method: 'POST',
         body: JSON.stringify({ username, password }),
+      },
+    ),
+
+  verifyTwoFactor: (challengeToken: string, code: string) =>
+    request<LoginSessionResponse>(
+      '/api/auth/2fa/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ challengeToken, code }),
       },
     ),
 
@@ -49,4 +67,24 @@ export const accountAvatarApi = {
     method: 'POST', headers: { 'content-type': 'image/png' }, body: image,
   }),
   remove: () => request<AccountAvatarInfo>('/api/auth/avatar', { method: 'DELETE' }),
+};
+
+export const twoFactorApi = {
+  status: () => request<TwoFactorStatus>('/api/admin/auth/2fa/status'),
+  setup: () => request<TwoFactorSetupPayload>('/api/admin/auth/2fa/setup', { method: 'POST' }),
+  enable: (code: string) =>
+    request<TwoFactorEnableResponse>('/api/admin/auth/2fa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disable: (currentPassword: string, code: string) =>
+    request<TwoFactorDisableResponse>('/api/admin/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, code }),
+    }),
+  regenerateRecoveryCodes: (currentPassword: string, code: string) =>
+    request<TwoFactorRegenerateRecoveryResponse>('/api/admin/auth/2fa/recovery-codes/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, code }),
+    }),
 };

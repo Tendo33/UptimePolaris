@@ -48,12 +48,15 @@ const DEFAULT_REDIRECT = '/admin';
  */
 export function LoginPage() {
   const t = useTranslations('admin');
-  const { session, login, externalLogin } = useAuth();
+  const { session, login, verifyTwoFactor, externalLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [localSubmitting, setLocalSubmitting] = useState(false);
   const [externalSubmitting, setExternalSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -161,7 +164,12 @@ export function LoginPage() {
     setLocalError(null);
     setExternalError(null);
     try {
-      await login(username, password);
+      const res = await login(username, password);
+      if (res && res.requiresTwoFactor) {
+        setChallengeToken(res.challengeToken);
+        setTwoFactorCode('');
+        setUseRecoveryCode(false);
+      }
       // AuthProvider has the session by now; the effect above performs the
       // redirect. Navigating here as well would race it and could push a
       // duplicate history entry.
@@ -173,6 +181,34 @@ export function LoginPage() {
     } finally {
       setLocalSubmitting(false);
     }
+  }
+
+  async function onVerifyTwoFactor(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !challengeToken || !twoFactorCode.trim()) return;
+
+    setLocalSubmitting(true);
+    setLocalError(null);
+    try {
+      await verifyTwoFactor(challengeToken, twoFactorCode.trim());
+    } catch (err) {
+      const code = err instanceof Error ? err.message : String(err);
+      if (code === 'two_factor_challenge_expired') {
+        setChallengeToken(null);
+        setTwoFactorCode('');
+        setUseRecoveryCode(false);
+      }
+      setLocalError(readableError(err, t));
+    } finally {
+      setLocalSubmitting(false);
+    }
+  }
+
+  function cancelTwoFactor() {
+    setChallengeToken(null);
+    setTwoFactorCode('');
+    setUseRecoveryCode(false);
+    setLocalError(null);
   }
 
   return (
@@ -195,10 +231,79 @@ export function LoginPage() {
               <span className="mb-6 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--polaris-line)] bg-[var(--polaris-card)] shadow-[0_1px_2px_rgb(0_0_0/0.05)]">
                 <img src={BRAND_ICON} alt="" width={24} height={24} />
               </span>
-              <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em]">{t('login.title')}</h1>
-              <p className="mt-1.5 text-[13.5px] text-[var(--polaris-ink-3)]">{t('login.subtitle')}</p>
+              <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em]">
+                {challengeToken ? t('login.twoFactorTitle') : t('login.title')}
+              </h1>
+              <p className="mt-1.5 text-[13.5px] text-[var(--polaris-ink-3)]">
+                {challengeToken
+                  ? (useRecoveryCode ? t('login.twoFactorRecoverySubtitle') : t('login.twoFactorSubtitle'))
+                  : t('login.subtitle')}
+              </p>
             </div>
 
+            {challengeToken ? (
+              <form onSubmit={onVerifyTwoFactor} className="flex flex-col gap-3.5" noValidate>
+                <Input
+                  autoFocus
+                  isRequired
+                  label={useRecoveryCode ? t('login.twoFactorRecoveryLabel') : t('login.twoFactorCodeLabel')}
+                  labelPlacement="outside"
+                  placeholder={useRecoveryCode ? t('login.twoFactorRecoveryPlaceholder') : t('login.twoFactorCodePlaceholder')}
+                  autoComplete={useRecoveryCode ? 'off' : 'one-time-code'}
+                  inputMode={useRecoveryCode ? 'text' : 'numeric'}
+                  classNames={{ input: 'font-mono tracking-[0.14em]' }}
+                  value={twoFactorCode}
+                  onValueChange={setTwoFactorCode}
+                  isDisabled={busy}
+                  startContent={<ShieldCheck size={15} className="shrink-0 text-[var(--polaris-ink-4)]" />}
+                />
+
+                {localError ? (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-[10px] border border-danger/20 bg-danger/[0.04] px-3 py-2.5 text-[12.5px] text-danger-600"
+                  >
+                    <AlertCircle size={15} className="mt-px shrink-0" />
+                    {localError}
+                  </p>
+                ) : null}
+
+                <Button
+                  type="submit"
+                  color="primary"
+                  className="mt-2 h-10 w-full text-[13.5px] font-medium shadow-[0_1px_2px_rgb(0_0_0/0.12),inset_0_1px_0_rgb(255_255_255/0.08)]"
+                  isDisabled={busy || !twoFactorCode.trim()}
+                  startContent={localSubmitting ? <Loader2 className="animate-spin" size={16} /> : null}
+                  endContent={localSubmitting ? null : <ArrowRight size={16} />}
+                >
+                  {localSubmitting ? t('login.twoFactorVerifying') : t('login.twoFactorSubmit')}
+                </Button>
+
+                <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px]">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setUseRecoveryCode((prev) => !prev);
+                      setTwoFactorCode('');
+                      setLocalError(null);
+                    }}
+                    className="text-[var(--polaris-ink-3)] transition-colors hover:text-[var(--polaris-ink)] disabled:opacity-50"
+                  >
+                    {useRecoveryCode ? t('login.twoFactorUseTotp') : t('login.twoFactorUseRecovery')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={cancelTwoFactor}
+                    className="text-[var(--polaris-ink-3)] transition-colors hover:text-[var(--polaris-ink)] disabled:opacity-50"
+                  >
+                    {t('login.twoFactorBack')}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
             {session.externalAuth ? (
               <>
                 <div className="mb-4">
@@ -297,6 +402,8 @@ export function LoginPage() {
                 {localSubmitting ? t('login.submitting') : t('login.submit')}
               </Button>
             </form>
+              </>
+            )}
 
             <div className="mt-8 flex items-center gap-3 text-[12px] text-[var(--polaris-ink-4)]">
               <span className="h-px flex-1 bg-[var(--polaris-line)]" />
@@ -339,6 +446,9 @@ function Brand({ compact = false }: { compact?: boolean }) {
 function readableError(err: unknown, t: ReturnType<typeof useTranslations>): string {
   const code = err instanceof Error ? err.message : String(err);
   if (code === 'invalid_credentials') return t('login.invalid');
+  if (code === 'invalid_two_factor_code') return t('twoFactor.errors.invalidCode');
+  if (code === 'two_factor_challenge_expired') return t('twoFactor.errors.challengeExpired');
+  if (code === 'too_many_attempts') return t('twoFactor.errors.tooManyAttempts');
   if (code === 'invalid_auth_config') return t('login.authConfigInvalid');
   if (code === 'database_unavailable') return t('login.dbUnavailable');
   if (code === 'network_error') return t('login.network');

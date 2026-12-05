@@ -690,6 +690,7 @@ func (a *App) rollupHistory(ctx context.Context, force bool) error {
 			{"event", "created_at", now - int64(number(settings["retention.eventDays"]))*86400},
 			{"delivery", "created_at", now - 90*86400},
 			{"session", "expires_at", now},
+			{"two_factor_challenge", "expires_at", now},
 			{"login_limit", "started", now - 86400},
 		} {
 			stamp := t.store.documentInt("data", cutoff.field)

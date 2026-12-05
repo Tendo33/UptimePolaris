@@ -37,6 +37,7 @@ import { formatCompact } from '../format';
 import { SiteIconUpload } from './SiteIconUpload';
 import { MaintenanceWindowEditor } from './MaintenanceWindowEditor';
 import { MotionPreferenceControl } from './MotionPreferenceControl';
+import { TwoFactorPanel } from './TwoFactorPanel';
 import { useReducedMotion } from '@/lib/useReducedMotion';
 import type { MaintenanceWindow, SettingSpec, UsageReport } from './types';
 
@@ -489,6 +490,7 @@ export function SettingsSections({
                     </>
                   ) : null}
                   {group === 'site' ? <MotionPreferenceControl /> : null}
+                  {group === 'security' ? <TwoFactorPanel /> : null}
 
                   {/*
                     Save status, not a save button.

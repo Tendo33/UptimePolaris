@@ -55,6 +55,7 @@ const EXPECTED_PG_MIGRATIONS = [
   '0044_runtime_settings.postgres.sql',
   '0045_agent_summary_samples.postgres.sql',
   '0046_d1_read_indexes.postgres.sql',
+  '0047_two_factor_auth.postgres.sql',
 ] as const;
 
 export interface MigrateProbeResult {
@@ -122,6 +123,8 @@ export async function probeSchema(
     ...['agent_id', 'tag_id'].map(column => `agent_tag_links.${column}`),
     ...['id', 'owner', 'lease_until', 'completed_minute'].map((column) => `cron_tick_lease.${column}`),
     ...['key_hash', 'attempts', 'window_started', 'locked_until'].map((column) => `auth_login_limits.${column}`),
+    ...['user_id', 'enabled', 'secret_ciphertext', 'recovery_codes_json', 'last_used_step', 'enabled_at', 'created_at', 'updated_at'].map((column) => `user_totp.${column}`),
+    ...['token_hash', 'user_id', 'created_at', 'expires_at', 'attempts'].map((column) => `auth_two_factor_challenges.${column}`),
     ...['agent_id', 'version', 'public_ipv6', 'report_interval_secs', 'probe_capabilities', 'gpus_json', 'sensors_json', 'containers_json'].map((column) => `machine_live.${column}`),
     ...['agent_id', 'days_json', 'updated_at'].map(column => `agent_history_daily.${column}`),
     ...['agent_id', 'sample_count', 'duration_sec', 'quality', 'net_up_bytes', 'net_down_bytes', 'network_duration_sec', 'cpu_samples', 'mem_samples'].map((column) => `machine_history.${column}`),
@@ -152,6 +155,8 @@ export async function probeSchema(
     'idx_agent_probe_jobs_expired',
     'idx_agent_probe_jobs_deadline',
     'idx_agent_probe_jobs_completed',
+    'idx_auth_2fa_challenges_user',
+    'idx_auth_2fa_challenges_expires',
   ];
   const missingIndexes = requiredIndexes.filter((name) => !indexNames.has(name));
   if (missingIndexes.length) missing.push(`indexes:${missingIndexes.join(',')}`);

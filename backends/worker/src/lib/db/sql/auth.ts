@@ -2,6 +2,7 @@
 
 const d1 = {
   findUserByName: 'SELECT * FROM users WHERE username = ? COLLATE NOCASE',
+  findUserById: 'SELECT * FROM users WHERE id = ?',
   countUsers: 'SELECT COUNT(*) AS n FROM users',
   getSetupState: 'SELECT completed FROM auth_setup_state WHERE id = 1',
   claimSetup: 'UPDATE auth_setup_state SET claim_id = ? WHERE id = 1 AND completed = 0 AND claim_id IS NULL AND NOT EXISTS (SELECT 1 FROM users)',
@@ -44,6 +45,37 @@ const d1 = {
       WHERE s.token_hash = ?`,
   deleteSessionByHash: 'DELETE FROM sessions WHERE token_hash = ?',
   deleteSessionsForUser: 'DELETE FROM sessions WHERE user_id = ?',
+
+  getUserTotp: 'SELECT * FROM user_totp WHERE user_id = ?',
+  upsertPendingTotp: `INSERT INTO user_totp (user_id, enabled, secret_ciphertext, recovery_codes_json, last_used_step, enabled_at, created_at, updated_at)
+    VALUES (?, 0, ?, '[]', -1, NULL, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      enabled = 0,
+      secret_ciphertext = excluded.secret_ciphertext,
+      recovery_codes_json = '[]',
+      last_used_step = -1,
+      enabled_at = NULL,
+      updated_at = excluded.updated_at
+    WHERE user_totp.enabled = 0`,
+  enableUserTotp:
+    'UPDATE user_totp SET enabled = 1, recovery_codes_json = ?, last_used_step = ?, enabled_at = ?, updated_at = ? WHERE user_id = ? AND enabled = 0',
+  advanceTotpStep:
+    'UPDATE user_totp SET last_used_step = ?, updated_at = ? WHERE user_id = ? AND enabled = 1 AND last_used_step < ?',
+  updateRecoveryCodes:
+    'UPDATE user_totp SET recovery_codes_json = ?, updated_at = ? WHERE user_id = ? AND enabled = 1',
+  updateRecoveryCodesWithStep:
+    'UPDATE user_totp SET recovery_codes_json = ?, last_used_step = ?, updated_at = ? WHERE user_id = ? AND enabled = 1 AND last_used_step < ?',
+  deleteUserTotp: 'DELETE FROM user_totp WHERE user_id = ?',
+
+  insertTwoFactorChallenge:
+    'INSERT INTO auth_two_factor_challenges (token_hash, user_id, created_at, expires_at, attempts) VALUES (?, ?, ?, ?, 0)',
+  getTwoFactorChallenge:
+    'SELECT token_hash, user_id, created_at, expires_at, attempts FROM auth_two_factor_challenges WHERE token_hash = ?',
+  incrementTwoFactorChallengeAttempts:
+    'UPDATE auth_two_factor_challenges SET attempts = attempts + 1 WHERE token_hash = ?',
+  deleteTwoFactorChallenge: 'DELETE FROM auth_two_factor_challenges WHERE token_hash = ?',
+  deleteTwoFactorChallengesForUser: 'DELETE FROM auth_two_factor_challenges WHERE user_id = ?',
+  pruneExpiredTwoFactorChallenges: 'DELETE FROM auth_two_factor_challenges WHERE expires_at <= ?',
 } as const;
 
 type AuthSQL = {
@@ -60,6 +92,7 @@ type AuthSQL = {
  */
 const postgres: AuthSQL = {
   findUserByName: 'SELECT * FROM users WHERE LOWER(username) = LOWER($1)',
+  findUserById: 'SELECT * FROM users WHERE id = $1',
   countUsers: 'SELECT COUNT(*)::integer AS n FROM users',
   getSetupState: 'SELECT completed FROM auth_setup_state WHERE id = 1',
   claimSetup: 'UPDATE auth_setup_state SET claim_id = $1 WHERE id = 1 AND completed = 0 AND claim_id IS NULL AND NOT EXISTS (SELECT 1 FROM users)',
@@ -92,6 +125,37 @@ const postgres: AuthSQL = {
       WHERE s.token_hash = $1`,
   deleteSessionByHash: 'DELETE FROM sessions WHERE token_hash = $1',
   deleteSessionsForUser: 'DELETE FROM sessions WHERE user_id = $1',
+
+  getUserTotp: 'SELECT * FROM user_totp WHERE user_id = $1',
+  upsertPendingTotp: `INSERT INTO user_totp (user_id, enabled, secret_ciphertext, recovery_codes_json, last_used_step, enabled_at, created_at, updated_at)
+    VALUES ($1, 0, $2, '[]', -1, NULL, $3, $4)
+    ON CONFLICT(user_id) DO UPDATE SET
+      enabled = 0,
+      secret_ciphertext = EXCLUDED.secret_ciphertext,
+      recovery_codes_json = '[]',
+      last_used_step = -1,
+      enabled_at = NULL,
+      updated_at = EXCLUDED.updated_at
+    WHERE user_totp.enabled = 0`,
+  enableUserTotp:
+    'UPDATE user_totp SET enabled = 1, recovery_codes_json = $1, last_used_step = $2, enabled_at = $3, updated_at = $4 WHERE user_id = $5 AND enabled = 0',
+  advanceTotpStep:
+    'UPDATE user_totp SET last_used_step = $1, updated_at = $2 WHERE user_id = $3 AND enabled = 1 AND last_used_step < $4',
+  updateRecoveryCodes:
+    'UPDATE user_totp SET recovery_codes_json = $1, updated_at = $2 WHERE user_id = $3 AND enabled = 1',
+  updateRecoveryCodesWithStep:
+    'UPDATE user_totp SET recovery_codes_json = $1, last_used_step = $2, updated_at = $3 WHERE user_id = $4 AND enabled = 1 AND last_used_step < $5',
+  deleteUserTotp: 'DELETE FROM user_totp WHERE user_id = $1',
+
+  insertTwoFactorChallenge:
+    'INSERT INTO auth_two_factor_challenges (token_hash, user_id, created_at, expires_at, attempts) VALUES ($1, $2, $3, $4, 0)',
+  getTwoFactorChallenge:
+    'SELECT token_hash, user_id, created_at, expires_at, attempts FROM auth_two_factor_challenges WHERE token_hash = $1',
+  incrementTwoFactorChallengeAttempts:
+    'UPDATE auth_two_factor_challenges SET attempts = attempts + 1 WHERE token_hash = $1',
+  deleteTwoFactorChallenge: 'DELETE FROM auth_two_factor_challenges WHERE token_hash = $1',
+  deleteTwoFactorChallengesForUser: 'DELETE FROM auth_two_factor_challenges WHERE user_id = $1',
+  pruneExpiredTwoFactorChallenges: 'DELETE FROM auth_two_factor_challenges WHERE expires_at <= $1',
 };
 
 export const authSQL: Record<'d1' | 'postgres', AuthSQL> = {

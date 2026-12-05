@@ -22,6 +22,8 @@ class ApiError extends Error {
 
 let session;
 let externalError;
+let loginResult = { ok: true, user: { id: '1', username: 'admin' }, expiresAt: 1 };
+let verifiedCall = null;
 const state = [];
 let cursor = 0;
 const noop = () => {};
@@ -40,7 +42,8 @@ const LoginPage = Function(
 )(React, useState, noop, () => ({ current: null }),
   () => ({
     session,
-    login: async () => {},
+    login: async () => loginResult,
+    verifyTwoFactor: async (token, code) => { verifiedCall = { token, code }; },
     externalLogin: async () => { throw externalError; },
   }),
   () => key => key, () => noop, () => ({ state: null }), 'Navigate', 'AuthSplash', 'AuthProductPanel',
@@ -136,4 +139,24 @@ function render(mode) {
   assert.ok(text(alerts[0]).includes('login.network'));
 }
 
-console.log('PASS login page external block, mode labels, errors and local fallback');
+{
+  loginResult = { ok: true, requiresTwoFactor: true, challengeToken: 'ch-token-123', expiresAt: 9999999999 };
+  const initial = render(null);
+  const usernameInput = initial.find(node => node.type === 'Input');
+  const passwordInput = initial.find(node => node.type === 'PasswordInput');
+  usernameInput.props.onValueChange('admin');
+  passwordInput.props.onValueChange('SecretPassword123!');
+  const form = render(null).find(node => node.type === 'form');
+  await form.props.onSubmit({ preventDefault() {} });
+
+  const twoFactorNodes = render(null);
+  assert.ok(twoFactorNodes.some(node => text(node).includes('login.twoFactorTitle')), 'switches to 2FA step');
+  const codeInput = twoFactorNodes.find(node => node.type === 'Input');
+  assert.equal(codeInput.props.label, 'login.twoFactorCodeLabel');
+  codeInput.props.onValueChange('123456');
+  const verifyForm = render(null).find(node => node.type === 'form');
+  await verifyForm.props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(verifiedCall, { token: 'ch-token-123', code: '123456' });
+}
+
+console.log('PASS login page external block, mode labels, errors, 2FA step and local fallback');

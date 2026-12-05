@@ -668,4 +668,13 @@ export const BOOTSTRAP_FILES: readonly BootstrapFile[] = [
       "DROP INDEX IF EXISTS idx_agent_probe_jobs_latest",
     ],
   },
+  {
+    name: "0067_two_factor_auth.sql",
+    statements: [
+      "CREATE TABLE IF NOT EXISTS user_totp (\n  user_id             TEXT    PRIMARY KEY,\n  enabled             INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),\n  secret_ciphertext   TEXT    NOT NULL,\n  recovery_codes_json TEXT    NOT NULL DEFAULT '[]',\n  last_used_step      INTEGER NOT NULL DEFAULT -1,\n  enabled_at          INTEGER,\n  created_at          INTEGER NOT NULL,\n  updated_at          INTEGER NOT NULL\n) WITHOUT ROWID",
+      "CREATE TABLE IF NOT EXISTS auth_two_factor_challenges (\n  token_hash TEXT    PRIMARY KEY,\n  user_id    TEXT    NOT NULL,\n  created_at INTEGER NOT NULL,\n  expires_at INTEGER NOT NULL,\n  attempts   INTEGER NOT NULL DEFAULT 0\n) WITHOUT ROWID",
+      "CREATE INDEX IF NOT EXISTS idx_auth_2fa_challenges_user ON auth_two_factor_challenges(user_id)",
+      "CREATE INDEX IF NOT EXISTS idx_auth_2fa_challenges_expires ON auth_two_factor_challenges(expires_at)",
+    ],
+  },
 ];

@@ -257,6 +257,23 @@ func (a *App) authRoutes() {
 		}); e != nil {
 			return e
 		}
+		totpRec, e := a.store.get(r.Context(), "user_totp", str(u, "id"))
+		if e != nil {
+			return e
+		}
+		if totpRec != nil && boolean(totpRec["enabled"]) {
+			challengeToken, expiresAt, err := a.createTwoFactorChallenge(r.Context(), str(u, "id"))
+			if err != nil {
+				return err
+			}
+			respond(w, 200, Object{
+				"ok":                true,
+				"requiresTwoFactor": true,
+				"challengeToken":    challengeToken,
+				"expiresAt":         expiresAt,
+			})
+			return nil
+		}
 		expires, e := a.createSession(w, r, str(u, "id"))
 		if e != nil {
 			return e
@@ -350,6 +367,7 @@ func (a *App) authRoutes() {
 		a.route(method+" /api/auth/avatar", false, a.avatar)
 	}
 	a.route("GET /api/auth/avatar/image", false, a.avatar)
+	a.twoFactorRoutes()
 }
 
 func (a *App) avatar(w http.ResponseWriter, r *http.Request) error {

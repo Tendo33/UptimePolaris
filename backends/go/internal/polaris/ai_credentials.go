@@ -32,6 +32,10 @@ func (a *App) aiKey(ctx context.Context, create bool) ([]byte, error) {
 		if e != nil || len(channels) != 0 {
 			return nil, failure("ai_key_material_unavailable", 503)
 		}
+		totpRows, e := a.store.list(ctx, "user_totp")
+		if e != nil || len(totpRows) != 0 {
+			return nil, failure("ai_key_material_unavailable", 503)
+		}
 		for _, kind := range []string{"subscription_config", "subscription_previous", "subscription_preview", "subscription_cache"} {
 			rows, e := a.store.list(ctx, kind)
 			if e != nil {

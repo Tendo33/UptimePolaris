@@ -14,13 +14,15 @@ import {
 import { Navigate, useLocation } from 'react-router';
 import { useTranslations } from 'use-intl';
 import type { SetupDatabaseSelection } from '../../../shared/setup';
+import type { LoginResponse } from '../../../shared/two-factor';
 
 interface AuthState {
   /** Null while the session is still being resolved on first load. / 首次加载时会话尚在解析期间为 null。 */
   session: SessionInfo | null;
   sessionError: boolean;
-  /** Sign in. Throws on failure so the form can render the message. / 登录；失败时抛错以便表单显示消息。 */
-  login: (username: string, password: string) => Promise<void>;
+  /** Sign in. Returns challenge payload when 2FA is enabled; throws on failure. / 登录；开启 2FA 时返回挑战令牌，失败时抛错。 */
+  login: (username: string, password: string) => Promise<LoginResponse>;
+  verifyTwoFactor: (challengeToken: string, code: string) => Promise<void>;
   externalLogin: () => Promise<void>;
   setup: (credential: string, username: string, password: string, database?: SetupDatabaseSelection) => Promise<void>;
   logout: () => Promise<void>;
@@ -69,12 +71,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const login = useCallback(
-    async (username: string, password: string) => {
+    async (username: string, password: string): Promise<LoginResponse> => {
       const res = await authApi.login(username, password);
+      if (res.requiresTwoFactor) {
+        return res;
+      }
       // 根据登录响应更新本地会话，避免再发一次会话查询。
       // Update local session state from the login response without another session lookup.
       // Keep the configured provider so the login page can offer it again after logout.
       // 保留已配置的外部认证方式，使用户退出后仍能在登录页看到外部登录入口。
+      setSession(previous => ({
+        authenticated: true,
+        authentication: 'local',
+        user: res.user,
+        needsSetup: false,
+        setupCredential: null,
+        setupDatabase: null,
+        externalAuth: previous?.externalAuth ?? null,
+      }));
+      setSessionError(false);
+      return res;
+    },
+    [],
+  );
+
+  const verifyTwoFactor = useCallback(
+    async (challengeToken: string, code: string) => {
+      const res = await authApi.verifyTwoFactor(challengeToken, code);
       setSession(previous => ({
         authenticated: true,
         authentication: 'local',
@@ -134,8 +157,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthState>(
-    () => ({ session, sessionError, login, externalLogin, setup, logout, refresh, applyAccountChange }),
-    [session, sessionError, login, externalLogin, setup, logout, refresh, applyAccountChange],
+    () => ({ session, sessionError, login, verifyTwoFactor, externalLogin, setup, logout, refresh, applyAccountChange }),
+    [session, sessionError, login, verifyTwoFactor, externalLogin, setup, logout, refresh, applyAccountChange],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
