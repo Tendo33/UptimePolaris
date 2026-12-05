@@ -6,7 +6,7 @@ COPY frontend/ ./frontend/
 COPY shared/ ./shared/
 RUN npm --prefix frontend run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
 WORKDIR /src
 COPY backends/go/go.mod backends/go/go.sum ./
 RUN go mod download

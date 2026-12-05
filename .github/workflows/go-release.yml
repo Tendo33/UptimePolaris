@@ -28,6 +28,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backends/go/go.mod
+          cache-dependency-path: backends/go/go.sum
+      - name: Audit Go dependencies (govulncheck)
+        working-directory: backends/go
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Audit production dependencies (hard gate on high/critical)
         run: |
           npm audit --omit=dev --audit-level=high
@@ -49,6 +56,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     steps:
       # Tags and the previous release commit are needed to scope the notes.
       # 生成说明需要 tag 和上一个发布提交，因此取完整历史。
@@ -93,6 +102,10 @@ jobs:
           done
           "release/polaris-${version}-linux-amd64" --update-info > release/polaris-update.json
           (cd release && sha256sum polaris-* > SHA256SUMS.txt)
+      - name: Attest build provenance for release artifacts
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release/*
       - name: Prepare container image name
         id: image
         shell: bash
@@ -115,6 +128,8 @@ jobs:
             VERSION=${{ github.ref_name }}
             RELEASE_REPOSITORY=${{ github.repository }}
           push: true
+          provenance: true
+          sbom: true
           tags: |
             ${{ steps.image.outputs.name }}:${{ github.ref_name }}
             ${{ steps.image.outputs.name }}:latest
