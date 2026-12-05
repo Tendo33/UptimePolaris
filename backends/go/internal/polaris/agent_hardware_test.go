@@ -185,7 +185,7 @@ func testAgentHardwareTelemetry(t *testing.T, s *testServer) {
 	}
 	push(Object{"gpus": []any{}, "sensors": []any{}}, now-1, 200)
 	cleared := detail()
-	if cleared["gpus_json"] != "[]" || cleared["sensors_json"] != "[]" {
+	if cleared["gpus_json"] != nil || cleared["sensors_json"] != nil {
 		t.Fatal("empty arrays did not clear hardware", cleared)
 	}
 }

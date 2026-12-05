@@ -15,6 +15,7 @@ export function AgentReinstallDialog({ token, config, onClose }: { token: string
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
   const [registerCommand, setRegisterCommand] = useState(true);
+  const [privacyMinimal, setPrivacyMinimal] = useState(false);
   const endpoint = window.location.origin;
   const copy = async (command: string, key: string) => {
     try { await navigator.clipboard.writeText(command); setCopied(key); setError(''); }
@@ -27,6 +28,13 @@ export function AgentReinstallDialog({ token, config, onClose }: { token: string
         <ModalBody className="gap-4">
           <p className="text-small text-default-500">{t('agents.reinstallHint')}</p>
           <Switch isSelected={registerCommand} onValueChange={setRegisterCommand}>{t('agent.registerCommand')}</Switch>
+          <div className="polaris-well flex items-center justify-between gap-4 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <p className="text-tiny font-medium">{t('agent.privacyMinimal')}</p>
+              <p className="mt-0.5 text-tiny text-default-500">{t('agent.privacyMinimalHint')}</p>
+            </div>
+            <Switch size="sm" aria-label={t('agent.privacyMinimal')} classNames={{ base: 'shrink-0' }} isSelected={privacyMinimal} onValueChange={setPrivacyMinimal} />
+          </div>
           <p className="text-tiny text-default-500">{t('agent.autoDetectArch')}</p>
           {error ? <p role="alert" className="text-small text-danger">{error}</p> : null}
           {([
@@ -35,7 +43,7 @@ export function AgentReinstallDialog({ token, config, onClose }: { token: string
             { os: 'darwin', label: 'macOS' },
           ] as const).map(({ os, label }) => {
             const plan = safeInstallCommand({ endpoint, token, mode: 'system',
-              operation: 'reinstall', detectPlatform: true, registerCommand,
+              operation: 'reinstall', detectPlatform: true, registerCommand, privacyMinimal,
               sampleInterval: config?.sample_interval_secs ?? 5, reportInterval: config?.report_interval_secs ?? 60,
               includeNics: config?.include_nics.join(',') ?? '', excludeNics: config?.exclude_nics.join(',') ?? '',
               includeMounts: config?.include_mounts.join(',') ?? '', excludeMounts: config?.exclude_mounts.join(',') ?? '',

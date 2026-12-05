@@ -123,9 +123,16 @@ func validFrame(frame Object) bool {
 	case "event":
 		return true
 	case "basicReport":
-		for _, key := range []string{"name", "os", "arch", "kernel", "cpu_model", "version"} {
+		for _, key := range []string{"name", "version"} {
 			if _, ok := params[key].(string); !ok {
 				return false
+			}
+		}
+		for _, key := range []string{"os", "arch", "kernel", "cpu_model", "virtualization"} {
+			if value := params[key]; value != nil {
+				if _, ok := value.(string); !ok {
+					return false
+				}
 			}
 		}
 		interval := number(params["report_interval_secs"])
@@ -303,15 +310,24 @@ func (a *App) dispatchFrame(ctx context.Context, agent, frame Object) (Object, e
 		live["reported_at"] = observed
 		if p["gpus"] != nil {
 			gpus, _ := normalizedGPUs(p["gpus"])
-			live["gpus_json"] = encode(gpus)
+			live["gpus_json"] = nil
+			if len(gpus.([]Object)) > 0 {
+				live["gpus_json"] = encode(gpus)
+			}
 		}
 		if p["sensors"] != nil {
 			sensors, _ := normalizedSensors(p["sensors"])
-			live["sensors_json"] = encode(sensors)
+			live["sensors_json"] = nil
+			if len(sensors.([]Object)) > 0 {
+				live["sensors_json"] = encode(sensors)
+			}
 		}
 		if p["containers"] != nil {
 			containers, _ := normalizedContainers(p["containers"])
-			live["containers_json"] = encode(containers)
+			live["containers_json"] = nil
+			if len(containers.([]Object)) > 0 {
+				live["containers_json"] = encode(containers)
+			}
 		}
 		live["updated_at"] = now
 		return t.put("machine", str(agent, "id"), live)
@@ -464,6 +480,7 @@ func (a *App) agentConfigExchange(w http.ResponseWriter, r *http.Request) error 
 		return failure("agent_config_invalid", 400)
 	}
 	var result Object
+	var capabilities []string
 	e = a.store.mutateDomain(r.Context(), domainInventory, func(t *transaction) error {
 		id := str(agent, "id")
 		row, e := t.get("runtime_config", id)
@@ -473,9 +490,14 @@ func (a *App) agentConfigExchange(w http.ResponseWriter, r *http.Request) error 
 		if row == nil {
 			row = Object{}
 		}
+		live, e := t.get("machine", id)
+		if e != nil {
+			return e
+		}
+		capabilities = stringsOf(live["capabilities"])
 		row["reported"] = Object{"config": config, "installation": installation}
 		row["applied_revision"] = nil
-		if row["desired_revision"] != nil && row["desired_revision"] == b["revision"] && runtimeConfigsEqual(object(row["desired"]), config) && str(b, "error") == "" {
+		if row["desired_revision"] != nil && row["desired_revision"] == b["revision"] && runtimeConfigsEqual(runtimeConfigForCapabilities(object(row["desired"]), capabilities), runtimeConfigForCapabilities(config, capabilities)) && str(b, "error") == "" {
 			row["applied_revision"] = b["revision"]
 		}
 		row["error"] = nil
@@ -497,7 +519,11 @@ func (a *App) agentConfigExchange(w http.ResponseWriter, r *http.Request) error 
 	}
 	var desired any
 	if result["desired_revision"] != nil && result["desired_revision"] != result["applied_revision"] && boolean(settings["security.allowAgentCommands"]) {
-		desired = Object{"revision": result["desired_revision"], "config": result["desired"]}
+		config := object(result["desired"])
+		if !validRuntimeConfig(config) {
+			return failure("agent_config_invalid", 400)
+		}
+		desired = Object{"revision": result["desired_revision"], "config": runtimeConfigForCapabilities(config, capabilities)}
 	}
 	respond(w, 200, Object{"ok": true, "runtime_config": desired})
 	return nil

@@ -1590,7 +1590,22 @@
     "compactCommand": "Short command",
     "fullCommand": "Full command",
     "commandFormatHint": "Both commands use the same installation settings.",
-    "autoUpdateUnavailable": "This installation cannot restart automatically. Update the Agent and install it as a managed service; Docker installations require a new image."
+    "autoUpdateUnavailable": "This installation cannot restart automatically. Update the Agent and install it as a managed service; Docker installations require a new image.",
+    "telemetryTitle": "Telemetry & privacy",
+    "telemetryHint": "Control optional metrics and external lookups per node. Disabled items are not collected or reported.",
+    "telemetryUpgradeRequired": "This agent does not report telemetry config support yet. Upgrade the agent for changes to take effect.",
+    "collectPublicIp": "Public IP",
+    "collectPublicIpDisabledHint": "Disabling Public IP also skips external Public IP and GeoIP lookups.",
+    "collectGeo": "GeoIP & ISP",
+    "collectSystemMeta": "System & hardware metadata",
+    "collectInterfaces": "Network interfaces",
+    "collectMounts": "Disk mount points",
+    "collectProcesses": "Processes & connections",
+    "collectGpus": "GPU metrics",
+    "collectSensors": "Temperature & sensors",
+    "collectContainers": "Container list",
+    "privacyMinimal": "Minimal privacy mode (--privacy-minimal)",
+    "privacyMinimalHint": "Collects only core CPU, memory, disk, traffic, and uptime without third-party IP/Geo lookups."
   },
   "themes": {
     "title": "Themes",

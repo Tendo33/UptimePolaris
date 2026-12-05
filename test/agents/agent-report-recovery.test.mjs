@@ -90,7 +90,7 @@ try {
   // 当前必填字段必须完整；显式 null 明细仍是有效上报。
   // Require current wire fields while retaining explicit null detail collections.
   for (const [frame, keys] of [
-    [basic, ['kernel', 'mem_total', 'version', 'transport', 'report_interval_secs', 'capabilities']],
+    [basic, ['mem_total', 'version', 'transport', 'report_interval_secs', 'capabilities']],
     [report(now, []), ['observed_at', 'summaries', 'interfaces', 'mounts', 'message']],
   ]) {
     for (const key of keys) {

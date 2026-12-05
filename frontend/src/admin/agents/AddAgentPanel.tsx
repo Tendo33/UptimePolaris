@@ -105,6 +105,7 @@ export function AddAgentPanel({
   const [filters, setFilters] = useState({ includeNics: '', excludeNics: '', includeMounts: '', excludeMounts: '' });
   const [autoUpdate, setAutoUpdate] = useState(false);
   const [registerCommand, setRegisterCommand] = useState(true);
+  const [privacyMinimal, setPrivacyMinimal] = useState(false);
 
   const [busy, setBusy] = useState(!!agent);
   const [installAttempt, setInstallAttempt] = useState(0);
@@ -171,6 +172,7 @@ export function AddAgentPanel({
     setFilters({ includeNics: '', excludeNics: '', includeMounts: '', excludeMounts: '' });
     setAutoUpdate(false);
     setRegisterCommand(true);
+    setPrivacyMinimal(false);
     setBusy(false);
     setError('');
     setCreated(null);
@@ -206,6 +208,7 @@ export function AddAgentPanel({
       const result = safeInstallCommand({
         detectPlatform: true,
         registerCommand,
+        privacyMinimal,
         endpoint,
         token: created.token,
         mode: installMode,
@@ -217,7 +220,7 @@ export function AddAgentPanel({
       }, os);
       return [{ key: os, label, ...result }];
     });
-  }, [created, cadenceInvalid, installMode, endpoint, sampleInterval, reportInterval, filters, installDir, autoUpdate, registerCommand]);
+  }, [created, cadenceInvalid, installMode, endpoint, sampleInterval, reportInterval, filters, installDir, autoUpdate, registerCommand, privacyMinimal]);
 
   const pollRef = useRef<number | null>(null);
   const stopPolling = useCallback(() => {
@@ -584,6 +587,20 @@ export function AddAgentPanel({
                     <p className="mt-0.5 text-tiny text-default-500">{ta('agent.registerCommandHint')}</p>
                   </div>
                   <Switch size="sm" aria-label={ta('agent.registerCommand')} isSelected={registerCommand} onValueChange={setRegisterCommand} />
+                </div>
+                <div className="polaris-well flex items-center justify-between gap-4 px-3.5 py-3">
+                  <div className="min-w-0">
+                    <p className="text-tiny font-medium">{ta('agent.privacyMinimal')}</p>
+                    <p id="add-agent-privacy-minimal-hint" className="mt-0.5 text-tiny text-default-500">{ta('agent.privacyMinimalHint')}</p>
+                  </div>
+                  <Switch
+                    size="sm"
+                    aria-label={ta('agent.privacyMinimal')}
+                    aria-describedby="add-agent-privacy-minimal-hint"
+                    classNames={{ base: 'shrink-0' }}
+                    isSelected={privacyMinimal}
+                    onValueChange={setPrivacyMinimal}
+                  />
                 </div>
               </div>
 

@@ -8,6 +8,7 @@ import { parseExpected } from '../backends/worker/src/lib/check/http.ts';
 import { parseHostPort } from '../backends/worker/src/lib/check/tcp.ts';
 import { registrableDomain } from '../backends/worker/src/lib/check/domain.ts';
 import { mergeDay, overallAvailability, dayKey } from '../backends/worker/src/lib/monitor/daily-stats.ts';
+import './agents/telemetry-contract.test.ts';
 
 let pass = 0;
 let fail = 0;

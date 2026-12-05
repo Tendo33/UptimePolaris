@@ -85,6 +85,7 @@ try {
   await push({ containers: [] }, now - 10);
   assert.equal((await detail()).containers_json, stored.containers_json, 'stale snapshot must not clear containers');
   await push({ containers: [] }, now - 1);
-  assert.equal((await detail()).containers_json, '[]');
+  assert.equal((await detail()).containers_json, undefined);
+  assert.deepEqual(await db.prepare('SELECT containers_json FROM machine_live WHERE agent_id=?').bind(agent.id).first(), { containers_json: null });
   console.log('PASS containers contract, D1 persistence, old reports, private detail, public redaction and bounds');
 } finally { await mf.dispose(); }

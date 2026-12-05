@@ -934,6 +934,18 @@ function AgentDetailContent() {
     }
 
     if (block.type === 'system_meta_map') {
+      const metaItems = [
+        agent.os?.trim() ? { label: presT('os'), value: agent.os.trim() } : null,
+        agent.arch?.trim() ? { label: t('fieldArch'), value: agent.arch.trim() } : null,
+        agent.kernel?.trim() ? { label: t('fieldKernel'), value: agent.kernel.trim() } : null,
+        agent.cpu_model?.trim() ? { label: t('fieldCpuModel'), value: agent.cpu_model.trim() } : null,
+        agent.virtualization?.trim() ? { label: t('fieldVirtualization'), value: agent.virtualization.trim() } : null,
+        agent.public_ip?.trim() ? { label: t('fieldPublicIpv4'), value: agent.public_ip.trim(), mono: true } : null,
+        agent.public_ipv6?.trim() ? { label: t('fieldPublicIpv6'), value: agent.public_ipv6.trim(), mono: true } : null,
+        agent.isp?.trim() ? { label: t('fieldIsp'), value: agent.isp.trim() } : null,
+        agent.version?.trim() ? { label: t('fieldVersion'), value: `v${agent.version.trim()}`, mono: true } : null,
+      ].filter((item): item is NonNullable<typeof item> => item !== null);
+      if (metaItems.length === 0 && !(centre && country) && !preview.isPreview) return null;
       return (
         <LayoutBlockWrapper
           key={block.id}
@@ -949,19 +961,8 @@ function AgentDetailContent() {
               <Info size={15} className="text-[var(--polaris-ink-4)]" aria-hidden="true" />
               {t('sectionIdentity')}
             </h3>
-            <div className={clsx('grid grid-cols-1 gap-6 items-stretch', centre && 'lg:grid-cols-[minmax(0,1fr)_minmax(380px,1.25fr)]')}>
-              <KeyValueList
-                items={[
-                  { label: presT('os'), value: agent.os ?? '—' },
-                  { label: t('fieldArch'), value: agent.arch ?? '—' },
-                  { label: t('fieldKernel'), value: agent.kernel ?? '—' },
-                  { label: t('fieldCpuModel'), value: agent.cpu_model ?? '—' },
-                  { label: t('fieldPublicIpv4'), value: agent.public_ip ?? '—', mono: true },
-                  { label: t('fieldPublicIpv6'), value: agent.public_ipv6 ?? '—', mono: true },
-                  { label: t('fieldIsp'), value: agent.isp ?? '—' },
-                  { label: t('fieldVersion'), value: agent.version ? `v${agent.version}` : '—', mono: true },
-                ]}
-              />
+            <div className={clsx('grid grid-cols-1 gap-6 items-stretch', metaItems.length > 0 && centre && 'lg:grid-cols-[minmax(0,1fr)_minmax(380px,1.25fr)]')}>
+              {metaItems.length > 0 ? <KeyValueList items={metaItems} /> : null}
               {centre && country ? (
                 <figure className="flex h-full min-w-0 flex-col justify-between rounded-xl border border-[var(--polaris-line-soft)] bg-[var(--polaris-well)] p-4">
                   <div className="flex min-h-[240px] w-full flex-1 items-center justify-center">

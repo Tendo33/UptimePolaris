@@ -491,8 +491,38 @@ func (a *App) evaluateAgentAlerts(ctx context.Context, m, machine Object, result
 	return result
 }
 
+var runtimeConfigCoreKeys = []string{"sample_interval_secs", "report_interval_secs", "include_nics", "exclude_nics", "include_mounts", "exclude_mounts", "auto_update"}
+
+var telemetryDefaults = map[string]bool{
+	"collect_public_ip":   true,
+	"collect_geo":         true,
+	"collect_system_meta": true,
+	"collect_interfaces":  true,
+	"collect_mounts":      true,
+	"collect_processes":   true,
+	"collect_gpus":        true,
+	"collect_sensors":     true,
+	"collect_containers":  false,
+}
+
+func runtimeConfigForCapabilities(config Object, capabilities []string) Object {
+	if contains(capabilities, "telemetry_config_v1") {
+		return config
+	}
+	return project(config, runtimeConfigCoreKeys)
+}
+
 func validRuntimeConfig(config Object) bool {
-	if len(config) != 7 {
+	for key, value := range config {
+		if _, telemetry := telemetryDefaults[key]; telemetry {
+			if _, ok := value.(bool); !ok {
+				return false
+			}
+		} else if !contains(runtimeConfigCoreKeys, key) {
+			return false
+		}
+	}
+	if !validNumber(config["sample_interval_secs"]) || !validNumber(config["report_interval_secs"]) {
 		return false
 	}
 	sample, report := number(config["sample_interval_secs"]), number(config["report_interval_secs"])
@@ -521,11 +551,22 @@ func validRuntimeConfig(config Object) bool {
 		}
 		config[key] = normalized
 	}
+	for key, value := range telemetryDefaults {
+		if _, exists := config[key]; !exists {
+			config[key] = value
+		}
+	}
 	return true
 }
 func runtimeConfigsEqual(desired, reported Object) bool {
-	if len(desired) != 7 || len(reported) != 7 {
+	desired, reported = clone(desired), clone(reported)
+	if !validRuntimeConfig(desired) || !validRuntimeConfig(reported) {
 		return false
+	}
+	for key := range telemetryDefaults {
+		if desired[key] != reported[key] {
+			return false
+		}
 	}
 	for _, key := range []string{"sample_interval_secs", "report_interval_secs", "auto_update"} {
 		left, leftOK := desired[key]

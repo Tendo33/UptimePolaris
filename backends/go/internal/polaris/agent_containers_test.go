@@ -152,7 +152,7 @@ func testAgentContainersTelemetry(t *testing.T, s *testServer) {
 	}
 	push(Object{"containers": []any{}}, now-1, 200)
 	cleared := detail()
-	if cleared["containers_json"] != "[]" {
+	if cleared["containers_json"] != nil {
 		t.Fatal("empty arrays did not clear containers", cleared)
 	}
 }

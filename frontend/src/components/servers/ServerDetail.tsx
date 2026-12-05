@@ -341,9 +341,9 @@ export function ServerDetail({ server, history, historyStatus, historySampled, o
             <h2 className="mb-3 flex items-center gap-2 text-[14px] font-semibold tracking-[-0.01em] text-[var(--polaris-ink)]"><Info size={15} className="text-[var(--polaris-ink-4)]" aria-hidden="true" />{t('systemInfo')}</h2>
             <div className={clsx('grid grid-cols-1 items-stretch gap-x-8 gap-y-5', centre && 'lg:grid-cols-[minmax(0,1fr)_minmax(340px,460px)]')}>
               <dl className="grid min-w-0 grid-cols-1 gap-x-8 sm:grid-cols-2">
-                {server.os !== undefined ? <Row label={t('os')} value={server.os ?? '—'} /> : null}
-                {server.arch !== undefined ? <Row label={t('arch')} value={server.arch ?? '—'} /> : null}
-                {server.region !== undefined ? <Row label={t('region')} value={server.region ? <span className="inline-flex items-center gap-1.5">{country ? <CountryFlag code={country} size={14} /> : null}{regionLabel(server.region, locale)}</span> : '—'} /> : null}
+                {server.os?.trim() ? <Row label={t('os')} value={server.os.trim()} /> : null}
+                {server.arch?.trim() ? <Row label={t('arch')} value={server.arch.trim()} /> : null}
+                {server.region?.trim() ? <Row label={t('region')} value={<span className="inline-flex items-center gap-1.5">{country ? <CountryFlag code={country} size={14} /> : null}{regionLabel(server.region, locale)}</span>} /> : null}
                 <Row label={t('group')} value={server.group?.name ?? t('ungrouped')} />
                 {server.uptime !== undefined ? <Row label={t('uptime')} value={uptimeText(server)} /> : null}
                 {server.load !== undefined ? <Row label={t('load')} value={known(server.load) ? server.load.toFixed(2) : '—'} /> : null}

@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import type { Env } from '../../types';
-import { parseAgentRuntimeConfig, sameAgentRuntimeConfig, type AgentConfigurationState, type AgentInstallationInfo, type AgentRuntimeConfig } from '../../../../../shared/agent-runtime-config';
+import { agentRuntimeConfigForCapabilities, parseAgentRuntimeConfig, sameAgentRuntimeConfig, type AgentConfigurationState, type AgentInstallationInfo, type AgentRuntimeConfig } from '../../../../../shared/agent-runtime-config';
 import { getDB } from '../db/factory';
 import { readBoundedBody } from '../http/binary';
 import { commandsEnabled } from './commands';
@@ -93,10 +93,13 @@ export async function handleAgentConfigurationExchange(c: Context<{ Bindings: En
   } };
   const reported = JSON.stringify(report);
   const previous = await rowFor(c.env, agent.id);
+  const live = await db.queryOne<{ probe_capabilities: string | null }>(`SELECT probe_capabilities FROM machine_live WHERE agent_id=${pg ? '$1' : '?'}`, [agent.id]);
+  const capabilities: string[] = JSON.parse(live?.probe_capabilities ?? '[]');
+  const negotiatedConfig = (value: AgentRuntimeConfig) => parseAgentRuntimeConfig(agentRuntimeConfigForCapabilities(value, capabilities))!;
   const desiredConfig = previous?.desired_json ? parseAgentRuntimeConfig(JSON.parse(previous.desired_json)) : null;
   // 版本号和配置内容均一致且无错误，才视为应用成功。
   // Application succeeds only when revision and configuration match and no error is reported.
-  const applied = previous?.desired_revision && input.revision === previous.desired_revision && desiredConfig && sameAgentRuntimeConfig(desiredConfig, config) && !input.error ? input.revision : null;
+  const applied = previous?.desired_revision && input.revision === previous.desired_revision && desiredConfig && sameAgentRuntimeConfig(negotiatedConfig(desiredConfig), negotiatedConfig(config)) && !input.error ? input.revision : null;
   const error = typeof input.error === 'string' && input.error ? input.error : null;
   const changed = !previous || previous.reported_json !== reported || previous.applied_revision !== applied || previous.last_error !== error;
   if (changed) {
@@ -106,6 +109,6 @@ export async function handleAgentConfigurationExchange(c: Context<{ Bindings: En
   }
   const latest = changed ? await rowFor(c.env, agent.id) : previous;
   const desired = latest?.desired_revision && latest.desired_revision !== applied && latest.desired_json && await commandsEnabled(c.env)
-    ? { revision: latest.desired_revision, config: JSON.parse(latest.desired_json) as AgentRuntimeConfig } : null;
+    ? { revision: latest.desired_revision, config: agentRuntimeConfigForCapabilities(parseAgentRuntimeConfig(JSON.parse(latest.desired_json))!, capabilities) } : null;
   return c.json({ ok: true, runtime_config: desired });
 }

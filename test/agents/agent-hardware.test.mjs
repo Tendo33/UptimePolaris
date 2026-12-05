@@ -94,8 +94,9 @@ try {
   await push({ gpus: [], sensors: [] }, now - 10);
   assert.equal((await detail()).gpus_json, stored.gpus_json, 'stale snapshot must not clear hardware');
   await push({ gpus: [], sensors: [] }, now - 1);
-  assert.equal((await detail()).gpus_json, '[]');
-  assert.equal((await success('/api/admin/agents')).agents[0].gpus_json, '[]');
-  assert.equal((await detail()).sensors_json, '[]');
+  assert.equal((await detail()).gpus_json, undefined);
+  assert.equal((await success('/api/admin/agents')).agents[0].gpus_json, null);
+  assert.equal((await detail()).sensors_json, undefined);
+  assert.deepEqual(await db.prepare('SELECT gpus_json,sensors_json FROM machine_live WHERE agent_id=?').bind(agent.id).first(), { gpus_json: null, sensors_json: null });
   console.log('PASS hardware contract, D1 persistence, old reports, private detail, public redaction and bounds');
 } finally { await mf.dispose(); }

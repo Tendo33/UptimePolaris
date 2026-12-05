@@ -1590,7 +1590,22 @@
     "compactCommand": "短いコマンド",
     "fullCommand": "完全なコマンド",
     "commandFormatHint": "どちらのコマンドも同じインストール設定を使用します。",
-    "autoUpdateUnavailable": "このインストールは自動再起動に対応していません。Agentを更新してサービスとしてインストールしてください。Dockerはイメージの更新が必要です。"
+    "autoUpdateUnavailable": "このインストールは自動再起動に対応していません。Agentを更新してサービスとしてインストールしてください。Dockerはイメージの更新が必要です。",
+    "telemetryTitle": "収集内容とプライバシー",
+    "telemetryHint": "ノードごとに任意メトリクスと外部照会を制御します。オフにした項目は収集・送信されません。",
+    "telemetryUpgradeRequired": "このエージェントは収集設定に未対応です。反映するにはエージェントをアップグレードしてください。",
+    "collectPublicIp": "パブリック IP",
+    "collectPublicIpDisabledHint": "パブリック IP をオフにすると、パブリック IP および GeoIP の外部照会もスキップされます。",
+    "collectGeo": "地域・ISP 情報",
+    "collectSystemMeta": "システム・ハードウェア情報",
+    "collectInterfaces": "ネットワークインターフェース詳細",
+    "collectMounts": "ディスクマウント詳細",
+    "collectProcesses": "プロセス・接続数",
+    "collectGpus": "GPU メトリクス",
+    "collectSensors": "温度・センサー",
+    "collectContainers": "コンテナ一覧",
+    "privacyMinimal": "最小プライバシーモード（--privacy-minimal）",
+    "privacyMinimalHint": "コアの CPU・メモリ・ディスク・トラフィック・稼働時間のみを収集し、外部の IP/Geo 照会を行いません。"
   },
   "enrollment": {
     "title": "Agent 登録",

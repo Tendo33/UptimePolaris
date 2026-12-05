@@ -1,0 +1,22 @@
+{
+  "core": {
+    "sample_interval_secs": 5,
+    "report_interval_secs": 60,
+    "include_nics": [],
+    "exclude_nics": ["lo"],
+    "include_mounts": [],
+    "exclude_mounts": ["/proc"],
+    "auto_update": false
+  },
+  "defaults": {
+    "collect_public_ip": true,
+    "collect_geo": true,
+    "collect_system_meta": true,
+    "collect_interfaces": true,
+    "collect_mounts": true,
+    "collect_processes": true,
+    "collect_gpus": true,
+    "collect_sensors": true,
+    "collect_containers": false
+  }
+}

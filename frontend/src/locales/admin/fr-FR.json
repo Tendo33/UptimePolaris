@@ -1590,7 +1590,22 @@
     "compactCommand": "Commande courte",
     "fullCommand": "Commande complète",
     "commandFormatHint": "Les deux commandes utilisent les mêmes paramètres d’installation.",
-    "autoUpdateUnavailable": "Cette installation ne peut pas redémarrer automatiquement. Mettez à jour l’Agent et installez-le comme service. Sous Docker, remplacez l’image."
+    "autoUpdateUnavailable": "Cette installation ne peut pas redémarrer automatiquement. Mettez à jour l’Agent et installez-le comme service. Sous Docker, remplacez l’image.",
+    "telemetryTitle": "Télémétrie et confidentialité",
+    "telemetryHint": "Contrôlez les métriques optionnelles et les requêtes externes par nœud. Les éléments désactivés ne sont ni collectés ni envoyés.",
+    "telemetryUpgradeRequired": "Cet agent ne prend pas encore en charge la configuration de télémétrie. Mettez-le à jour pour appliquer ces réglages.",
+    "collectPublicIp": "IP publique",
+    "collectPublicIpDisabledHint": "Désactiver l’IP publique ignore également les requêtes externes d’IP publique et de géolocalisation (GeoIP).",
+    "collectGeo": "Géolocalisation et FAI",
+    "collectSystemMeta": "Métadonnées système et matériel",
+    "collectInterfaces": "Interfaces réseau",
+    "collectMounts": "Points de montage disque",
+    "collectProcesses": "Processus et connexions",
+    "collectGpus": "Métriques GPU",
+    "collectSensors": "Températures et capteurs",
+    "collectContainers": "Liste des conteneurs",
+    "privacyMinimal": "Mode confidentialité minimale (--privacy-minimal)",
+    "privacyMinimalHint": "Collecte uniquement CPU, mémoire, disque, trafic et durée de fonctionnement, sans requête IP/Geo tierce."
   },
   "themes": {
     "title": "Thèmes",

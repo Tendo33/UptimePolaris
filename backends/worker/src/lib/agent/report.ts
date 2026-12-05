@@ -107,10 +107,10 @@ async function persistBasicReport(
   const flags = dualStack(p as unknown as Record<string, unknown>);
   const [applied] = await writeBatch(db, [{ sql: agentLiveSQL[db.type].upsertStatic, params: [
     monitorId,
-    p.os,
-    p.arch,
-    p.kernel,
-    p.cpu_model,
+    p.os ?? null,
+    p.arch ?? null,
+    p.kernel ?? null,
+    p.cpu_model ?? null,
     p.cpu_cores,
     p.publicIp ?? null,
     p.publicIpv6 ?? null,
@@ -183,10 +183,13 @@ async function persistReport(
     mountsJson,
     observedAt,
     now, // updated_at / 更新时间
-    p.gpus == null ? null : JSON.stringify(p.gpus),
-    p.sensors == null ? null : JSON.stringify(p.sensors),
-    p.containers == null ? null : JSON.stringify(p.containers),
+    p.gpus?.length ? JSON.stringify(p.gpus) : null,
+    p.sensors?.length ? JSON.stringify(p.sensors) : null,
+    p.containers?.length ? JSON.stringify(p.containers) : null,
     ...(db.type === 'd1' ? [agentId] : []),
+    Number(p.gpus != null),
+    Number(p.sensors != null),
+    Number(p.containers != null),
   ] };
   const traffic = await trafficWrite(db, agentId, observedAt, p.network.totalUp, p.network.totalDown);
   const revision = previous.reported_at === null ? [visibilityRevisionWrite(now, db.type === 'postgres')] : [];

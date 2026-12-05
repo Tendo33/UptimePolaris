@@ -7,12 +7,12 @@ export interface BasicReportParams {
   /** Human label; the agent sends its hostname. / 供人识别的名称；Agent 发送主机名。 */
   name: string;
   /** Operating system, e.g. "linux" | "windows" | "macos" | ... / 操作系统，例如 "linux" | "windows" | "macos" | ... */
-  os: string;
+  os?: string | null;
   /** Architecture, e.g. "x86_64", "aarch64", ... / 架构，例如 "x86_64"、"aarch64" 等。 */
-  arch: string;
+  arch?: string | null;
   /** Kernel version string, `uname -r` style. / 内核版本字符串，格式如 `uname -r`。 */
-  kernel: string;
-  cpu_model: string;
+  kernel?: string | null;
+  cpu_model?: string | null;
   cpu_cores: number;
   /** Total RAM in bytes; the agent samples it identically every frame. / 内存总量（字节）；Agent 每帧以相同方式采样。 */
   mem_total: number;
@@ -23,7 +23,7 @@ export interface BasicReportParams {
   isp?: string;
   region?: string;
   /** Virtualization, e.g. "physical" | "kvm" | "vmware" | "hyperv" | "docker" | "virtualbox" | "xen" | ... / 虚拟化类型，例如 "physical"、"kvm"、"vmware"、"hyperv"、"docker"、"virtualbox"、"xen" 等。 */
-  virtualization?: string;
+  virtualization?: string | null;
   /** Transport announced by the Agent. / Agent 声明的传输方式。 */
   transport: 'ws' | 'http';
   report_interval_secs: number;
@@ -117,21 +117,21 @@ export function asBasicReportParams(p: unknown): BasicReportParams | null {
   if (typeof p !== 'object' || p === null) return null;
   const o = p as Record<string, unknown>;
   if (typeof o.name !== 'string') return null;
-  if (typeof o.os !== 'string') return null;
-  if (typeof o.arch !== 'string') return null;
-  if (typeof o.cpu_model !== 'string') return null;
+  for (const key of ['os', 'arch', 'kernel', 'cpu_model', 'virtualization']) {
+    if (o[key] != null && typeof o[key] !== 'string') return null;
+  }
   if (typeof o.cpu_cores !== 'number' || !Number.isFinite(o.cpu_cores)) return null;
-  if (typeof o.kernel !== 'string' || typeof o.version !== 'string' || !o.version) return null;
+  if (typeof o.version !== 'string' || !o.version) return null;
   if (num(o.mem_total) === null || (o.transport !== 'ws' && o.transport !== 'http')) return null;
   const interval = positiveInteger(o.report_interval_secs);
   if (interval === undefined || interval > 1800) return null;
   if (!Array.isArray(o.capabilities) || o.capabilities.length > 32 || !o.capabilities.every((item) => typeof item === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(item))) return null;
   return {
     name: o.name,
-    os: o.os,
-    arch: o.arch,
-    kernel: o.kernel,
-    cpu_model: o.cpu_model,
+    os: (o.os as string | null | undefined) ?? null,
+    arch: (o.arch as string | null | undefined) ?? null,
+    kernel: (o.kernel as string | null | undefined) ?? null,
+    cpu_model: (o.cpu_model as string | null | undefined) ?? null,
     cpu_cores: o.cpu_cores,
     mem_total: o.mem_total as number,
     version: o.version,
@@ -140,7 +140,7 @@ export function asBasicReportParams(p: unknown): BasicReportParams | null {
     isp: typeof o.isp === 'string' ? o.isp : undefined,
     region: typeof o.region === 'string' ? o.region : undefined,
     virtualization:
-      typeof o.virtualization === 'string' ? o.virtualization : undefined,
+      typeof o.virtualization === 'string' ? o.virtualization : null,
     transport: o.transport,
     report_interval_secs: interval,
     capabilities: [...new Set(o.capabilities as string[])],

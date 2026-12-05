@@ -1590,7 +1590,22 @@
     "compactCommand": "간단한 명령",
     "fullCommand": "전체 명령",
     "commandFormatHint": "두 명령 모두 동일한 설치 설정을 사용합니다.",
-    "autoUpdateUnavailable": "이 설치는 자동으로 다시 시작할 수 없습니다. Agent를 업데이트하고 서비스로 설치하세요. Docker 설치는 이미지를 업데이트해야 합니다."
+    "autoUpdateUnavailable": "이 설치는 자동으로 다시 시작할 수 없습니다. Agent를 업데이트하고 서비스로 설치하세요. Docker 설치는 이미지를 업데이트해야 합니다.",
+    "telemetryTitle": "수집 항목 및 개인정보",
+    "telemetryHint": "노드별로 선택 지표와 외부 조회를 제어합니다. 비활성화된 항목은 수집되거나 보고되지 않습니다.",
+    "telemetryUpgradeRequired": "이 에이전트는 항목별 수집 설정을 아직 지원하지 않습니다. 적용하려면 에이전트를 업그레이드하세요.",
+    "collectPublicIp": "공인 IP",
+    "collectPublicIpDisabledHint": "공인 IP 수집을 끄면 공인 IP 및 GeoIP 외부 조회도 함께 건너뜁니다.",
+    "collectGeo": "위치 및 ISP 정보",
+    "collectSystemMeta": "시스템 및 하드웨어 정보",
+    "collectInterfaces": "네트워크 인터페이스 상세",
+    "collectMounts": "디스크 마운트 상세",
+    "collectProcesses": "프로세스 및 연결 수",
+    "collectGpus": "GPU 지표",
+    "collectSensors": "온도 및 센서",
+    "collectContainers": "컨테이너 목록",
+    "privacyMinimal": "최소 개인정보 모드(--privacy-minimal)",
+    "privacyMinimalHint": "핵심 CPU, 메모리, 디스크, 트래픽, 가동 시간만 수집하며 서드파티 IP/Geo 조회를 수행하지 않습니다."
   },
   "enrollment": {
     "title": "Agent 등록",

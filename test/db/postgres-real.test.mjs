@@ -1,5 +1,7 @@
 import { writeSettings } from '../../backends/worker/src/lib/settings/store';
 import { testPhase1Database } from '../backend/phase1-database';
+import { testAgentTelemetry } from '../backend/agent-telemetry';
+import telemetryFixture from '../fixtures/agent-telemetry-config.json' with { type: 'json' };
 import { testPostgresOperations } from '../operations/postgres.test';
 import { testPostgresProbeCapabilities } from '../agents/agent-probe-capabilities-postgres.test';
 // 使用独占 PostgreSQL 数据库验证事务、认证、租约与业务读写。
@@ -226,7 +228,7 @@ try {
   assert.equal(retainedHardware.gpus_json, hardwareDetail.gpus_json);
   assert.equal(retainedHardware.sensors_json, hardwareDetail.sensors_json);
   await sendHardware(hardwareReport({ gpus: [], sensors: [] }, hardwareAt + 4));
-  assert.deepEqual(await db.queryOne("SELECT gpus_json,sensors_json FROM machine_live WHERE agent_id='pg-insert-fixture'"), { gpus_json: '[]', sensors_json: '[]' });
+  assert.deepEqual(await db.queryOne("SELECT gpus_json,sensors_json FROM machine_live WHERE agent_id='pg-insert-fixture'"), { gpus_json: null, sensors_json: null });
   console.log('PASS Postgres optional hardware reports, private detail, null preservation and clearing');
   const containers = JSON.parse(readFileSync('test/fixtures/agent-containers.json', 'utf8')).find(row => row.name === 'valid');
   await sendHardware(hardwareReport(containers.input, hardwareAt + 5));
@@ -237,7 +239,7 @@ try {
     assert.equal((await db.queryOne("SELECT containers_json FROM machine_live WHERE agent_id='pg-insert-fixture'")).containers_json, containerDetail.containers_json);
   }
   await sendHardware(hardwareReport({containers:[]}, hardwareAt + 8));
-  assert.equal((await db.queryOne("SELECT containers_json FROM machine_live WHERE agent_id='pg-insert-fixture'")).containers_json, '[]');
+  assert.equal((await db.queryOne("SELECT containers_json FROM machine_live WHERE agent_id='pg-insert-fixture'")).containers_json, null);
   console.log('PASS Postgres containers: persistence, private detail, omission, null, stale writes and clearing');
   const commandNow = 1_800_000_000;
   await db.execute(commandsSQL.postgres.insert, ['pg-lease-fixture', 'pg-insert-fixture', 're_report', commandNow, null]);
@@ -652,7 +654,7 @@ try {
   assert.equal((await runtimeRequest('/exchange/runtime-config-pg-token', 'POST', { config: runtimeNext, revision: runtimeRevision, installation: runtimeInstallation })).status, 200);
   const runtimeApplied = await (await runtimeRequest('/admin/runtime-config-pg')).json();
   assert.equal(runtimeApplied.status, 'synced');
-  assert.deepEqual(runtimeApplied.current, runtimeNext);
+  assert.deepEqual(runtimeApplied.current, { ...runtimeNext, ...telemetryFixture.defaults });
   await withDBScope(managementEnv, (env) => deleteAgent(env, 'runtime-config-pg'));
   assert.equal((await db.queryOne("SELECT COUNT(*)::int AS n FROM agent_runtime_configs WHERE agent_id='runtime-config-pg'")).n, 0);
   console.log('PASS Postgres Agent runtime configuration: report, guarded save/conflict, desired delivery, ACK and cascade deletion');
@@ -686,6 +688,7 @@ try {
   await testPostgresMiddleware(db, url);
   await testPostgresOperations(db, url);
   await withDBScope({ DATABASE_TYPE: 'postgres', DATABASE_URL: url }, env => testPhase1Database(db, env));
+  await withDBScope({ DATABASE_TYPE: 'postgres', DATABASE_URL: url }, env => testAgentTelemetry(db, env));
   console.log('PASS isolated Postgres: full migrations/auth schema, DB scope lifetimes, rollback, atomic tick/outbox, BIGINT string, and lease fencing');
 } finally {
   try {

@@ -408,6 +408,22 @@ export function AgentDetailContent({ numId, monitorName, target }: AgentDetailCo
     [hasMountsField, live?.mounts_json],
   );
 
+  const hasMachineInfo = Boolean(
+    live?.os?.trim() ||
+    live?.version?.trim() ||
+    live?.arch?.trim() ||
+    live?.cpu_model?.trim() ||
+    live?.cpu_cores != null ||
+    live?.virtualization?.trim(),
+  );
+  const hasNetworkInfo = Boolean(
+    live?.public_ip?.trim() ||
+    live?.isp?.trim() ||
+    live?.region?.trim() ||
+    live?.transport?.trim(),
+  );
+  const hasIdentityInfo = hasMachineInfo || hasNetworkInfo;
+
   if (isLoading && !data) {
     return (
       <div className="py-1">
@@ -547,30 +563,32 @@ export function AgentDetailContent({ numId, monitorName, target }: AgentDetailCo
               `repeat(1, minmax(0, 1fr))`，其中 minmax 的 0 允许收缩；
               桌面尺寸再由 `lg:` 规则覆盖。
             */}
-            <CardBody className="grid grid-cols-1 gap-6 px-5 py-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-8">
+            <CardBody className={clsx('grid grid-cols-1 gap-6 px-5 py-5', hasIdentityInfo && 'lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-8')}>
+              {hasIdentityInfo ? (
               <div
                 className={clsx(
                   'grid grid-cols-1 gap-x-8 gap-y-5',
-                  (live?.public_ip?.trim() || live?.isp?.trim() || live?.region?.trim() || live?.transport?.trim()) && 'sm:grid-cols-2',
+                  hasMachineInfo && hasNetworkInfo && 'sm:grid-cols-2',
                 )}
               >
+                {hasMachineInfo ? (
                 <section className="flex flex-col gap-2">
                   <h2 className="text-tiny font-medium tracking-wide text-default-400 uppercase">
                     {t('detail.machine')}
                   </h2>
-                  <InfoRow label={t('detail.os')} value={live?.os ?? '—'} />
-                  <InfoRow label={t('detail.agentVersion')} value={live?.version ?? '—'} />
-                  <InfoRow label={t('detail.arch')} value={live?.arch ?? '—'} />
-                  <InfoRow label={t('detail.cpuModel')} value={live?.cpu_model ?? '—'} />
-                  <InfoRow
-                    label={t('detail.cpuCores')}
-                    value={live?.cpu_cores != null ? String(live.cpu_cores) : '—'}
-                  />
-                  <InfoRow label={t('detail.virtualization')}>
-                    <VirtChip virt={live?.virtualization} t={t} />
-                  </InfoRow>
+                  {live?.os?.trim() ? <InfoRow label={t('detail.os')} value={live.os.trim()} /> : null}
+                  {live?.version?.trim() ? <InfoRow label={t('detail.agentVersion')} value={live.version.trim()} /> : null}
+                  {live?.arch?.trim() ? <InfoRow label={t('detail.arch')} value={live.arch.trim()} /> : null}
+                  {live?.cpu_model?.trim() ? <InfoRow label={t('detail.cpuModel')} value={live.cpu_model.trim()} /> : null}
+                  {live?.cpu_cores != null ? <InfoRow label={t('detail.cpuCores')} value={String(live.cpu_cores)} /> : null}
+                  {live?.virtualization?.trim() ? (
+                    <InfoRow label={t('detail.virtualization')}>
+                      <VirtChip virt={live.virtualization} t={t} />
+                    </InfoRow>
+                  ) : null}
                 </section>
-                {live?.public_ip?.trim() || live?.isp?.trim() || live?.region?.trim() || live?.transport?.trim() ? (
+                ) : null}
+                {hasNetworkInfo ? (
                   <section className="flex flex-col gap-2">
                     <h2 className="text-tiny font-medium tracking-wide text-default-400 uppercase">
                       {t('detail.networkLocation')}
@@ -613,6 +631,7 @@ export function AgentDetailContent({ numId, monitorName, target }: AgentDetailCo
                   </section>
                 ) : null}
               </div>
+              ) : null}
 
               {/*
                 Three rings in a row, at 80px rather than 96.
@@ -645,7 +664,7 @@ export function AgentDetailContent({ numId, monitorName, target }: AgentDetailCo
                 子元素的 `min-w-0` 允许轨道收缩并截断标签。96px 圆环与九行列表并列
                 时像页面主体，80px 的一行圆环则更像仪表板读数。
               */}
-              <div className="grid grid-cols-3 gap-2 lg:content-center lg:border-l lg:border-divider lg:pl-6">
+              <div className={clsx('grid grid-cols-3 gap-2 lg:content-center', hasIdentityInfo && 'lg:border-l lg:border-divider lg:pl-6')}>
                 <div className="flex min-w-0 justify-center">
                   <PercentGauge
                     value={cpuPct}

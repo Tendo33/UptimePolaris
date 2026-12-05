@@ -1590,7 +1590,22 @@
     "compactCommand": "简化命令",
     "fullCommand": "完整命令",
     "commandFormatHint": "两种命令使用相同的安装选项。",
-    "autoUpdateUnavailable": "当前安装无法自动重启。请更新 Agent 并以系统服务方式安装；Docker 安装需要更新镜像。"
+    "autoUpdateUnavailable": "当前安装无法自动重启。请更新 Agent 并以系统服务方式安装；Docker 安装需要更新镜像。",
+    "telemetryTitle": "采集内容与隐私",
+    "telemetryHint": "按节点控制可选指标与外部查询，关闭的项不会采集或上报。",
+    "telemetryUpgradeRequired": "当前探针尚未上报按项采集能力，需升级探针后生效。",
+    "collectPublicIp": "公网 IP",
+    "collectPublicIpDisabledHint": "关闭公网 IP 时将同时跳过公网 IP 与 GeoIP 外部查询。",
+    "collectGeo": "地理位置与运营商",
+    "collectSystemMeta": "系统与硬件元信息",
+    "collectInterfaces": "网卡明细",
+    "collectMounts": "磁盘挂载点明细",
+    "collectProcesses": "进程与连接数",
+    "collectGpus": "GPU 指标",
+    "collectSensors": "温度与传感器",
+    "collectContainers": "容器列表",
+    "privacyMinimal": "最小隐私模式（--privacy-minimal）",
+    "privacyMinimalHint": "仅采集核心 CPU、内存、磁盘、流量与运行时长，不发起第三方 IP/Geo 查询。"
   },
   "themes": {
     "title": "主题",

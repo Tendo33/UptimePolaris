@@ -1,9 +1,13 @@
-import type { AgentConfigurationState, AgentRuntimeConfig } from '../../../../shared/agent-runtime-config';
+import { AGENT_TELEMETRY_DEFAULTS, type AgentConfigurationState, type AgentRuntimeConfig } from '../../../../shared/agent-runtime-config';
 
 export interface ConfigEdit {
   draft: AgentRuntimeConfig | null;
   baseline: AgentRuntimeConfig | null;
   revision: string | null;
+}
+
+export function withTelemetryDefaults(config: AgentRuntimeConfig | null): AgentRuntimeConfig | null {
+  return config ? { ...AGENT_TELEMETRY_DEFAULTS, ...config } : null;
 }
 
 export function configDirty(edit: ConfigEdit): boolean {
@@ -12,7 +16,7 @@ export function configDirty(edit: ConfigEdit): boolean {
 
 export function syncConfigEdit(edit: ConfigEdit | null, remote: AgentConfigurationState): ConfigEdit {
   if (edit && configDirty(edit)) return edit;
-  const config = remote.desired ?? remote.current;
+  const config = withTelemetryDefaults(remote.desired ?? remote.current);
   return { draft: config, baseline: config, revision: remote.desired_revision };
 }
 

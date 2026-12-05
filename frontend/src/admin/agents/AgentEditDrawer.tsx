@@ -602,8 +602,8 @@ export function AgentEditDrawer({ agent, onClose, onUpdated }: {
                 <p role="status" className={runtime.status === 'error' ? 'text-tiny text-danger' : 'text-tiny text-default-500'}>{t(runtime.status === 'pending' ? 'configPending' : runtime.status === 'error' ? 'configFailed' : 'configSynced')}</p>
                 {runtime.error ? <p className="break-words text-tiny text-danger">{runtime.error}</p> : null}
                 {!runtime.allowed ? <p className="text-tiny text-default-500">{t('configPermission')}</p> : null}
-                {configConflict ? <div role="alert" className="text-small text-danger"><p>{t('configConflict')}</p><Button size="sm" variant="light" isDisabled={busy} onPress={() => { const latest = runtime.desired ?? runtime.current; setConfigEdit({ draft: latest, baseline: latest, revision: runtime.desired_revision }); }}>{t('reloadConfig')}</Button></div> : null}
-                {draft ? <AgentRuntimeFields value={draft} onChange={(value) => setConfigEdit((previous) => previous ? { ...previous, draft: value } : previous)} disabled={busy || !runtime.allowed} autoUpdateSupported={runtime.installation?.auto_update_supported === true} /> : null}
+                {configConflict ? <div role="alert" className="text-small text-danger"><p>{t('configConflict')}</p><Button size="sm" variant="light" isDisabled={busy} onPress={() => setConfigEdit(syncConfigEdit(null, runtime))}>{t('reloadConfig')}</Button></div> : null}
+                {draft ? <AgentRuntimeFields value={draft} onChange={(value) => setConfigEdit((previous) => previous ? { ...previous, draft: value } : previous)} disabled={busy || !runtime.allowed} autoUpdateSupported={runtime.installation?.auto_update_supported === true} telemetrySupported={(detail?.agent.capabilities ?? agent.capabilities ?? []).includes('telemetry_config_v1')} /> : null}
                 {runtime.installation ? <KeyValueList items={[
                   { label: adminT('agent.installMode'), value: runtime.installation.service_tier ?? '—' },
                   { label: t('configFile'), value: runtime.installation.config_path, mono: true },

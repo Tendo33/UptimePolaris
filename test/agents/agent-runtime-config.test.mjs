@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { workerBundlePlugins } from '../helpers/bundle-worker.mjs';
+import telemetryFixture from '../fixtures/agent-telemetry-config.json' with { type: 'json' };
 
 const bundle = await build({ entryPoints: ['backends/worker/src/index.ts'], bundle: true, write: false, format: 'esm', target: 'es2022', plugins: workerBundlePlugins(), logLevel: 'error' });
 const mf = new Miniflare({ modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2025-01-01', compatibilityFlags: ['nodejs_compat'], analyticsEngineDatasets: { UPTIME: { dataset: 'setup_fixture' } }, d1Databases: ['DB'], kvNamespaces: { CONFIG: 'agent-runtime-config-fixture' }, bindings: { ADMIN_TOKEN: 'config-fixture-admin' } });
@@ -29,7 +30,7 @@ try {
   await checked(await save(initial, null), 409);
   await checked(await request('/api/public/agent/config/not-a-token', 'POST', { config: initial, revision: null, installation }, false), 401);
   assert.equal((await checked(await exchange())).runtime_config, null);
-  assert.deepEqual((await checked(await request(configPath))).current, initial);
+  assert.deepEqual((await checked(await request(configPath))).current, { ...initial, ...telemetryFixture.defaults });
   await checked(await settings(false));
   await checked(await save(initial, null), 403);
   await checked(await settings(true));
@@ -49,7 +50,7 @@ try {
   const applied = await checked(await request(configPath));
   assert.equal(applied.status, 'synced');
   assert.equal(applied.applied_revision, saved.revision);
-  assert.deepEqual(applied.current, desired);
+  assert.deepEqual(applied.current, { ...desired, ...telemetryFixture.defaults });
   await checked(await request(`/api/admin/agents/${agent.id}/active`, 'POST', { active: false }));
   const second = await checked(await save(initial, saved.revision));
   assert.equal((await checked(await exchange(desired, saved.revision))).runtime_config.revision, second.revision);
@@ -91,3 +92,5 @@ try {
   await checked(await exchange(), 401);
   console.log('PASS Agent runtime configuration: authenticated reports, actual current values, permission/capability gates, validation, revision conflicts, delivery/ACK/error, paused agents, deletion cascade');
 } finally { await mf.dispose(); }
+
+await import('./run-telemetry.mjs');

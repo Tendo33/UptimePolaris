@@ -1590,7 +1590,22 @@
     "compactCommand": "Comando curto",
     "fullCommand": "Comando completo",
     "commandFormatHint": "Os dois comandos usam as mesmas configurações de instalação.",
-    "autoUpdateUnavailable": "Esta instalação não pode reiniciar automaticamente. Atualize o Agent e instale-o como serviço. No Docker, atualize a imagem."
+    "autoUpdateUnavailable": "Esta instalação não pode reiniciar automaticamente. Atualize o Agent e instale-o como serviço. No Docker, atualize a imagem.",
+    "telemetryTitle": "Telemetria e privacidade",
+    "telemetryHint": "Controle métricas opcionais e consultas externas por nó. Itens desativados não são coletados nem enviados.",
+    "telemetryUpgradeRequired": "Este agente ainda não oferece suporte à configuração de telemetria. Atualize o agente para que as alterações tenham efeito.",
+    "collectPublicIp": "IP público",
+    "collectPublicIpDisabledHint": "Desativar o IP público também ignora consultas externas de IP público e GeoIP.",
+    "collectGeo": "GeoIP e provedor",
+    "collectSystemMeta": "Metadados de sistema e hardware",
+    "collectInterfaces": "Interfaces de rede",
+    "collectMounts": "Pontos de montagem de disco",
+    "collectProcesses": "Processos e conexões",
+    "collectGpus": "Métricas de GPU",
+    "collectSensors": "Temperatura e sensores",
+    "collectContainers": "Lista de contêineres",
+    "privacyMinimal": "Modo de privacidade mínima (--privacy-minimal)",
+    "privacyMinimalHint": "Coleta apenas CPU, memória, disco, tráfego e tempo de atividade essenciais, sem consultas externas de IP/Geo."
   },
   "themes": {
     "title": "Temas",

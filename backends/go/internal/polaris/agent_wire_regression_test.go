@@ -65,7 +65,7 @@ func TestAgentMalformedWireValues(t *testing.T) {
 	}
 	// 必填字段缺失时拒绝整帧，不补旧版本默认值。
 	// Reject missing required fields without supplying old-version defaults.
-	for _, key := range []string{"kernel", "mem_total", "version", "transport", "report_interval_secs", "capabilities"} {
+	for _, key := range []string{"mem_total", "version", "transport", "report_interval_secs", "capabilities"} {
 		params := clone(object(basic["params"]))
 		delete(params, key)
 		frame := clone(basic)

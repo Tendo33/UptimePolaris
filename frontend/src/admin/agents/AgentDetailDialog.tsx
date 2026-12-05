@@ -240,10 +240,10 @@ export function AgentDetailDialog({
                   <KeyValueList
                     items={[
                       { label: t('fieldVersion'), value: agent.version ?? '—', mono: true },
-                      { label: t('fieldKernel'), value: agent.kernel ?? '—' },
-                      { label: t('fieldCpuModel'), value: agent.cpu_model ?? '—' },
-                      { label: t('fieldVirtualization'), value: agent.virtualization ?? '—' },
-                      { label: t('fieldArch'), value: agent.arch ?? '—' },
+                      ...(agent.kernel?.trim() ? [{ label: t('fieldKernel'), value: agent.kernel.trim() }] : []),
+                      ...(agent.cpu_model?.trim() ? [{ label: t('fieldCpuModel'), value: agent.cpu_model.trim() }] : []),
+                      ...(agent.virtualization?.trim() ? [{ label: t('fieldVirtualization'), value: agent.virtualization.trim() }] : []),
+                      ...(agent.arch?.trim() ? [{ label: t('fieldArch'), value: agent.arch.trim() }] : []),
                     ]}
                   />
                 </Section>

@@ -1590,7 +1590,22 @@
     "compactCommand": "簡化指令",
     "fullCommand": "完整指令",
     "commandFormatHint": "兩種指令使用相同的安裝設定。",
-    "autoUpdateUnavailable": "目前的安裝無法自動重新啟動。請更新 Agent 並安裝為系統服務；Docker 安裝需要更新映像檔。"
+    "autoUpdateUnavailable": "目前的安裝無法自動重新啟動。請更新 Agent 並安裝為系統服務；Docker 安裝需要更新映像檔。",
+    "telemetryTitle": "採集內容與私隱",
+    "telemetryHint": "按節點控制可選指標與外部查詢，關閉的項目不會採集或匯報。",
+    "telemetryUpgradeRequired": "目前探針尚未匯報分項採集能力，需升級探針後生效。",
+    "collectPublicIp": "公網 IP",
+    "collectPublicIpDisabledHint": "關閉公網 IP 時將同時略過公網 IP 與 GeoIP 外部查詢。",
+    "collectGeo": "地理位置與網絡商",
+    "collectSystemMeta": "系統與硬件元資料",
+    "collectInterfaces": "網卡明細",
+    "collectMounts": "磁碟掛載點明細",
+    "collectProcesses": "進程與連線數",
+    "collectGpus": "GPU 指標",
+    "collectSensors": "溫度與感應器",
+    "collectContainers": "容器清單",
+    "privacyMinimal": "最小私隱模式（--privacy-minimal）",
+    "privacyMinimalHint": "僅採集核心 CPU、記憶體、磁碟、流量與運行時間，不發起第三方 IP/Geo 查詢。"
   },
   "themes": {
     "title": "主題",

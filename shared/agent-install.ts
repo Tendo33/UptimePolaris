@@ -21,6 +21,7 @@ export interface InstallCommandOptions {
   installDir?: string;
   serviceName?: string;
   autoUpdate?: boolean;
+  privacyMinimal?: boolean;
 }
 
 export function shellQuote(value: string): string {
@@ -100,12 +101,14 @@ export function buildInstallCommand(options: InstallCommandOptions, platform: 'p
   if (platform === 'posix') {
     const args = pairs.map(([key, value]) => `--${key} ${shellQuote(value)}`).join(' ');
     const flags = (update === true ? ' --auto-update' : update === false ? ' --disable-auto-update' : '') +
-      (options.registerCommand === false ? ' --no-register-command' : '');
+      (options.registerCommand === false ? ' --no-register-command' : '') +
+      (options.privacyMinimal ? ' --privacy-minimal' : '');
     return `curl -fsSL ${shellQuote(scriptUrl)} | sh -s -- ${args}${flags}`;
   }
   const args = pairs.map(([key, value]) => `-${key.replace(/(^|-)([a-z])/g, (_, _prefix: string, character: string) => character.toUpperCase())} ${powershellQuote(value)}`).join(' ');
   const flags = (update === true ? ' -AutoUpdate' : update === false ? ' -DisableAutoUpdate' : '') +
-    (options.registerCommand === false ? ' -NoRegisterCommand' : '');
+    (options.registerCommand === false ? ' -NoRegisterCommand' : '') +
+    (options.privacyMinimal ? ' -PrivacyMinimal' : '');
   return `& ([scriptblock]::Create((irm ${powershellQuote(scriptUrl)}))) ${args}${flags}`;
 }
 
