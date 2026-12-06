@@ -44,7 +44,7 @@ export default defineConfig({
 		env: {
 			// CONFIG: bindings.kv({ id: "<KV namespace ID>" }),
 			PBKDF2_ITERATIONS: bindings.text("5000"),
-			ANALYTICS_SQL: bindings.analytics(),
+			ANALYTICS_SQL: bindings.analyticsSql(),
 			/**
 			 * Analytics Engine, which must be enabled once in the dashboard
 			 * before any deploy that includes this binding - Cloudflare rejects

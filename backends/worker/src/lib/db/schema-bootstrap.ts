@@ -677,4 +677,13 @@ export const BOOTSTRAP_FILES: readonly BootstrapFile[] = [
       "CREATE INDEX IF NOT EXISTS idx_auth_2fa_challenges_expires ON auth_two_factor_challenges(expires_at)",
     ],
   },
+  {
+    name: "0068_d1_probe_query_and_index_opt.sql",
+    statements: [
+      "CREATE INDEX IF NOT EXISTS idx_monitor_probe_samples_monitor_sched\n  ON monitor_probe_samples(monitor_id, scheduled_at)",
+      "DROP INDEX IF EXISTS idx_agent_probe_jobs_poll",
+      "DROP INDEX IF EXISTS idx_agent_probe_jobs_observed",
+      "CREATE INDEX idx_agent_probe_jobs_observed\n  ON agent_probe_jobs(monitor_id, agent_id, observed_at DESC)\n  WHERE state = 'completed'",
+    ],
+  },
 ];

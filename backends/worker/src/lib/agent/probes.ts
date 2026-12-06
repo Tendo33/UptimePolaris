@@ -17,7 +17,7 @@ const MAX_JOBS_PER_POLL = 4;
 const MAX_ATTEMPTS = 3;
 const LEASE_UPLOAD_SEC = 30;
 const POLL_GRACE_SEC = 90;
-const RESULT_TTL_SEC = 86_400;
+const RESULT_TTL_SEC = 21_600;
 const EXPIRE_THROTTLE_SEC = 300;
 let d1ProbeExpireThrottle = new WeakMap<D1Database, Map<string, number>>();
 const postgresProbeExpireThrottle = new Map<string, Map<string, number>>();
@@ -264,8 +264,8 @@ export async function pollAgentProbeJobs(env: Env, agent: Agent, now: number, li
   if (lastExpiredAt === undefined || now - lastExpiredAt >= EXPIRE_THROTTLE_SEC || now < lastExpiredAt) {
     expiredAt.set(agent.id, now);
     await db.execute(db.type === 'postgres'
-      ? "UPDATE agent_probe_jobs SET state='expired' WHERE agent_id=$1 AND state='pending' AND scheduled_at + interval_sec + $2 < $3"
-      : "UPDATE agent_probe_jobs SET state='expired' WHERE agent_id=? AND state='pending' AND scheduled_at + interval_sec + ? < ?", [agent.id, POLL_GRACE_SEC, now]);
+      ? "UPDATE agent_probe_jobs SET state='expired' WHERE agent_id=$1 AND state IN ('pending', 'leased') AND state='pending' AND scheduled_at + interval_sec < $2"
+      : "UPDATE agent_probe_jobs SET state='expired' WHERE agent_id=? AND state IN ('pending', 'leased') AND state='pending' AND scheduled_at + interval_sec < ?", [agent.id, now - POLL_GRACE_SEC]);
   }
   const rows = await db.query<Record<string, unknown>>(
     db.type === 'postgres'

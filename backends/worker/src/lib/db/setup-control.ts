@@ -23,6 +23,8 @@ const encoder = new TextEncoder();
 const deployments = new WeakMap<Env, Env>();
 let readyD1Databases = new WeakSet<D1Database>();
 const readyPostgresDatabases = new Set<string>();
+let controlTableD1 = new WeakSet<D1Database>();
+const controlTablePostgres = new Set<string>();
 
 export function rememberDeployment(scoped: Env, source: Env): void {
   deployments.set(scoped, deployments.get(source) ?? source);
@@ -53,21 +55,34 @@ export function resetDatabaseReadyCache(env?: Env): void {
   if (!env) {
     readyD1Databases = new WeakSet<D1Database>();
     readyPostgresDatabases.clear();
+    controlTableD1 = new WeakSet<D1Database>();
+    controlTablePostgres.clear();
     return;
   }
   const target = databaseIdentity(env);
-  if (typeof target === 'string') readyPostgresDatabases.delete(target);
-  else readyD1Databases.delete(target);
+  if (typeof target === 'string') {
+    readyPostgresDatabases.delete(target);
+    controlTablePostgres.delete(target);
+  } else {
+    readyD1Databases.delete(target);
+    controlTableD1.delete(target);
+  }
 }
 
 async function databaseControlRow(env: Env): Promise<ControlRow | null> {
   const pg = databaseType(env) === 'postgres';
   if (pg ? !env.DATABASE_URL : !env.DB) return null;
   const db = getDB(env);
-  const exists = await db.queryOne(pg
-    ? "SELECT 1 AS n WHERE to_regclass(format('%I._polaris_database', current_schema())) IS NOT NULL"
-    : "SELECT 1 AS n FROM sqlite_schema WHERE type = 'table' AND name = '_polaris_database'");
-  if (!exists) return null;
+  const target = databaseIdentity(env);
+  const known = typeof target === 'string' ? controlTablePostgres.has(target) : controlTableD1.has(target);
+  if (!known) {
+    const exists = await db.queryOne(pg
+      ? "SELECT 1 AS n WHERE to_regclass(format('%I._polaris_database', current_schema())) IS NOT NULL"
+      : "SELECT 1 AS n FROM sqlite_schema WHERE type = 'table' AND name = '_polaris_database'");
+    if (!exists) return null;
+    if (typeof target === 'string') controlTablePostgres.add(target);
+    else controlTableD1.add(target);
+  }
   return db.queryOne<ControlRow>(`SELECT type, source, operation, phase, lease_id, lease_until, account_started FROM ${table} WHERE id = 1`);
 }
 
@@ -180,6 +195,9 @@ export async function claimDatabase(env: Env, type: DatabaseType, url: string | 
   const source = type === deployedDatabaseType(env) && (type === 'd1' || deployed.DATABASE_URL === url) ? 'deployment' : 'selected';
   await db.execute(`INSERT INTO ${table} (id, type, source, operation, phase, lease_id, lease_until) SELECT 1, ${bind(1)}, ${bind(2)}, ${bind(3)}, 'pending', ${bind(4)}, ${bind(5)} WHERE NOT EXISTS (SELECT 1 FROM users) AND NOT EXISTS (SELECT 1 FROM auth_setup_state WHERE completed = 1) ON CONFLICT (id) DO NOTHING`, [type, source, operation, lease, now + 600]);
   resetDatabaseReadyCache(env);
+  const target = databaseIdentity(env);
+  if (typeof target === 'string') controlTablePostgres.add(target);
+  else controlTableD1.add(target);
   let row = await databaseControlRow(env);
   if (!row || row.phase === 'active' || row.type !== type) return null;
   if (row.lease_id !== lease) {

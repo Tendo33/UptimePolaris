@@ -175,5 +175,9 @@ export const POSTGRES_MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     "name": "0047_two_factor_auth.postgres.sql",
     "sql": "-- Two-factor authentication (RFC 6238 TOTP + hashed one-time recovery codes)\n-- and short-lived login challenge tokens.\n-- 双因素认证（RFC 6238 TOTP + 哈希一次性恢复码）与短时登录挑战令牌。\n\nCREATE TABLE IF NOT EXISTS user_totp (\n  user_id             TEXT    PRIMARY KEY,\n  enabled             INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),\n  secret_ciphertext   TEXT    NOT NULL,\n  recovery_codes_json TEXT    NOT NULL DEFAULT '[]',\n  last_used_step      BIGINT  NOT NULL DEFAULT -1,\n  enabled_at          BIGINT,\n  created_at          BIGINT  NOT NULL,\n  updated_at          BIGINT  NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS auth_two_factor_challenges (\n  token_hash TEXT    PRIMARY KEY,\n  user_id    TEXT    NOT NULL,\n  created_at BIGINT  NOT NULL,\n  expires_at BIGINT  NOT NULL,\n  attempts   INTEGER NOT NULL DEFAULT 0\n);\n\nCREATE INDEX IF NOT EXISTS idx_auth_2fa_challenges_user ON auth_two_factor_challenges(user_id);\nCREATE INDEX IF NOT EXISTS idx_auth_2fa_challenges_expires ON auth_two_factor_challenges(expires_at);\n"
+  },
+  {
+    "name": "0048_d1_probe_query_and_index_opt.postgres.sql",
+    "sql": "CREATE INDEX IF NOT EXISTS idx_monitor_probe_samples_monitor_sched\n  ON monitor_probe_samples(monitor_id, scheduled_at);\n\nDROP INDEX IF EXISTS idx_agent_probe_jobs_poll;\n\nDROP INDEX IF EXISTS idx_agent_probe_jobs_observed;\nCREATE INDEX idx_agent_probe_jobs_observed\n  ON agent_probe_jobs(monitor_id, agent_id, observed_at DESC)\n  WHERE state = 'completed';\n"
   }
 ];

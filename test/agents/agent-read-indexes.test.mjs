@@ -80,6 +80,20 @@ try {
     assert.doesNotMatch(details, /\bSCAN\b/, name);
   }
   assert.equal(await db.prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'idx_agent_probe_jobs_latest'").first(), null);
+  assert.equal(await db.prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'idx_agent_probe_jobs_poll'").first(), null);
+  await plan('consensus agent samples', {
+    sql: "SELECT scheduled_at,observed_at,status,latency_ms,addons_json FROM agent_probe_jobs WHERE monitor_id=? AND agent_id=? AND source_version=? AND observed_at>=? AND state='completed' ORDER BY observed_at DESC LIMIT 120",
+    params: [monitor.id, agent.id, 'fixture', now - 86400],
+  }, 'idx_agent_probe_jobs_observed');
+  await plan('consensus worker samples', {
+    sql: 'SELECT scheduled_at,observed_at,status,latency_ms FROM monitor_probe_samples WHERE monitor_id=? AND node_id=? AND source_version=? AND scheduled_at>=? ORDER BY scheduled_at DESC LIMIT 120',
+    params: [monitor.id, 'worker', 'fixture', now - 86400],
+  }, 'sqlite_autoindex_monitor_probe_samples_1');
+  await plan('monitor_probe_samples prune', {
+    sql: 'DELETE FROM monitor_probe_samples WHERE monitor_id=? AND scheduled_at<?',
+    params: [monitor.id, now - 86400],
+  }, 'idx_monitor_probe_samples_monitor_sched');
+  await plan('agent_probe_jobs expire', calls.find(q => q.sql.startsWith("UPDATE agent_probe_jobs SET state='expired'")), 'idx_agent_probe_jobs_(?:active|deadline)');
 
   await db.prepare('INSERT INTO agents(id,name,token,created_at,updated_at) VALUES(?,?,?,?,?)').bind(agent.id, 'Read agent', 'read-token', now, now).run();
   await db.prepare('INSERT INTO monitors(id,name,type,target,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind(monitor.id, 'Read monitor', 'tcp', 'example.com:443', now, now).run();
@@ -95,10 +109,10 @@ try {
     ['pending-boundary', 'pending', now - 150, 60, null, null, monitor.id, null],
     ['leased-old', 'leased', now - 152, 60, null, null, monitor.id, null],
     ['long-interval', 'leased', now - 300, 3600, null, null, monitor.id, null],
-    ['consumed-old', 'completed', now - 86410, 60, now - 86401, now, monitor.id, null],
-    ['unconsumed-old', 'completed', now - 86411, 60, now - 86401, null, monitor.id, null],
-    ['completed-boundary', 'completed', now - 86412, 60, now - 86400, now, monitor.id, null],
-    ['completed-null', 'completed', now - 86413, 60, null, null, monitor.id, null],
+    ['consumed-old', 'completed', now - 21610, 60, now - 21601, now, monitor.id, null],
+    ['unconsumed-old', 'completed', now - 21611, 60, now - 21601, null, monitor.id, null],
+    ['completed-boundary', 'completed', now - 21612, 60, now - 21600, now, monitor.id, null],
+    ['completed-null', 'completed', now - 21613, 60, null, null, monitor.id, null],
     ['orphan', 'pending', now, 60, null, null, 'missing-monitor', null],
     ['paused', 'completed', now, 60, now, now, 'paused-monitor', null],
     ['latency', 'completed', now, 60, now, now, 'latency:read-target', 'read-target'],
