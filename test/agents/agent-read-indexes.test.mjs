@@ -7,7 +7,7 @@ import { workerBundlePlugins } from '../helpers/bundle-worker.mjs';
 const bundle = await build({
   stdin: { resolveDir: process.cwd(), loader: 'ts', contents: `
     export { pollAgentProbeJobs, latestAgentProbeObservation, pruneAgentProbeJobs } from './backends/worker/src/lib/agent/probes';
-    export { pollLatencyJobs, latencySummaries, invalidateLatencyTargetsCache } from './backends/worker/src/lib/agent/latency';
+    export { pollLatencyJobs, scheduleLatencyJobs, latencySummaries, pruneLatency, invalidateLatencyTargetsCache } from './backends/worker/src/lib/agent/latency';
     export { commandsSQL } from './backends/worker/src/lib/db/sql/commands';
   ` },
   bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'error',
@@ -65,7 +65,6 @@ try {
   await plan('command poll', { sql: runtime.commandsSQL.d1.pollable, params: [agent.id, 3, 3600, now, now, 4] }, 'idx_agent_commands_active');
   await plan('latest observation', calls.find(q => q.sql.startsWith('SELECT run_id, observed_at')), 'idx_agent_probe_jobs_observed');
   await plan('expired jobs', calls.find(q => q.sql.startsWith("DELETE FROM agent_probe_jobs WHERE state='expired'")), 'idx_agent_probe_jobs_expired');
-  await plan('overdue jobs', calls.find(q => q.sql.startsWith('DELETE FROM agent_probe_jobs WHERE state IN')), 'idx_agent_probe_jobs_deadline');
   await plan('completed jobs', calls.find(q => q.sql.startsWith("DELETE FROM agent_probe_jobs WHERE state='completed'")), 'idx_agent_probe_jobs_completed');
   await plan('orphan jobs', calls.find(q => q.sql.startsWith('DELETE FROM agent_probe_jobs WHERE latency_target_id')), 'idx_agent_probe_jobs_latency');
   await plan('host alert retention', { sql: 'DELETE FROM agent_host_alerts WHERE created_at<?', params: [now] }, 'idx_agent_host_alerts_created');
@@ -122,6 +121,8 @@ try {
     VALUES(?,?,?,'example.com:443','tcp','GET','{}','200-299',3000,?,?,'fixture',?,?,?,?)`)
     .bind(id, monitorId, agent.id, interval, scheduled, state, completed, consumed, target)));
   await runtime.pruneAgentProbeJobs(env, now);
+  await plan('overdue jobs', calls.find(q => q.sql.startsWith('DELETE FROM agent_probe_jobs WHERE agent_id=')), 'idx_agent_probe_jobs_active');
+  await plan('daily monitor samples', calls.find(q => q.sql.startsWith('DELETE FROM monitor_probe_samples')), 'idx_monitor_probe_samples_monitor_sched');
   assert.deepEqual((await db.prepare('SELECT run_id FROM agent_probe_jobs ORDER BY run_id').all()).results.map(r => r.run_id),
     ['completed-boundary', 'completed-null', 'expired-boundary', 'latency', 'long-interval', 'pending-boundary']);
   console.log('PASS indexed reads and cleanup boundaries, consumed results, long intervals, orphan monitors and latency jobs');
@@ -147,6 +148,21 @@ try {
   const ranged = await runtime.latencySummaries(env, [agent.id], true, now - 61 * 86400, now);
   assert.equal(ranged.get(agent.id)[0].points.length, 2000);
   assert.equal(ranged.get(agent.id)[0].avg_ms, 1000);
+  await runtime.pruneLatency(env, now, 30);
+  await plan('latency retention series', calls.find(q => q.sql.startsWith('SELECT DISTINCT target_id')), 'idx_agent_latency_samples_series');
+  await plan('latency retention delete', calls.find(q => q.sql.startsWith('DELETE FROM agent_latency_samples')), 'idx_agent_latency_samples_series');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM agent_latency_samples').first()).n, 1);
+  for (const name of ['idx_agent_latency_samples_retention', 'idx_monitor_probe_samples_time', 'idx_agent_probe_jobs_deadline']) {
+    assert.equal(await db.prepare("SELECT name FROM sqlite_schema WHERE type='index' AND name=?").bind(name).first(), null);
+  }
+  const pollNow = now + 60;
+  await db.prepare('INSERT INTO machine_live(agent_id,updated_at,reported_at,probe_capabilities) VALUES(?,?,?,?)')
+    .bind(agent.id, pollNow, pollNow, '["probe_tcp"]').run();
+  const beforePoll = calls.length;
+  assert.deepEqual(await runtime.pollLatencyJobs(env, agent, pollNow), []);
+  assert.ok(!calls.slice(beforePoll).some(q => /INSERT INTO agent_probe_jobs/.test(q.sql)), 'poll never schedules jobs');
+  await runtime.scheduleLatencyJobs(env, pollNow);
+  assert.equal((await runtime.pollLatencyJobs(env, agent, pollNow)).length, 1, 'explicit scheduling makes latency jobs pollable');
   console.log(`PASS quiet-agent history, timestamp ties, future exclusion and range semantics; latest 20 read ${rowsRead} rows`);
   await plan('latency poll', calls.find(q => q.sql.startsWith('SELECT * FROM agent_probe_jobs')), 'idx_agent_probe_jobs_active', true);
 } finally {

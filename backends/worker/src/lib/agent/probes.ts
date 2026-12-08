@@ -420,10 +420,17 @@ export async function latestAgentProbeObservation(env: Env, monitor: Monitor, af
 export async function pruneAgentProbeJobs(env: Env, now: number): Promise<void> {
   const db = getDB(env);
   const cutoff = db.type === 'postgres' ? '$1' : '?';
+  const monitors = await db.query<{ id: string }>('SELECT id FROM monitors');
+  for (const monitor of monitors) await db.execute(db.type === 'postgres'
+    ? 'DELETE FROM monitor_probe_samples WHERE monitor_id=$1 AND scheduled_at<$2'
+    : 'DELETE FROM monitor_probe_samples WHERE monitor_id=? AND scheduled_at<?', [monitor.id, now - 86400]);
+  const activeAgents = await db.query<{ agent_id: string }>(
+    "SELECT DISTINCT agent_id FROM agent_probe_jobs WHERE state IN ('pending', 'leased')");
+  for (const agent of activeAgents) await db.execute(db.type === 'postgres'
+    ? "DELETE FROM agent_probe_jobs WHERE agent_id=$1 AND state IN ('pending', 'leased') AND scheduled_at<$2 AND scheduled_at + interval_sec<$2"
+    : "DELETE FROM agent_probe_jobs WHERE agent_id=? AND state IN ('pending', 'leased') AND scheduled_at<?2 AND scheduled_at + interval_sec<?2", [agent.agent_id, now - POLL_GRACE_SEC]);
   await db.commit([
-    { sql: `DELETE FROM monitor_probe_samples WHERE observed_at < ${cutoff}`, params: [now - 86400] },
     { sql: `DELETE FROM agent_probe_jobs WHERE state='expired' AND scheduled_at < ${cutoff}`, params: [now - 3600] },
-    { sql: `DELETE FROM agent_probe_jobs WHERE state IN ('pending', 'leased') AND scheduled_at + interval_sec < ${cutoff}`, params: [now - POLL_GRACE_SEC] },
     { sql: `DELETE FROM agent_probe_jobs WHERE state='completed' AND completed_at < ${cutoff}`, params: [now - RESULT_TTL_SEC] },
     { sql: `DELETE FROM agent_probe_jobs WHERE latency_target_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM monitors m WHERE m.id=agent_probe_jobs.monitor_id AND m.active=1)` },

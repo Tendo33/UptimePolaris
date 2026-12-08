@@ -75,11 +75,10 @@ export async function commitMonitorConfiguration(db: DBAdapter, id: string, opti
   const guards = [];
   if (hasRefs) guards.push({
     sql: `INSERT INTO live_state(id,json,updated_at)
-      SELECT 'all', CASE WHEN NOT ${INVALID_D1_LIVE_STATE}
+      SELECT 'all', NULL, ?3 WHERE NOT (NOT ${INVALID_D1_LIVE_STATE}
         AND (?1 IS NULL OR EXISTS(SELECT 1 FROM monitor_groups WHERE id=?1))
         AND NOT EXISTS(SELECT 1 FROM json_each(?2) expected LEFT JOIN tags t ON t.id=expected.value WHERE t.id IS NULL)
-        THEN COALESCE((SELECT json FROM live_state WHERE id='all'),'{}') ELSE NULL END, ?3
-      ON CONFLICT(id) DO UPDATE SET json=excluded.json`,
+      )`,
     params: [refs.groupId ?? null, JSON.stringify(tags), now],
   });
   if (parent !== undefined) guards.push(monitorSnapshotGuard(await snapshot(db), now));
@@ -105,11 +104,10 @@ export function monitorSnapshotGuard(monitors: Monitor[], now: number): { sql: s
     // A failed NOT NULL check rolls back the entire D1 batch, including history and outbox.
     // NOT NULL 检查失败会回滚整个 D1 批次，包括历史记录和待发送通知。
     sql: `INSERT INTO live_state (id, json, updated_at)
-      SELECT 'all', CASE WHEN NOT ${INVALID_D1_LIVE_STATE} AND NOT EXISTS (
-        SELECT 1 FROM json_each(?) snapshot LEFT JOIN monitors m ON m.id=json_extract(snapshot.value, '$.id')
+      SELECT 'all', NULL, ?2 WHERE ${INVALID_D1_LIVE_STATE} OR EXISTS (
+        SELECT 1 FROM json_each(?1) snapshot LEFT JOIN monitors m ON m.id=json_extract(snapshot.value, '$.id')
         WHERE m.id IS NULL OR ${mismatch}
-      ) THEN COALESCE((SELECT json FROM live_state WHERE id='all'), '{}') ELSE NULL END, ?
-      ON CONFLICT(id) DO UPDATE SET json=excluded.json`,
+      )`,
     params: [JSON.stringify(monitors), now],
   };
 }
@@ -141,9 +139,8 @@ export function guardMonitorWrites(monitors: Monitor[], now: number, writes: Mon
     const { condition, params } = guard(snapshot);
     return [{
       sql: `INSERT INTO live_state(id,json,updated_at)
-        SELECT 'all', CASE WHEN ${condition} THEN COALESCE((SELECT json FROM live_state WHERE id='all'),'{}') ELSE NULL END, ?
-        ON CONFLICT(id) DO UPDATE SET json=excluded.json`,
-      params: [...params, now],
+        SELECT 'all', NULL, ? WHERE NOT (${condition})`,
+      params: [now, ...params],
     }, ...writes];
   }
   return writes.map(write => {

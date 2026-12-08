@@ -27,11 +27,10 @@ export async function commitTickWrites(
       await db.commit([
         {
           sql: `INSERT INTO cron_tick_lease (id, owner, lease_until, completed_minute)
-                VALUES (1, ?, (SELECT lease_until FROM cron_tick_lease WHERE id = 1 AND owner = ? AND lease_until > ?), -1)
-                ON CONFLICT(id) DO UPDATE SET lease_until = CASE
-                  WHEN cron_tick_lease.owner = ? AND cron_tick_lease.lease_until > ?
-                  THEN cron_tick_lease.lease_until ELSE NULL END`,
-          params: [owner, owner, now, owner, now],
+                SELECT 1, ?, NULL, -1 WHERE NOT EXISTS (
+                  SELECT 1 FROM cron_tick_lease WHERE id = 1 AND owner = ? AND lease_until > ?
+                )`,
+          params: [owner, owner, now],
         },
         ...guardMonitorWrites(monitors, now, writes),
       ]);

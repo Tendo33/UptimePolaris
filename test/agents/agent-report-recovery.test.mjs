@@ -58,13 +58,16 @@ try {
     const snapshot = db.prepare('SELECT reported_at,cpu_usage FROM machine_live WHERE agent_id=?').get(monitor.id);
     assert.deepEqual({ ...snapshot }, { reported_at: now + step.latest, cpu_usage: step.latestCpu }, step.name);
     const rows = db.prepare('SELECT * FROM machine_history WHERE agent_id=? ORDER BY bucket_ts').all(monitor.id);
-    assert.deepEqual(rows.map(row => row.bucket_ts - now), step.stored, step.name);
+    const buckets = Map.groupBy(step.stored, offset => Math.floor((now + offset) / 300) * 300);
+    assert.deepEqual(rows.map(row => row.bucket_ts), [...buckets.keys()], step.name);
     for (const row of rows) {
       assert.equal(row.quality, 'aggregate');
-      for (const [key, value] of Object.entries(fixture.summary)) assert.equal(row[key], value, key);
+      const count = buckets.get(row.bucket_ts).length;
+      const sums = ['sample_count', 'cpu_samples', 'mem_samples', 'duration_sec', 'network_duration_sec', 'net_up_bytes', 'net_down_bytes'];
+      for (const [key, value] of Object.entries(fixture.summary)) assert.equal(row[key], sums.includes(key) ? value * count : value, key);
     }
     assert.equal(db.prepare('SELECT tx_bytes FROM agent_traffic_state WHERE agent_id=?').get(monitor.id).tx_bytes, step.latest === 0 ? 20 : 0);
-    assert.equal(points.filter(point => point.blobs[2] === 'agent_summary').length, rows.length);
+    assert.equal(points.filter(point => point.blobs[2] === 'agent_summary').length, step.stored.length);
   }
 
   const validBucket = now - 60;

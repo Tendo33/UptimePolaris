@@ -6,25 +6,9 @@ import { agentIsOnline, agentStaleAfterSec } from '../agent/liveness';
 import { sourceVersion } from '../agent/probes';
 import { runAddons, runCheck } from '../check/run';
 import { getDB } from '../db/factory';
-import { databaseIdentity } from '../db/setup-control';
 import { ExternalBudgetExceeded, ExternalRequestBudget, isWorkerCapacityError } from '../http/request-budget';
 import { publicCountryCode } from '../presentation/servers';
 import { commitMonitorWrites } from './writes';
-
-const SAMPLE_PRUNE_THROTTLE_SEC = 3600;
-let d1SamplePruneThrottle = new WeakMap<D1Database, Map<string, number>>();
-const postgresSamplePruneThrottle = new Map<string, Map<string, number>>();
-
-export function resetSamplePruneThrottle(env?: Env): void {
-  if (!env) {
-    d1SamplePruneThrottle = new WeakMap<D1Database, Map<string, number>>();
-    postgresSamplePruneThrottle.clear();
-    return;
-  }
-  const target = databaseIdentity(env);
-  if (typeof target === 'string') postgresSamplePruneThrottle.delete(target);
-  else d1SamplePruneThrottle.delete(target);
-}
 
 export function multiProbeOptions(monitor: Pick<Monitor, 'options_json'>): MultiProbeOptions | null {
   const options = parseOptions<MultiProbeOptions>(monitor.options_json);
@@ -104,19 +88,8 @@ export async function runConsensusRound(env: Env, monitor: Monitor, previous: Li
         const status = primary.status !== 0 && Object.values(addons).some(a => a && a.st !== 1) ? 2 : primary.status;
         const args = [monitor.id, 'worker', slot, await sourceVersion(monitor, { type: 'worker' }), now, status, primary.latencyMs];
         const refs = args.map((_, i) => db.type === 'postgres' ? `$${i + 1}` : '?').join(',');
-        const target = databaseIdentity(env);
-        let prunedAt = typeof target === 'string' ? postgresSamplePruneThrottle.get(target) : d1SamplePruneThrottle.get(target);
-        if (!prunedAt) {
-          prunedAt = new Map<string, number>();
-          if (typeof target === 'string') postgresSamplePruneThrottle.set(target, prunedAt);
-          else d1SamplePruneThrottle.set(target, prunedAt);
-        }
-        const lastPrunedAt = prunedAt.get(monitor.id);
-        const shouldPrune = lastPrunedAt === undefined || now - lastPrunedAt >= SAMPLE_PRUNE_THROTTLE_SEC || now < lastPrunedAt;
-        if (shouldPrune) prunedAt.set(monitor.id, now);
         const writes = [
           { sql: `INSERT INTO monitor_probe_samples(monitor_id,node_id,scheduled_at,source_version,observed_at,status,latency_ms) VALUES (${refs}) ON CONFLICT(monitor_id,node_id,scheduled_at) DO UPDATE SET source_version=excluded.source_version,observed_at=excluded.observed_at,status=excluded.status,latency_ms=excluded.latency_ms`, params: args },
-          ...(shouldPrune ? [{ sql: `DELETE FROM monitor_probe_samples WHERE monitor_id=${db.type === 'postgres' ? '$1' : '?'} AND scheduled_at<${db.type === 'postgres' ? '$2' : '?'}`, params: [monitor.id, now - 86400] }] : []),
         ];
         await commitMonitorWrites(db, monitor, now, writes, { [monitor.id]: previous! });
       }

@@ -686,4 +686,17 @@ export const BOOTSTRAP_FILES: readonly BootstrapFile[] = [
       "CREATE INDEX idx_agent_probe_jobs_observed\n  ON agent_probe_jobs(monitor_id, agent_id, observed_at DESC)\n  WHERE state = 'completed'",
     ],
   },
+  {
+    name: "0069_d1_write_amplification_opt.sql",
+    statements: [
+      "DROP INDEX IF EXISTS idx_agent_latency_samples_retention",
+      "DROP INDEX IF EXISTS idx_monitor_probe_samples_time",
+      "DROP INDEX IF EXISTS idx_agent_probe_jobs_deadline",
+      "CREATE TABLE machine_history_5m (\n  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,\n  bucket_ts INTEGER NOT NULL,\n  cpu_avg REAL, cpu_max REAL, mem_pct_avg REAL, mem_pct_max REAL,\n  load_1_avg REAL, load_5_avg REAL,\n  sample_count INTEGER, duration_sec INTEGER, quality TEXT,\n  net_up_bytes INTEGER, net_down_bytes INTEGER, network_duration_sec INTEGER,\n  cpu_samples REAL, mem_samples REAL,\n  minute_mask INTEGER NOT NULL DEFAULT 0,\n  load_1_samples REAL NOT NULL DEFAULT 0, load_5_samples REAL NOT NULL DEFAULT 0,\n  PRIMARY KEY (agent_id,bucket_ts)\n) WITHOUT ROWID",
+      "INSERT INTO machine_history_5m (agent_id,bucket_ts,cpu_avg,cpu_max,mem_pct_avg,mem_pct_max,load_1_avg,load_5_avg,sample_count,duration_sec,quality,net_up_bytes,net_down_bytes,network_duration_sec,cpu_samples,mem_samples,minute_mask,load_1_samples,load_5_samples)\nSELECT agent_id,(bucket_ts / 300) * 300,\n  SUM(cpu_avg * cpu_samples) / NULLIF(SUM(CASE WHEN cpu_avg IS NOT NULL THEN cpu_samples ELSE 0 END), 0),MAX(cpu_max),\n  SUM(mem_pct_avg * mem_samples) / NULLIF(SUM(CASE WHEN mem_pct_avg IS NOT NULL THEN mem_samples ELSE 0 END), 0),MAX(mem_pct_max),\n  SUM(load_1_avg * sample_count) / NULLIF(SUM(CASE WHEN load_1_avg IS NOT NULL THEN sample_count ELSE 0 END), 0),\n  SUM(load_5_avg * sample_count) / NULLIF(SUM(CASE WHEN load_5_avg IS NOT NULL THEN sample_count ELSE 0 END), 0),\n  SUM(sample_count),SUM(duration_sec),MIN(quality),SUM(net_up_bytes),SUM(net_down_bytes),SUM(network_duration_sec),\n  SUM(cpu_samples),SUM(mem_samples),SUM(1 << ((bucket_ts % 300) / 60)),\n  SUM(CASE WHEN load_1_avg IS NOT NULL THEN COALESCE(sample_count,0) ELSE 0 END),\n  SUM(CASE WHEN load_5_avg IS NOT NULL THEN COALESCE(sample_count,0) ELSE 0 END)\nFROM machine_history GROUP BY agent_id,(bucket_ts / 300) * 300",
+      "DROP TABLE machine_history",
+      "ALTER TABLE machine_history_5m RENAME TO machine_history",
+      "CREATE INDEX IF NOT EXISTS idx_machine_history_bucket ON machine_history(bucket_ts)",
+    ],
+  },
 ];

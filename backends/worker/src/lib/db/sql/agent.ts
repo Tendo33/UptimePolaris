@@ -1,3 +1,37 @@
+function finalizedHistorySQL(type: 'd1' | 'postgres'): string {
+  const ref = (n: number) => type === 'postgres' ? `$${n}` : `?${n}`;
+  const timestamp = type === 'postgres' ? `${ref(2)}::bigint` : `CAST(${ref(2)} AS INTEGER)`;
+  const weight = (table: string, field: string, samples: string) =>
+    `CASE WHEN ${table}.${field} IS NOT NULL THEN COALESCE(${table}.${samples},0) ELSE 0 END`;
+  const averages = [['cpu_avg', 'cpu_samples'], ['mem_pct_avg', 'mem_samples'],
+    ['load_1_avg', 'load_1_samples'], ['load_5_avg', 'load_5_samples']].map(([field, samples]) =>
+    `${field} = (COALESCE(machine_history.${field},0) * ${weight('machine_history', field, samples)} +
+      COALESCE(excluded.${field},0) * ${weight('excluded', field, samples)}) /
+      NULLIF(${weight('machine_history', field, samples)} + ${weight('excluded', field, samples)},0)`);
+  const sums = ['sample_count', 'duration_sec', 'network_duration_sec', 'cpu_samples', 'mem_samples', 'load_1_samples', 'load_5_samples']
+    .map(field => `${field} = COALESCE(machine_history.${field},0) + excluded.${field}`);
+  const nullableSums = ['net_up_bytes', 'net_down_bytes'].map(field =>
+    `${field} = CASE WHEN machine_history.${field} IS NULL AND excluded.${field} IS NULL THEN NULL
+      ELSE COALESCE(machine_history.${field},0) + COALESCE(excluded.${field},0) END`);
+  const maxima = ['cpu_max', 'mem_pct_max'].map(field =>
+    `${field} = CASE WHEN machine_history.${field} IS NULL OR excluded.${field} > machine_history.${field}
+      THEN excluded.${field} ELSE machine_history.${field} END`);
+  return `INSERT INTO machine_history
+    (agent_id,bucket_ts,cpu_avg,cpu_max,mem_pct_avg,mem_pct_max,load_1_avg,load_5_avg,
+     sample_count,duration_sec,quality,net_up_bytes,net_down_bytes,network_duration_sec,cpu_samples,mem_samples,
+     minute_mask,load_1_samples,load_5_samples)
+    SELECT ${ref(1)},(${timestamp} / 300) * 300,${Array.from({ length: 8 }, (_, i) => ref(i + 3)).join(',')},
+      'aggregate',${Array.from({ length: 5 }, (_, i) => ref(i + 11)).join(',')},
+      1 << CAST((${timestamp} % 300) / 60 AS INTEGER),
+      CASE WHEN ${ref(7)} IS NULL THEN 0 ELSE ${ref(9)} END,
+      CASE WHEN ${ref(8)} IS NULL THEN 0 ELSE ${ref(9)} END
+    WHERE EXISTS (SELECT 1 FROM agents WHERE id=${ref(type === 'd1' ? 16 : 1)} AND active=1)
+    ON CONFLICT(agent_id,bucket_ts) DO UPDATE SET
+      ${[...averages, ...maxima, ...sums, ...nullableSums].join(',\n      ')},
+      minute_mask = machine_history.minute_mask | excluded.minute_mask
+    WHERE (machine_history.minute_mask & excluded.minute_mask) = 0`;
+}
+
 /** Agent SQL by dialect. Static and dynamic upserts update separate column sets so either report can arrive first. / 按方言划分的 Agent SQL；静态和动态 upsert 更新不同列，因此两种上报可按任意顺序到达。 */
 
 const d1 = {
@@ -68,13 +102,7 @@ const d1 = {
        updated_at       = excluded.updated_at
      WHERE machine_live.reported_at IS NULL OR excluded.reported_at > machine_live.reported_at`,
 
-  upsertFinalized: `INSERT INTO machine_history
-       (agent_id, bucket_ts, cpu_avg, cpu_max, mem_pct_avg, mem_pct_max,
-        load_1_avg, load_5_avg, sample_count, duration_sec, quality,
-        net_up_bytes, net_down_bytes, network_duration_sec, cpu_samples, mem_samples)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'aggregate', ?, ?, ?, ?, ?
-      WHERE EXISTS (SELECT 1 FROM agents WHERE id = ? AND active = 1)
-     ON CONFLICT(agent_id, bucket_ts) DO NOTHING`,
+  upsertFinalized: finalizedHistorySQL('d1'),
   recordAvailability: `INSERT INTO agent_uptime_daily(monitor_id, day, total, up, warn, last_minute_ts)
      SELECT ?, date(?, 'unixepoch'), 1, CASE WHEN ? = 1 THEN 1 ELSE 0 END,
        CASE WHEN ? = 2 THEN 1 ELSE 0 END, ?
@@ -109,7 +137,7 @@ const d1 = {
 const d1History = {
 
   /** Buckets since the supplied timestamp, oldest first; callers choose the query window. / 指定时间之后的时间桶，最早的排在前面；查询窗口由调用方选择。 */
-  getRange: `SELECT agent_id, bucket_ts, cpu_avg, cpu_max, mem_pct_avg, mem_pct_max, load_1_avg, load_5_avg, sample_count, duration_sec, quality, net_up_bytes, net_down_bytes, network_duration_sec FROM machine_history
+  getRange: `SELECT agent_id, bucket_ts, cpu_avg, cpu_max, mem_pct_avg, mem_pct_max, load_1_avg, load_5_avg, sample_count, duration_sec, quality, net_up_bytes, net_down_bytes, network_duration_sec, cpu_samples, mem_samples FROM machine_history
               WHERE agent_id = ? AND bucket_ts >= ? AND quality = 'aggregate'
               ORDER BY bucket_ts`,
 
@@ -119,7 +147,8 @@ const d1History = {
   /** Latest bucket before the supplied timestamp, or null without an earlier observation. / 指定时间之前最近的时间桶；无更早观测时为 null。 */
 
   /** Count stored minute buckets per UTC day; this is observation density, not uptime. / 按 UTC 日期统计已存储的分钟桶；这是观测密度，不是可用率。 */
-  dailyAvailability: `SELECT (bucket_ts / 86400) AS day, COUNT(*) AS buckets
+  dailyAvailability: `SELECT (bucket_ts / 86400) AS day, SUM((minute_mask & 1) + ((minute_mask >> 1) & 1) + ((minute_mask >> 2) & 1)
+                        + ((minute_mask >> 3) & 1) + ((minute_mask >> 4) & 1)) AS buckets
                       FROM machine_history
                       WHERE agent_id = ? AND bucket_ts >= ? AND quality = 'aggregate'
                       GROUP BY day
@@ -201,13 +230,7 @@ const postgresLive: AgentLiveSQL = {
        reported_at      = EXCLUDED.reported_at,
        updated_at       = EXCLUDED.updated_at
      WHERE machine_live.reported_at IS NULL OR EXCLUDED.reported_at > machine_live.reported_at`,
-  upsertFinalized: `INSERT INTO machine_history
-       (agent_id, bucket_ts, cpu_avg, cpu_max, mem_pct_avg, mem_pct_max,
-        load_1_avg, load_5_avg, sample_count, duration_sec, quality,
-        net_up_bytes, net_down_bytes, network_duration_sec, cpu_samples, mem_samples)
-     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'aggregate', $11, $12, $13, $14, $15
-      WHERE EXISTS (SELECT 1 FROM agents WHERE id = $1 AND active = 1)
-     ON CONFLICT(agent_id, bucket_ts) DO NOTHING`,
+  upsertFinalized: finalizedHistorySQL('postgres'),
   recordAvailability: `INSERT INTO agent_uptime_daily(monitor_id, day, total, up, warn, last_minute_ts)
      SELECT $1, to_char(to_timestamp($2) AT TIME ZONE 'UTC', 'YYYY-MM-DD'), 1,
        CASE WHEN $3 = 1 THEN 1 ELSE 0 END, CASE WHEN $3 = 2 THEN 1 ELSE 0 END, $2
@@ -233,14 +256,15 @@ const postgresLive: AgentLiveSQL = {
 };
 const postgresHistory: AgentHistorySQL = {
 
-  getRange: `SELECT agent_id, bucket_ts, cpu_avg, cpu_max, mem_pct_avg, mem_pct_max, load_1_avg, load_5_avg, sample_count, duration_sec, quality, net_up_bytes, net_down_bytes, network_duration_sec FROM machine_history
+  getRange: `SELECT agent_id, bucket_ts, cpu_avg, cpu_max, mem_pct_avg, mem_pct_max, load_1_avg, load_5_avg, sample_count, duration_sec, quality, net_up_bytes, net_down_bytes, network_duration_sec, cpu_samples, mem_samples FROM machine_history
               WHERE agent_id = $1 AND bucket_ts >= $2 AND quality = 'aggregate'
               ORDER BY bucket_ts`,
 
   deleteHistory: 'DELETE FROM machine_history WHERE agent_id = $1',
 
 
-  dailyAvailability: `SELECT (bucket_ts / 86400) AS day, COUNT(*) AS buckets
+  dailyAvailability: `SELECT (bucket_ts / 86400) AS day, SUM((minute_mask & 1) + ((minute_mask >> 1) & 1) + ((minute_mask >> 2) & 1)
+                        + ((minute_mask >> 3) & 1) + ((minute_mask >> 4) & 1)) AS buckets
                       FROM machine_history
                       WHERE agent_id = $1 AND bucket_ts >= $2 AND quality = 'aggregate'
                       GROUP BY day
