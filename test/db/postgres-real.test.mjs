@@ -259,7 +259,7 @@ try {
     `SELECT cpu_avg, cpu_max, mem_pct_avg, mem_pct_max, sample_count, duration_sec, quality,
             net_up_bytes, net_down_bytes, cpu_samples, mem_samples
        FROM machine_history WHERE agent_id = $1 AND bucket_ts = $2`,
-    ['pg-insert-fixture', summaryTs],
+    ['pg-insert-fixture', Math.floor(summaryTs / 300) * 300],
   );
   assert.equal(snapshot.cpu_avg, 11.5);
   assert.equal(snapshot.cpu_max, 22.5);

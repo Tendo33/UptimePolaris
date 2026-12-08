@@ -1,6 +1,9 @@
 function finalizedHistorySQL(type: 'd1' | 'postgres'): string {
   const ref = (n: number) => type === 'postgres' ? `$${n}` : `?${n}`;
   const timestamp = type === 'postgres' ? `${ref(2)}::bigint` : `CAST(${ref(2)} AS INTEGER)`;
+  const load1 = type === 'postgres' ? `${ref(7)}::double precision` : ref(7);
+  const load5 = type === 'postgres' ? `${ref(8)}::double precision` : ref(8);
+  const sampleCount = type === 'postgres' ? `${ref(9)}::integer` : ref(9);
   const weight = (table: string, field: string, samples: string) =>
     `CASE WHEN ${table}.${field} IS NOT NULL THEN COALESCE(${table}.${samples},0) ELSE 0 END`;
   const averages = [['cpu_avg', 'cpu_samples'], ['mem_pct_avg', 'mem_samples'],
@@ -23,8 +26,8 @@ function finalizedHistorySQL(type: 'd1' | 'postgres'): string {
     SELECT ${ref(1)},(${timestamp} / 300) * 300,${Array.from({ length: 8 }, (_, i) => ref(i + 3)).join(',')},
       'aggregate',${Array.from({ length: 5 }, (_, i) => ref(i + 11)).join(',')},
       1 << CAST((${timestamp} % 300) / 60 AS INTEGER),
-      CASE WHEN ${ref(7)} IS NULL THEN 0 ELSE ${ref(9)} END,
-      CASE WHEN ${ref(8)} IS NULL THEN 0 ELSE ${ref(9)} END
+      CASE WHEN ${load1} IS NULL THEN 0 ELSE ${sampleCount} END,
+      CASE WHEN ${load5} IS NULL THEN 0 ELSE ${sampleCount} END
     WHERE EXISTS (SELECT 1 FROM agents WHERE id=${ref(type === 'd1' ? 16 : 1)} AND active=1)
     ON CONFLICT(agent_id,bucket_ts) DO UPDATE SET
       ${[...averages, ...maxima, ...sums, ...nullableSums].join(',\n      ')},

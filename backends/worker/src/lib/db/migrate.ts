@@ -56,6 +56,8 @@ const EXPECTED_PG_MIGRATIONS = [
   '0045_agent_summary_samples.postgres.sql',
   '0046_d1_read_indexes.postgres.sql',
   '0047_two_factor_auth.postgres.sql',
+  '0048_d1_probe_query_and_index_opt.postgres.sql',
+  '0049_d1_write_amplification_opt.postgres.sql',
 ] as const;
 
 export interface MigrateProbeResult {
@@ -127,7 +129,7 @@ export async function probeSchema(
     ...['token_hash', 'user_id', 'created_at', 'expires_at', 'attempts'].map((column) => `auth_two_factor_challenges.${column}`),
     ...['agent_id', 'version', 'public_ipv6', 'report_interval_secs', 'probe_capabilities', 'gpus_json', 'sensors_json', 'containers_json'].map((column) => `machine_live.${column}`),
     ...['agent_id', 'days_json', 'updated_at'].map(column => `agent_history_daily.${column}`),
-    ...['agent_id', 'sample_count', 'duration_sec', 'quality', 'net_up_bytes', 'net_down_bytes', 'network_duration_sec', 'cpu_samples', 'mem_samples'].map((column) => `machine_history.${column}`),
+    ...['agent_id', 'sample_count', 'duration_sec', 'quality', 'net_up_bytes', 'net_down_bytes', 'network_duration_sec', 'cpu_samples', 'mem_samples', 'minute_mask', 'load_1_samples', 'load_5_samples'].map((column) => `machine_history.${column}`),
   ];
   const missingColumns = required.filter((column) => !columns.has(column));
   if (missingColumns.length) missing.push(`schema:${missingColumns.join(',')}`);

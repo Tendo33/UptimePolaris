@@ -17,14 +17,16 @@ CREATE TABLE machine_history_5m (
 
 INSERT INTO machine_history_5m (agent_id,bucket_ts,cpu_avg,cpu_max,mem_pct_avg,mem_pct_max,load_1_avg,load_5_avg,sample_count,duration_sec,quality,net_up_bytes,net_down_bytes,network_duration_sec,cpu_samples,mem_samples,minute_mask,load_1_samples,load_5_samples)
 SELECT agent_id,(bucket_ts / 300) * 300,
-  SUM(cpu_avg * cpu_samples) / NULLIF(SUM(CASE WHEN cpu_avg IS NOT NULL THEN cpu_samples ELSE 0 END), 0),MAX(cpu_max),
-  SUM(mem_pct_avg * mem_samples) / NULLIF(SUM(CASE WHEN mem_pct_avg IS NOT NULL THEN mem_samples ELSE 0 END), 0),MAX(mem_pct_max),
-  SUM(load_1_avg * sample_count) / NULLIF(SUM(CASE WHEN load_1_avg IS NOT NULL THEN sample_count ELSE 0 END), 0),
-  SUM(load_5_avg * sample_count) / NULLIF(SUM(CASE WHEN load_5_avg IS NOT NULL THEN sample_count ELSE 0 END), 0),
+  SUM(CASE WHEN cpu_avg IS NOT NULL THEN cpu_avg * COALESCE(NULLIF(cpu_samples, 0), NULLIF(sample_count, 0), 1) ELSE 0 END) / NULLIF(SUM(CASE WHEN cpu_avg IS NOT NULL THEN COALESCE(NULLIF(cpu_samples, 0), NULLIF(sample_count, 0), 1) ELSE 0 END), 0),MAX(cpu_max),
+  SUM(CASE WHEN mem_pct_avg IS NOT NULL THEN mem_pct_avg * COALESCE(NULLIF(mem_samples, 0), NULLIF(sample_count, 0), 1) ELSE 0 END) / NULLIF(SUM(CASE WHEN mem_pct_avg IS NOT NULL THEN COALESCE(NULLIF(mem_samples, 0), NULLIF(sample_count, 0), 1) ELSE 0 END), 0),MAX(mem_pct_max),
+  SUM(CASE WHEN load_1_avg IS NOT NULL THEN load_1_avg * COALESCE(NULLIF(sample_count, 0), 1) ELSE 0 END) / NULLIF(SUM(CASE WHEN load_1_avg IS NOT NULL THEN COALESCE(NULLIF(sample_count, 0), 1) ELSE 0 END), 0),
+  SUM(CASE WHEN load_5_avg IS NOT NULL THEN load_5_avg * COALESCE(NULLIF(sample_count, 0), 1) ELSE 0 END) / NULLIF(SUM(CASE WHEN load_5_avg IS NOT NULL THEN COALESCE(NULLIF(sample_count, 0), 1) ELSE 0 END), 0),
   SUM(sample_count),SUM(duration_sec),MIN(quality),SUM(net_up_bytes),SUM(net_down_bytes),SUM(network_duration_sec),
-  SUM(cpu_samples),SUM(mem_samples),SUM(1 << ((bucket_ts % 300) / 60)),
-  SUM(CASE WHEN load_1_avg IS NOT NULL THEN COALESCE(sample_count,0) ELSE 0 END),
-  SUM(CASE WHEN load_5_avg IS NOT NULL THEN COALESCE(sample_count,0) ELSE 0 END)
+  SUM(CASE WHEN cpu_avg IS NOT NULL THEN COALESCE(NULLIF(cpu_samples, 0), NULLIF(sample_count, 0), 1) ELSE cpu_samples END),
+  SUM(CASE WHEN mem_pct_avg IS NOT NULL THEN COALESCE(NULLIF(mem_samples, 0), NULLIF(sample_count, 0), 1) ELSE mem_samples END),
+  SUM(1 << ((bucket_ts % 300) / 60)),
+  SUM(CASE WHEN load_1_avg IS NOT NULL THEN COALESCE(NULLIF(sample_count, 0), 1) ELSE 0 END),
+  SUM(CASE WHEN load_5_avg IS NOT NULL THEN COALESCE(NULLIF(sample_count, 0), 1) ELSE 0 END)
 FROM machine_history GROUP BY agent_id,(bucket_ts / 300) * 300;
 
 DROP TABLE machine_history;

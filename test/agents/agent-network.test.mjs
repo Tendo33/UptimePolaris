@@ -10,6 +10,9 @@ const bundle = await build({
     builder.onResolve({ filter: /\/db\/factory$/ }, () => ({ path: 'factory', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents:
       'export const getDB = env => env.db; export const withDBScope = (env, fn) => fn(env);' }));
+    builder.onResolve({ filter: /^cloudflare:sockets$/ }, () => ({ path: 'sockets', namespace: 'fixture-sockets' }));
+    builder.onLoad({ filter: /.*/, namespace: 'fixture-sockets' }, () => ({ contents:
+      'export function connect(){throw new Error("Unexpected Worker socket in Node fixture")}' }));
   } }],
 });
 const { handleAgentHttpPush } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
