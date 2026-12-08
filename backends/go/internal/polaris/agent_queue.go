@@ -36,6 +36,20 @@ func (a *App) scheduleAgentProbe(ctx context.Context, m Object) error {
 		return e
 	}
 	defer a.store.release(context.Background(), "monitor:"+str(m, "id"), owner, now+1)
+	live, e := a.store.get(ctx, "machine", agentID)
+	if e != nil {
+		return e
+	}
+	if contains(stringsOf(live["capabilities"]), directMonitorProbeCapability) {
+		state, err := a.probeNodeState(ctx, m, Object{"type": "agent", "agent_id": agentID}, now)
+		if err != nil {
+			return err
+		}
+		if state["reason"] != nil {
+			return nil
+		}
+		return a.completeDirectMonitorProbe(ctx, m, agentID, now)
+	}
 	jobs, e := a.store.queueDocuments(ctx, a.store.db, "probe_job", "monitor_id", str(m, "id"), true, sourceVersion(m), 128)
 	if e != nil {
 		return e
@@ -45,10 +59,6 @@ func (a *App) scheduleAgentProbe(ctx context.Context, m Object) error {
 		return err
 	}
 	agent, e := a.store.get(ctx, "agent", agentID)
-	if e != nil {
-		return e
-	}
-	live, e := a.store.get(ctx, "machine", agentID)
 	if e != nil {
 		return e
 	}

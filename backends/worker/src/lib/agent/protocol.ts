@@ -2,6 +2,7 @@
 
 import { asGpuStats, asSensorStats, type AgentGpu, type AgentSensor } from '../../../../../shared/agent-hardware';
 import { asContainerStats, type AgentContainer } from '../../../../../shared/agent-containers';
+export { parseDirectLatencySamples } from '../../../../../shared/agent-latency';
 
 export interface BasicReportParams {
   /** Human label; the agent sends its hostname. / 供人识别的名称；Agent 发送主机名。 */

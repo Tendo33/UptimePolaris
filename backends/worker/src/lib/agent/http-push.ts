@@ -3,6 +3,10 @@ import type { Env } from '../../types';
 import { findAgentByToken } from './registry';
 import type { AgentRpcFrame } from './protocol';
 import { dispatchRpc, isSupportedFrame } from './report';
+import { LatencyRequestError } from './direct-latency';
+import { MAX_DIRECT_LATENCY_SAMPLES } from '../../../../../shared/agent-latency';
+import { MAX_DIRECT_MONITOR_PROBE_SAMPLES } from '../../../../../shared/agent-monitor-probes';
+import { MonitorProbeRequestError } from './direct-monitor-probes';
 
 /** A batch larger than this is refused rather than processed. / 超过此大小的批次会被拒绝，不会处理。 */
 const MAX_FRAMES_PER_POST = 40;
@@ -39,9 +43,12 @@ export async function handleAgentHttpPush(c: Context<{ Bindings: Env }>): Promis
   if (frames.length > MAX_FRAMES_PER_POST) {
     return c.json({ error: 'batch too large', max: MAX_FRAMES_PER_POST, got: frames.length }, 413);
   }
+  if (frames.some(frame => frame?.method === 'latency_results' && !isSupportedFrame(frame))) return c.json({ error: 'latency_results_invalid' }, 400);
+  if (frames.some(frame => frame?.method === 'probe_results' && !isSupportedFrame(frame))) return c.json({ error: 'probe_results_invalid' }, 400);
   const work = frames.reduce((total, frame) => total + frameWork(frame), 0);
-  if (work > MAX_POST_WORK) {
-    return c.json({ error: 'batch work too large', maxWork: MAX_POST_WORK, work }, 413);
+  const maxWork = frames.some(frame => frame?.method === 'probe_results') ? MAX_DIRECT_MONITOR_PROBE_SAMPLES : frames.some(frame => frame?.method === 'latency_results') ? MAX_DIRECT_LATENCY_SAMPLES : MAX_POST_WORK;
+  if (work > maxWork) {
+    return c.json({ error: 'batch work too large', maxWork, work }, 413);
   }
 
   if (frames.some((frame) => !isSupportedFrame(frame))) return c.json({ ok: false, error: 'invalid frame', applied: 0, received: frames.length }, 400);
@@ -72,11 +79,13 @@ export async function handleAgentHttpPush(c: Context<{ Bindings: Env }>): Promis
       if (result.deferred) deferred += 1;
       else if (result.ignored) ignored += 1;
       else accepted += 1;
-      acknowledgements.push({ id: frame.id ?? null, ack: true, ignored: result.ignored, ...(result.deferred ? { deferred: true } : {}) });
+      acknowledgements.push({ id: frame.id ?? null, ...result, ack: true });
     } catch (err) {
+      if (err instanceof LatencyRequestError || err instanceof MonitorProbeRequestError) return c.json({ error: err.message }, err.status);
       console.error(
         JSON.stringify({ event: 'agent_http_frame_error', monitor: monitor.id, err: String(err) }),
       );
+      if (frame.method === 'latency_results' || frame.method === 'probe_results') return c.json({ error: 'internal_error' }, 500);
       return c.json({ error: 'frame persistence failed', retry: true }, 503);
     }
   }
@@ -97,6 +106,10 @@ function frameWork(frame: unknown): number {
   if (typeof frame !== 'object' || frame === null) return 1;
   const row = frame as Record<string, unknown>;
   if (row.method === 'basicReport') return 2;
+  if (row.method === 'latency_results' || row.method === 'probe_results') {
+    const params = row.params as { samples?: unknown } | null;
+    return Array.isArray(params?.samples) ? Math.max(1, params.samples.length) : 1;
+  }
   if (row.method === 'report') {
     const params = typeof row.params === 'object' && row.params !== null
       ? row.params as Record<string, unknown>

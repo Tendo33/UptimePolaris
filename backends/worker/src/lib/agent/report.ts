@@ -6,14 +6,20 @@ import { agentSummaryWrites, writeAgentHistory } from './history';
 import type { DBAdapter } from '../db/adapter';
 import { agentLiveSQL } from '../db/sql/agent';
 import { invalidateVisibilityRevisionCache, visibilityRevisionWrite } from '../public/cache';
-import { asBasicReportParams, asReportParams, type AgentRpcFrame } from './protocol';
+import { asBasicReportParams, asReportParams, parseDirectLatencySamples, type AgentRpcFrame } from './protocol';
 import { invalidateAgentTokenCache } from './registry';
+import { submitDirectLatencyResults } from './direct-latency';
+import type { LatencyResults } from '../../../../../shared/agent-latency';
+import { parseDirectMonitorProbeSamples } from '../../../../../shared/agent-monitor-probes';
+import { submitDirectMonitorProbeResults } from './direct-monitor-probes';
 
 export function isSupportedFrame(frame: unknown): frame is AgentRpcFrame {
   if (!frame || typeof frame !== 'object') return false;
   const value = frame as AgentRpcFrame;
   if (value.method === 'basicReport') return asBasicReportParams(value.params) !== null;
   if (value.method === 'report') return asReportParams(value.params) !== null;
+  if (value.method === 'latency_results') return parseDirectLatencySamples(value.params, Math.floor(Date.now() / 1000)) !== null;
+  if (value.method === 'probe_results') return parseDirectMonitorProbeSamples(value.params) !== null;
   return value.method === 'event';
 }
 
@@ -21,7 +27,9 @@ export async function dispatchRpc(
   env: Env,
   monitor: Agent,
   msg: AgentRpcFrame,
-): Promise<{ ack: boolean; ignored: boolean; deferred?: boolean }> {
+): Promise<{ ack: boolean; ignored: boolean; deferred?: boolean } & Partial<LatencyResults>> {
+  if (msg?.method === 'latency_results') return { ack: true, ignored: false, ...await submitDirectLatencyResults(env, monitor, msg.params) };
+  if (msg?.method === 'probe_results') return { ack: true, ignored: false, ...await submitDirectMonitorProbeResults(env, monitor, msg.params) };
   if (!isSupportedFrame(msg)) return { ack: false, ignored: false };
   switch (msg.method) {
     case 'basicReport': {

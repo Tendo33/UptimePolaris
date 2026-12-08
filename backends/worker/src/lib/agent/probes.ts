@@ -12,6 +12,8 @@ import { databaseIdentity } from '../db/setup-control';
 import { pollCommands, submitCommandResult } from './commands';
 import { agentIsOnline, agentStaleAfterSec } from './liveness';
 import type { MultiProbeOptions } from '../../../../../shared/monitor-consensus';
+import { DIRECT_MONITOR_PROBE_CAPABILITY } from '../../../../../shared/agent-monitor-probes';
+import { usesDirectMonitorProbes } from './direct-monitor-probes';
 
 const MAX_JOBS_PER_POLL = 4;
 const MAX_ATTEMPTS = 3;
@@ -234,6 +236,7 @@ export async function scheduleAgentProbeJobs(env: Env, monitors: Monitor[], now:
     if (!monitor.active || !isActiveProbeType(monitor.type)) continue;
     for (const source of monitorProbeSources(monitor)) {
       if (source.type !== 'agent' || !probeAgentAvailable(agents, source, monitor.type, now, { ssl: Boolean(monitor.check_ssl), domain: Boolean(monitor.check_domain), dns: Boolean(monitor.check_dns) })) continue;
+      if (JSON.parse(agents.get(source.agent_id)!.probe_capabilities ?? '[]').includes(DIRECT_MONITOR_PROBE_CAPABILITY)) continue;
       // 同一监控和时间槽只调度一次；版本用于识别配置变更后的旧结果。
       // Schedule each monitor and time slot once; the version identifies results from older configurations.
       const scheduledAt = Math.floor(now / monitor.interval_sec) * monitor.interval_sec;
@@ -399,6 +402,15 @@ export async function latestAgentProbeObservation(env: Env, monitor: Monitor, af
   if (source.type !== 'agent') return null;
   const version = await sourceVersion(monitor, source);
   const db = getDB(env);
+  if (await usesDirectMonitorProbes(env, source.agent_id)) {
+    const row = await db.queryOne<{ scheduled_at: number; observed_at: number; status: Status; latency_ms: number }>(
+      db.type === 'postgres'
+        ? 'SELECT scheduled_at,observed_at,status,latency_ms FROM monitor_probe_samples WHERE monitor_id=$1 AND node_id=$2 AND scheduled_at>=$3 AND source_version=$4 AND observed_at>$5 AND observed_at>=$6 ORDER BY scheduled_at DESC LIMIT 1'
+        : 'SELECT scheduled_at,observed_at,status,latency_ms FROM monitor_probe_samples WHERE monitor_id=? AND node_id=? AND scheduled_at>=? AND source_version=? AND observed_at>? AND observed_at>=? ORDER BY scheduled_at DESC LIMIT 1',
+      [monitor.id, source.agent_id, now - monitor.interval_sec - Math.ceil(monitor.timeout_ms / 1000) - 120, version, after, now - monitor.interval_sec]);
+    return row ? { addons: {}, runId: `${monitor.id}:${source.agent_id}:${row.scheduled_at}`, observedAt: Number(row.observed_at),
+      status: Number(row.status) as Status, latencyMs: Number(row.latency_ms), statusCode: 0, message: '' } : null;
+  }
   const row = await db.queryOne<Record<string, unknown>>(
     db.type === 'postgres'
       ? "SELECT run_id, observed_at, status, status_code, latency_ms, message, addons_json FROM agent_probe_jobs WHERE monitor_id=$1 AND agent_id=$2 AND source_version=$3 AND state='completed' AND observed_at>$4 AND observed_at >= $5 ORDER BY observed_at DESC LIMIT 1"

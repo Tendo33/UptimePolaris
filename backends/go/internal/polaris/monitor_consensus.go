@@ -201,6 +201,13 @@ func (a *App) probeNodeState(ctx context.Context, m, node Object, now int64) (Ob
 func (a *App) probeNodeSamples(ctx context.Context, m, node Object, now int64) ([]Object, error) {
 	kind, field := "probe_sample", "node_id"
 	if str(node, "type") == "agent" {
+		live, err := a.store.get(ctx, "machine", str(node, "agent_id"))
+		if err != nil {
+			return nil, err
+		}
+		if contains(stringsOf(live["capabilities"]), directMonitorProbeCapability) {
+			return a.directMonitorSamples(ctx, m, str(node, "agent_id"), now)
+		}
 		kind, field = "probe_job", "agent_id"
 	}
 	s := a.store
@@ -410,6 +417,13 @@ func (a *App) runConsensusRound(ctx context.Context, m Object, now int64) error 
 func (a *App) enqueueProbeNode(ctx context.Context, m Object, agentID string, slot int64) error {
 	runID := fmt.Sprintf("%s:%s:%d", str(m, "id"), agentID, slot)
 	return a.store.mutate(ctx, func(t *transaction) error {
+		live, err := t.get("machine", agentID)
+		if err != nil {
+			return err
+		}
+		if contains(stringsOf(live["capabilities"]), directMonitorProbeCapability) {
+			return nil
+		}
 		existing, err := t.get("probe_job", runID)
 		if err != nil || existing != nil {
 			return err

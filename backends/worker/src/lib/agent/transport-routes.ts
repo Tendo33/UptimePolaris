@@ -9,11 +9,16 @@ import { handleAgentCommandResult, handleAgentProbePoll, handleAgentProbeResult,
 import { handleAgentWebSocket } from './websocket';
 import { handleAgentConfigurationExchange } from './runtime-config';
 import { boundedRequestBody } from '../http/body-limit';
+import { handleAgentLatencyResults } from './direct-latency';
+import { handleAgentDirectConfig, handleAgentDirectProbeResults } from './direct-monitor-probes';
 
 agentTransportRoutes.use('/api/public/agent/*', boundedRequestBody);
 
 agentTransportRoutes.get('/api/public/agent/capabilities', agentCapabilities);
 agentTransportRoutes.post('/api/public/agent/config/:token', handleAgentConfigurationExchange);
+agentTransportRoutes.get('/api/public/agent/config/:token', handleAgentDirectConfig);
+agentTransportRoutes.post('/api/public/agent/probe-results/:token', handleAgentDirectProbeResults);
+agentTransportRoutes.post('/api/public/agent/latency-results/:token', handleAgentLatencyResults);
 
 agentTransportRoutes.get('/api/public/agent/manifest', agentReleaseManifest);
 

@@ -1,0 +1,400 @@
+{
+  "capability": "direct_monitor_probe_v1",
+  "now": 1800000001,
+  "base": {
+    "monitor_id": "monitor-a",
+    "source_version": "fixture-version",
+    "scheduled_at": 1800000000,
+    "observed_at": 1800000001,
+    "status": 1,
+    "latency_ms": 12.5,
+    "status_code": 200,
+    "message": ""
+  },
+  "targets": [
+    {
+      "monitor_id": "monitor-a",
+      "source_version": "fixture-version",
+      "type": "http",
+      "target": "https://例子.test/🛰️",
+      "method": "GET",
+      "options": {
+        "headers": {
+          "X-Z": "<&> ",
+          "X-A": "é"
+        },
+        "nested": [
+          null,
+          true,
+          false,
+          -0.25,
+          1e-7,
+          1e+21
+        ],
+        "😀": 1,
+        "": 2
+      },
+      "expected_status": "200-299",
+      "keyword": null,
+      "interval_sec": 60,
+      "timeout_ms": 10000,
+      "check_ssl": 1,
+      "check_domain": 1,
+      "check_dns": 1,
+      "warn_days": 14
+    },
+    {
+      "monitor_id": "monitor-b",
+      "source_version": "fixture-b",
+      "type": "tcp",
+      "target": "[2001:db8::1]:443",
+      "method": "GET",
+      "options": {},
+      "expected_status": "200-299",
+      "keyword": "",
+      "interval_sec": 300,
+      "timeout_ms": 5000,
+      "check_ssl": 0,
+      "check_domain": 0,
+      "check_dns": 0,
+      "warn_days": 30
+    }
+  ],
+  "samples": [
+    {
+      "name": "valid",
+      "patch": {},
+      "valid": true
+    },
+    {
+      "name": "missing monitor",
+      "omit": [
+        "monitor_id"
+      ],
+      "valid": false
+    },
+    {
+      "name": "blank monitor",
+      "patch": {
+        "monitor_id": "﻿ "
+      },
+      "valid": false
+    },
+    {
+      "name": "missing version",
+      "omit": [
+        "source_version"
+      ],
+      "valid": false
+    },
+    {
+      "name": "blank version",
+      "patch": {
+        "source_version": " "
+      },
+      "valid": false
+    },
+    {
+      "name": "numeric version",
+      "patch": {
+        "source_version": 1
+      },
+      "valid": false
+    },
+    {
+      "name": "fractional slot",
+      "patch": {
+        "scheduled_at": 1800000000.5
+      },
+      "valid": false
+    },
+    {
+      "name": "unsafe timestamp",
+      "patch": {
+        "scheduled_at": 9007199254740992
+      },
+      "valid": false
+    },
+    {
+      "name": "fractional observed",
+      "patch": {
+        "observed_at": 1800000000.5
+      },
+      "valid": false
+    },
+    {
+      "name": "negative timestamp",
+      "patch": {
+        "observed_at": -1
+      },
+      "valid": false
+    },
+    {
+      "name": "down",
+      "patch": {
+        "status": 0
+      },
+      "valid": true
+    },
+    {
+      "name": "warn",
+      "patch": {
+        "status": 2
+      },
+      "valid": true
+    },
+    {
+      "name": "pending rejected",
+      "patch": {
+        "status": 4
+      },
+      "valid": false
+    },
+    {
+      "name": "boolean status",
+      "patch": {
+        "status": true
+      },
+      "valid": false
+    },
+    {
+      "name": "fractional code",
+      "patch": {
+        "status_code": 200.5
+      },
+      "valid": false
+    },
+    {
+      "name": "null code",
+      "patch": {
+        "status_code": null
+      },
+      "valid": false
+    },
+    {
+      "name": "missing message",
+      "omit": [
+        "message"
+      ],
+      "valid": false
+    },
+    {
+      "name": "negative latency",
+      "patch": {
+        "latency_ms": -1
+      },
+      "valid": false
+    },
+    {
+      "name": "null latency",
+      "patch": {
+        "latency_ms": null
+      },
+      "valid": false
+    },
+    {
+      "name": "large latency",
+      "patch": {
+        "latency_ms": 3600001
+      },
+      "valid": false
+    }
+  ],
+  "details": [
+    {
+      "name": "unaligned",
+      "patch": {
+        "scheduled_at": 1800000001
+      },
+      "status": null
+    },
+    {
+      "name": "old slot",
+      "patch": {
+        "scheduled_at": 1799999760
+      },
+      "status": null
+    },
+    {
+      "name": "future slot",
+      "patch": {
+        "scheduled_at": 1800000060
+      },
+      "status": null
+    },
+    {
+      "name": "old observation",
+      "patch": {
+        "observed_at": 1799999800
+      },
+      "status": null
+    },
+    {
+      "name": "future observation",
+      "patch": {
+        "observed_at": 1800000017
+      },
+      "status": null
+    },
+    {
+      "name": "clock skew boundary",
+      "patch": {
+        "observed_at": 1799999970
+      },
+      "status": 1
+    },
+    {
+      "name": "clock skew exceeded",
+      "patch": {
+        "observed_at": 1799999969
+      },
+      "status": null
+    },
+    {
+      "name": "null addons",
+      "patch": {
+        "addons": null
+      },
+      "status": null
+    },
+    {
+      "name": "unknown addon",
+      "patch": {
+        "addons": {
+          "other": {}
+        }
+      },
+      "status": null
+    },
+    {
+      "name": "empty addons",
+      "patch": {
+        "addons": {}
+      },
+      "status": 1
+    },
+    {
+      "name": "ssl warning",
+      "patch": {
+        "addons": {
+          "ssl": {
+            "status": 1,
+            "message": "",
+            "observed_at": 1800000001,
+            "days_left": 10,
+            "tls_valid": true
+          }
+        }
+      },
+      "status": 2
+    },
+    {
+      "name": "ssl invalid",
+      "patch": {
+        "addons": {
+          "ssl": {
+            "status": 1,
+            "message": "",
+            "observed_at": 1800000001,
+            "days_left": 30,
+            "tls_valid": false
+          }
+        }
+      },
+      "status": 2
+    },
+    {
+      "name": "ssl missing bool",
+      "patch": {
+        "addons": {
+          "ssl": {
+            "status": 1,
+            "message": "",
+            "observed_at": 1800000001,
+            "days_left": 30
+          }
+        }
+      },
+      "status": null
+    },
+    {
+      "name": "missing addon days",
+      "patch": {
+        "addons": {
+          "domain": {
+            "status": 1,
+            "message": "",
+            "observed_at": 1800000001
+          }
+        }
+      },
+      "status": null
+    },
+    {
+      "name": "domain unknown expiry",
+      "patch": {
+        "addons": {
+          "domain": {
+            "status": 1,
+            "message": "",
+            "observed_at": 1800000001,
+            "days_left": null
+          }
+        }
+      },
+      "status": 2
+    },
+    {
+      "name": "dns records type",
+      "patch": {
+        "addons": {
+          "dns": {
+            "status": 1,
+            "message": "",
+            "observed_at": 1800000001,
+            "records": [
+              1
+            ]
+          }
+        }
+      },
+      "status": null
+    },
+    {
+      "name": "down stays down",
+      "patch": {
+        "status": 0,
+        "addons": {
+          "dns": {
+            "status": 2,
+            "message": "",
+            "observed_at": 1800000001
+          }
+        }
+      },
+      "status": 0
+    },
+    {
+      "name": "wrong primary type",
+      "patch": {
+        "days_left": 10
+      },
+      "status": null
+    },
+    {
+      "name": "unexpected steps",
+      "patch": {
+        "steps": []
+      },
+      "status": null
+    },
+    {
+      "name": "unexpected records",
+      "patch": {
+        "records": []
+      },
+      "status": null
+    }
+  ],
+  "version": "def6ec072fe3a13a"
+}

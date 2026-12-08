@@ -8,6 +8,8 @@ import { findAgentByToken } from './registry';
 import type { AgentRpcFrame } from './protocol';
 import { dispatchRpc } from './report';
 import { MAX_INGEST_BYTES } from '../http/binary';
+import { LatencyRequestError } from './direct-latency';
+import { MonitorProbeRequestError } from './direct-monitor-probes';
 
 /** Agent WebSocket route; resolves a per-Agent credential before upgrading. / Agent WebSocket 路由；升级前验证各 Agent 的凭据。 */
 export async function handleAgentWebSocket(
@@ -105,20 +107,27 @@ export function handleAgentConnection(
 // ACK 必须晚于独立数据库作用域中的持久化；失败时关闭连接并让队列记录失败。
 // ACK only after persistence in an independent DB scope; close and reject on failure.
 async function dispatchFrameSafely(env: Env, ws: WebSocket, monitor: Agent, data: unknown): Promise<void> {
+  let msg: AgentRpcFrame | undefined;
   try {
-    const msg = JSON.parse(String(data)) as AgentRpcFrame;
+    msg = JSON.parse(String(data)) as AgentRpcFrame;
+    const frame = msg;
     const result = await withIndependentDBScope(env, async (scopedEnv) => {
       if (databaseIdentity(scopedEnv) !== databaseIdentity(env)) throw new Error('database_changed');
-      return dispatchRpc(scopedEnv, monitor, msg);
+      return dispatchRpc(scopedEnv, monitor, frame);
     });
     if (!result.ack) {
       ws.close(1008, 'frame rejected');
       return;
     }
     if (msg.id !== null && msg.id !== undefined) {
-      ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { ack: true, ignored: result.ignored, ...(result.deferred ? { deferred: true } : {}) } }));
+      ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
     }
   } catch (err) {
+    if (err instanceof LatencyRequestError || err instanceof MonitorProbeRequestError) {
+      if (msg?.id !== null && msg?.id !== undefined) ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: err.rpc() }));
+      else ws.close(1008, 'frame rejected');
+      return;
+    }
     console.error(
       JSON.stringify({ event: 'agent_dispatch_error', monitor: monitor.id, err: String(err) }),
     );

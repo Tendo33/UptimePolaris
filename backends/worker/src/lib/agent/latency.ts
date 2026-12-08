@@ -6,6 +6,7 @@ import { databaseIdentity } from '../db/setup-control';
 import { hostSQL } from './host-monitor';
 import { agentIsOnline, agentStaleAfterSec } from './liveness';
 import type { ProbeJob } from './probes';
+import { DIRECT_LATENCY_CAPABILITY } from '../../../../../shared/agent-latency';
 
 const LATENCY_TARGETS_CACHE_TTL_MS = 30_000;
 interface LatencyTargetsCacheEntry { at: number; targets: LatencyTarget[] }
@@ -52,6 +53,7 @@ export async function scheduleLatencyJobs(env: Env, now: number, agentId?: strin
   for (const agent of agents) {
     if (!agentIsOnline(agent.reported_at as number, now, agentStaleAfterSec(agent.report_interval_secs as number)) || parseOptions<{ probe_enabled?: boolean }>(String(agent.options_json)).probe_enabled === false) continue;
     const capabilities: string[] = JSON.parse(String(agent.probe_capabilities ?? '[]'));
+    if (capabilities.includes(DIRECT_LATENCY_CAPABILITY)) continue;
     for (const target of targets) {
       if (!assigned(target, String(agent.id)) || !capabilities.includes(`probe_${target.protocol}`)) continue;
       const scheduled = Math.floor(now / target.interval_seconds) * target.interval_seconds;

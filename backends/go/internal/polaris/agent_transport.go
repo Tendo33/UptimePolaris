@@ -3,6 +3,7 @@ package polaris
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"regexp"
@@ -51,6 +52,9 @@ func (a *App) agentTransportRoutes() {
 		respond(w, 200, Object{"ok": true, "transport": "http-push", "note": "POST one JSON-RPC frame, or an array of them, to this URL. The token in the path is the credential."})
 		return nil
 	})
+	a.route("GET /api/public/agent/config/{token}", true, a.agentDirectConfigGet)
+	a.route("POST /api/public/agent/latency-results/{token}", true, a.agentLatencyResults)
+	a.route("POST /api/public/agent/probe-results/{token}", true, a.agentDirectProbeResults)
 	a.route("GET /api/public/agent/{token}", true, a.agentWebSocket)
 	a.route("GET /api/public/agent/jobs/{token}", true, a.agentPoll)
 	a.route("POST /api/public/agent/results/{token}", true, a.agentProbeResult)
@@ -120,6 +124,10 @@ func validSummary(row Object) bool {
 func validFrame(frame Object) bool {
 	params := object(frame["params"])
 	switch str(frame, "method") {
+	case "latency_results":
+		return validDirectLatencySamples(params, time.Now().Unix())
+	case "probe_results":
+		return validDirectMonitorProbeSamples(params)
 	case "event":
 		return true
 	case "basicReport":
@@ -210,6 +218,26 @@ func validFrame(frame Object) bool {
 }
 func (a *App) dispatchFrame(ctx context.Context, agent, frame Object) (Object, error) {
 	ack := Object{"ack": true, "ignored": false}
+	if str(frame, "method") == "probe_results" {
+		result, err := a.submitDirectMonitorProbeResults(ctx, agent, object(frame["params"]), time.Now().Unix())
+		if err != nil {
+			return nil, err
+		}
+		for key, value := range result {
+			ack[key] = value
+		}
+		return ack, nil
+	}
+	if str(frame, "method") == "latency_results" {
+		result, err := a.submitDirectLatencyResults(ctx, agent, object(frame["params"]), time.Now().Unix())
+		if err != nil {
+			return nil, err
+		}
+		for key, value := range result {
+			ack[key] = value
+		}
+		return ack, nil
+	}
 	if !validFrame(frame) {
 		return nil, failure("invalid frame", 400)
 	}
@@ -354,10 +382,16 @@ func (a *App) agentHTTPPush(w http.ResponseWriter, r *http.Request) error {
 	if len(frames) > 40 {
 		return failure("batch too large", 413)
 	}
-	work := 0
+	work, maxWork := 0, 40
 	for _, v := range frames {
 		frame := object(v)
 		if !validFrame(frame) {
+			if str(frame, "method") == "probe_results" {
+				return failure("probe_results_invalid", 400)
+			}
+			if str(frame, "method") == "latency_results" {
+				return failure("latency_results_invalid", 400)
+			}
 			respond(w, 400, Object{"ok": false, "error": "invalid frame", "applied": 0, "received": len(frames)})
 			return nil
 		}
@@ -368,10 +402,22 @@ func (a *App) agentHTTPPush(w http.ResponseWriter, r *http.Request) error {
 		if str(frame, "method") == "report" {
 			cost = 2 + len(array(object(frame["params"])["summaries"]))
 		}
+		if str(frame, "method") == "latency_results" {
+			cost = len(array(object(frame["params"])["samples"]))
+			maxWork = maxDirectLatencySamples
+		}
+		if str(frame, "method") == "probe_results" {
+			cost = len(array(object(frame["params"])["samples"]))
+			maxWork = maxDirectMonitorProbeSamples
+		}
 		work += cost
 	}
-	if work > 40 {
-		return failure("batch work too large", 413)
+	if work > maxWork {
+		if maxWork == 40 {
+			return failure("batch work too large", 413)
+		}
+		respond(w, 413, Object{"error": "batch work too large", "maxWork": maxWork, "work": work})
+		return nil
 	}
 	accepted, ignored, deferred := 0, 0, 0
 	acks := []Object{}
@@ -435,6 +481,26 @@ func (a *App) agentWebSocket(w http.ResponseWriter, r *http.Request) error {
 		ack, e := a.dispatchFrame(a.ctx, agent, frame)
 		a.storeLock.RUnlock()
 		if e != nil {
+			var requestError *apiError
+			if (str(frame, "method") == "latency_results" || str(frame, "method") == "probe_results") && errors.As(e, &requestError) && frame["id"] != nil {
+				code := -32003
+				if requestError.status == 400 {
+					code = -32602
+				} else if requestError.status == 401 {
+					code = -32001
+				} else if requestError.status == 409 {
+					code = -32009
+				}
+				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if err := conn.WriteJSON(Object{"jsonrpc": "2.0", "id": frame["id"], "error": Object{"code": code, "message": requestError.code, "data": Object{"status": requestError.status}}}); err != nil {
+					return nil
+				}
+				continue
+			}
+			if (str(frame, "method") == "latency_results" || str(frame, "method") == "probe_results") && requestError == nil {
+				_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1011, "persistence failed"), time.Now().Add(time.Second))
+				return nil
+			}
 			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1008, "frame rejected"), time.Now().Add(time.Second))
 			return nil
 		}
@@ -495,6 +561,20 @@ func (a *App) agentConfigExchange(w http.ResponseWriter, r *http.Request) error 
 			return e
 		}
 		capabilities = stringsOf(live["capabilities"])
+		if contains(capabilities, directMonitorProbeCapability) {
+			if version, exists := b["monitor_targets_version"]; exists {
+				if _, ok := version.(string); !ok {
+					return failure("agent_config_invalid", 400)
+				}
+			}
+		}
+		if contains(capabilities, directLatencyCapability) {
+			if version, exists := b["latency_targets_version"]; exists {
+				if _, ok := version.(string); !ok {
+					return failure("agent_config_invalid", 400)
+				}
+			}
+		}
 		row["reported"] = Object{"config": config, "installation": installation}
 		row["applied_revision"] = nil
 		if row["desired_revision"] != nil && row["desired_revision"] == b["revision"] && runtimeConfigsEqual(runtimeConfigForCapabilities(object(row["desired"]), capabilities), runtimeConfigForCapabilities(config, capabilities)) && str(b, "error") == "" {
@@ -525,6 +605,31 @@ func (a *App) agentConfigExchange(w http.ResponseWriter, r *http.Request) error 
 		}
 		desired = Object{"revision": result["desired_revision"], "config": runtimeConfigForCapabilities(config, capabilities)}
 	}
-	respond(w, 200, Object{"ok": true, "runtime_config": desired})
+	response := Object{"ok": true, "runtime_config": desired}
+	if contains(capabilities, directMonitorProbeCapability) {
+		monitor, err := a.agentMonitorConfig(r.Context(), agent, capabilities)
+		if err != nil {
+			return err
+		}
+		response["monitor_targets_version"] = monitor["monitor_targets_version"]
+		if b["monitor_targets_version"] == monitor["monitor_targets_version"] {
+			response["monitor_targets_unchanged"] = true
+		} else {
+			response["monitor_targets"] = monitor["monitor_targets"]
+		}
+	}
+	if contains(capabilities, directLatencyCapability) {
+		latency, err := a.agentLatencyConfig(r.Context(), agent, capabilities)
+		if err != nil {
+			return err
+		}
+		response["latency_targets_version"] = latency["latency_targets_version"]
+		if b["latency_targets_version"] == latency["latency_targets_version"] {
+			response["latency_targets_unchanged"] = true
+		} else {
+			response["latency_targets"] = latency["latency_targets"]
+		}
+	}
+	respond(w, 200, response)
 	return nil
 }

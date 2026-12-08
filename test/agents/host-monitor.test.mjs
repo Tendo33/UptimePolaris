@@ -66,7 +66,7 @@ assert.equal(shared.latencySummary([]).avg_ms, null);
 const bundle = await build({ stdin: { resolveDir: process.cwd(), loader: 'ts', contents: `
 import { api } from './backends/worker/src/api';
 import { checkHostAlerts } from './backends/worker/src/lib/agent/host-monitor';
-import { pruneLatency } from './backends/worker/src/lib/agent/latency';
+import { pruneLatency, scheduleLatencyJobs } from './backends/worker/src/lib/agent/latency';
 import { pruneAgentProbeJobs } from './backends/worker/src/lib/agent/probes';
 import { bootstrapSchema } from './backends/worker/src/lib/db/bootstrap';
 import { scheduleAgentProbeJobs } from './backends/worker/src/lib/agent/probes';
@@ -75,6 +75,7 @@ export default { async fetch(request,env,ctx) {
  if(url.pathname==='/__alerts'){await checkHostAlerts(env,Number(url.searchParams.get('now')));return Response.json({ok:true});}
  if(url.pathname==='/__prune'){const now=Number(url.searchParams.get('now'));await pruneAgentProbeJobs(env,now);await pruneLatency(env,now,7);return Response.json({ok:true});}
  if(url.pathname==='/__bootstrap')return Response.json(await bootstrapSchema(env));
+ if(url.pathname==='/__latency-jobs'){await scheduleLatencyJobs(env,Math.floor(Date.now()/1000));return Response.json({ok:true});}
  if(url.pathname==='/__monitor-jobs'){const {getDB}=await import('./backends/worker/src/lib/db/factory');const rows=await getDB(env).query('SELECT * FROM monitors');await scheduleAgentProbeJobs(env,rows,Math.floor(Date.now()/1000));return Response.json({ok:true});}
  return api.fetch(request,env,ctx);
 }};` }, bundle: true, write: false, format: 'esm', target: 'es2022', logLevel: 'error', plugins: workerBundlePlugins() });
@@ -166,6 +167,7 @@ try {
   const privateTarget = (await ok('/api/admin/agent-latency-targets', 'POST', { name: 'Private edge', protocol: 'icmp', host: '2001:db8::1', port: null, is_public: false })).target;
   assert.equal((await request('/api/admin/agent-latency-targets', 'POST', { ...targetInput, agent_ids: ['missing'] })).status, 404);
   const poll = () => ok(`/api/public/agent/jobs/${agent.token}`, 'GET', undefined, false);
+  await ok('/__latency-jobs');
   const polls = await Promise.all([poll(), poll()]); const jobs = polls.flatMap(p => p.jobs);
   assert.equal(new Set(jobs.map(j => j.run_id)).size, jobs.length); assert.equal(jobs.length, 2);
   const job = jobs.find(j => j.monitor_id === `latency:${target.id}`); assert.ok(job); assert.equal(job.type, 'tcp'); assert.equal(job.target, 'example.com:443');
@@ -208,6 +210,7 @@ try {
   const monitor = await ok('/api/monitors', 'POST', { name: 'Existing TCP monitor', type: 'tcp', target: 'example.com:443', interval_sec: 60, options_json: { check_source: { type: 'agent', agent_id: id } } });
   await ok('/__monitor-jobs');
   const capabilityTarget = (await ok('/api/admin/agent-latency-targets', 'POST', { ...targetInput, protocol: 'icmp', port: null })).target;
+  await ok('/__latency-jobs');
   const mixed = (await poll()).jobs;
   assert.ok(mixed.some(j => j.monitor_id === monitor.id));
   const capabilityJob = mixed.find(j => j.monitor_id === `latency:${capabilityTarget.id}`); assert.ok(capabilityJob);
@@ -216,6 +219,7 @@ try {
   assert.ok(!(await poll()).jobs.some(j => j.run_id === capabilityJob.run_id));
   assert.equal((await db.prepare('SELECT state FROM agent_probe_jobs WHERE run_id=?').bind(capabilityJob.run_id).first()).state, 'expired');
   for (let index=0;index<5;index++) await ok('/api/admin/agent-latency-targets', 'POST', { ...targetInput, name: `Capacity ${index}`, agent_ids: [id] });
+  await ok('/__latency-jobs');
   const capped = (await poll()).jobs;
   assert.equal(capped.length, 4, 'the unchanged Agent accepts only four jobs per poll');
   await ok(`/api/admin/agent-latency-targets/${target.id}`, 'DELETE'); assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM agent_latency_samples WHERE target_id=?').bind(target.id).first()).n, 0);

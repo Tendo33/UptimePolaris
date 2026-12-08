@@ -232,6 +232,9 @@ func (a *App) scheduleLatencyJobs(ctx context.Context, now int64, agentID string
 			if err != nil {
 				return err
 			}
+			if contains(stringsOf(live["capabilities"]), directLatencyCapability) {
+				continue
+			}
 			online := agentOnline(live, now)
 			if online == nil || !*online {
 				continue

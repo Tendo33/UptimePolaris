@@ -491,3 +491,4 @@ try {
 
 await import('./agent-probe-capabilities.test.mjs');
 await import('./agent-read-indexes.test.mjs');
+await import('./agent-direct-latency.test.mjs');

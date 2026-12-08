@@ -4,6 +4,7 @@ import { requiredProbeCapabilities } from '../../../../../shared/probe-capabilit
 import { parseOptions, type Env, type LiveEntry, type Monitor, type ProbeSource } from '../../types';
 import { agentIsOnline, agentStaleAfterSec } from '../agent/liveness';
 import { sourceVersion } from '../agent/probes';
+import { usesDirectMonitorProbes } from '../agent/direct-monitor-probes';
 import { runAddons, runCheck } from '../check/run';
 import { getDB } from '../db/factory';
 import { ExternalBudgetExceeded, ExternalRequestBudget, isWorkerCapacityError } from '../http/request-budget';
@@ -38,7 +39,7 @@ async function nodeSamples(env: Env, monitor: Monitor, node: CheckNode, now: num
   const version = await sourceVersion(monitor, node as ProbeSource);
   const args = [monitor.id, checkNodeId(node), version, now - 86400];
   const refs = db.type === 'postgres' ? ['$1', '$2', '$3', '$4'] : ['?', '?', '?', '?'];
-  const sql = node.type === 'agent'
+  const sql = node.type === 'agent' && !await usesDirectMonitorProbes(env, node.agent_id)
     ? `SELECT scheduled_at,observed_at,status,latency_ms,addons_json FROM agent_probe_jobs WHERE monitor_id=${refs[0]} AND agent_id=${refs[1]} AND source_version=${refs[2]} AND observed_at>=${refs[3]} AND state='completed' ORDER BY observed_at DESC LIMIT 120`
     : `SELECT scheduled_at,observed_at,status,latency_ms FROM monitor_probe_samples WHERE monitor_id=${refs[0]} AND node_id=${refs[1]} AND source_version=${refs[2]} AND scheduled_at>=${refs[3]} ORDER BY scheduled_at DESC LIMIT 120`;
   const rows = await db.query<ProbeSample & { addons_json?: string }>(sql, args);

@@ -5,6 +5,10 @@ import { getDB } from '../db/factory';
 import { readBoundedBody } from '../http/binary';
 import { commandsEnabled } from './commands';
 import { findAgentByToken } from './registry';
+import { DIRECT_LATENCY_CAPABILITY } from '../../../../../shared/agent-latency';
+import { agentLatencyConfig } from './direct-latency';
+import { DIRECT_MONITOR_PROBE_CAPABILITY } from '../../../../../shared/agent-monitor-probes';
+import { agentMonitorConfig } from './direct-monitor-probes';
 
 type Row = { agent_id: string; desired_json: string | null; desired_revision: string | null; reported_json: string | null; applied_revision: string | null; last_error: string | null };
 type Report = { config: AgentRuntimeConfig; installation: AgentInstallationInfo };
@@ -95,6 +99,10 @@ export async function handleAgentConfigurationExchange(c: Context<{ Bindings: En
   const previous = await rowFor(c.env, agent.id);
   const live = await db.queryOne<{ probe_capabilities: string | null }>(`SELECT probe_capabilities FROM machine_live WHERE agent_id=${pg ? '$1' : '?'}`, [agent.id]);
   const capabilities: string[] = JSON.parse(live?.probe_capabilities ?? '[]');
+  const directLatency = capabilities.includes(DIRECT_LATENCY_CAPABILITY);
+  const directMonitor = capabilities.includes(DIRECT_MONITOR_PROBE_CAPABILITY);
+  if (directMonitor && input.monitor_targets_version !== undefined && typeof input.monitor_targets_version !== 'string') return c.json({ error: 'agent_config_invalid' }, 400);
+  if (directLatency && input.latency_targets_version !== undefined && typeof input.latency_targets_version !== 'string') return c.json({ error: 'agent_config_invalid' }, 400);
   const negotiatedConfig = (value: AgentRuntimeConfig) => parseAgentRuntimeConfig(agentRuntimeConfigForCapabilities(value, capabilities))!;
   const desiredConfig = previous?.desired_json ? parseAgentRuntimeConfig(JSON.parse(previous.desired_json)) : null;
   // 版本号和配置内容均一致且无错误，才视为应用成功。
@@ -110,5 +118,12 @@ export async function handleAgentConfigurationExchange(c: Context<{ Bindings: En
   const latest = changed ? await rowFor(c.env, agent.id) : previous;
   const desired = latest?.desired_revision && latest.desired_revision !== applied && latest.desired_json && await commandsEnabled(c.env)
     ? { revision: latest.desired_revision, config: agentRuntimeConfigForCapabilities(parseAgentRuntimeConfig(JSON.parse(latest.desired_json))!, capabilities) } : null;
-  return c.json({ ok: true, runtime_config: desired });
+  const monitor = directMonitor ? await agentMonitorConfig(c.env, agent, capabilities) : undefined;
+  const monitorConfig = monitor && (input.monitor_targets_version === monitor.monitor_targets_version
+    ? { monitor_targets_version: monitor.monitor_targets_version, monitor_targets_unchanged: true } : monitor);
+  if (!directLatency) return c.json({ ok: true, runtime_config: desired, ...monitorConfig });
+  const latency = await agentLatencyConfig(c.env, agent, capabilities);
+  return c.json({ ok: true, runtime_config: desired, ...monitorConfig, ...(input.latency_targets_version === latency.latency_targets_version
+    ? { latency_targets_version: latency.latency_targets_version, latency_targets_unchanged: true }
+    : latency) });
 }
