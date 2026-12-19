@@ -187,5 +187,9 @@ export const POSTGRES_MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     "name": "0050_direct_results.postgres.sql",
     "sql": "ALTER TABLE monitor_probe_samples DROP CONSTRAINT monitor_probe_samples_pkey;\nALTER TABLE monitor_probe_samples ADD PRIMARY KEY (monitor_id,node_id,scheduled_at,source_version);\nALTER TABLE monitor_probe_samples ADD COLUMN status_code INTEGER NOT NULL DEFAULT 0;\nALTER TABLE monitor_probe_samples ADD COLUMN message TEXT NOT NULL DEFAULT '';\nALTER TABLE monitor_probe_samples ADD COLUMN steps_json TEXT NOT NULL DEFAULT 'null';\nALTER TABLE monitor_probe_samples ADD COLUMN days_left DOUBLE PRECISION;\nALTER TABLE monitor_probe_samples ADD COLUMN records_json TEXT NOT NULL DEFAULT 'null';\nALTER TABLE monitor_probe_samples ADD COLUMN addons_json TEXT NOT NULL DEFAULT '{}';\n\nALTER TABLE agent_latency_samples ADD COLUMN target_version TEXT;\nALTER TABLE pending_notifications ADD COLUMN lease_token TEXT;\nALTER TABLE machine_history ADD COLUMN analytics_mask INTEGER NOT NULL DEFAULT 0;\n"
+  },
+  {
+    "name": "0051_qqbot_notification.postgres.sql",
+    "sql": "-- Widen the notification provider CHECK constraint to include QQ Official Bot (`qqbot`).\n-- 扩展通知渠道类型约束以支持 QQ 官方机器人（`qqbot`）。\nALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;\nALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN (\n  'telegram','feishu','slack','discord','webhook','apprise','serverchan','qqbot'\n));\n"
   }
 ];

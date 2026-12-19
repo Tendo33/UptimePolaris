@@ -925,7 +925,12 @@
       "unsupported_type": "この通知タイプには対応していません",
       "apprise_urls_required": "通知先（Apprise URL）または保存済み設定の Config ID を入力してください",
       "group_not_found": "選択したグループが存在しません。選び直してください",
-      "notification_language_invalid": "対応しているメッセージの言語を選択してください。"
+      "notification_language_invalid": "対応しているメッセージの言語を選択してください。",
+      "qqbot_app_id_required": "QQ Bot の AppID を入力してください",
+      "qqbot_client_secret_required": "QQ Bot の AppSecret を入力してください",
+      "qqbot_target_type_invalid": "有効な送信先タイプを選択してください",
+      "qqbot_target_id_required": "送信先の OpenID またはチャンネル ID を入力してください",
+      "qqbot_target_id_invalid": "送信先 ID は英数字・アンダースコア・ハイフンのみ使用できます"
     },
     "typeSlack": "Slack",
     "typeDiscord": "Discord",
@@ -1000,7 +1005,20 @@
       "syncAffected": "影響する項目: {value}",
       "syncActionFailed": "接続先とインターフェース設定を確認してください。",
       "syncActionRecovered": "ソースの同期が再開しました。"
-    }
+    },
+    "typeQQBot": "QQ 公式ボット",
+    "qqbotHint": "QQ オープンプラットフォーム公式ボット API v2 で能動通知を送信します。サーバー IP ホワイトリスト設定、能動メッセージ権限の有効化、公式レート制限にご注意ください。",
+    "qqbotAppId": "AppID",
+    "qqbotAppIdHint": "QQ オープンプラットフォームの開発設定にあるボット AppID",
+    "qqbotClientSecret": "AppSecret",
+    "qqbotClientSecretHint": "QQ オープンプラットフォームの開発設定にあるボットシークレット（ClientSecret）",
+    "qqbotTargetType": "送信先タイプ",
+    "qqbotTargetTypeHint": "QQ グループ、ダイレクトメッセージ（C2C）、またはギルドチャンネルから選択します",
+    "qqbotTargetGroup": "QQ グループ（group_openid）",
+    "qqbotTargetC2c": "ダイレクトメッセージ（openid）",
+    "qqbotTargetChannel": "ギルドチャンネル（channel_id）",
+    "qqbotTargetId": "送信先 ID",
+    "qqbotTargetIdHint": "対応する group_openid、ユーザー openid、または channel_id を入力してください"
   },
   "agents": {
     "editTitle": "Agent を編集",

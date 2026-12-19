@@ -8,7 +8,8 @@ export type NotificationType =
   | 'discord'
   | 'webhook'
   | 'apprise'
-  | 'serverchan';
+  | 'serverchan'
+  | 'qqbot';
 
 export interface NotificationChannel extends ChannelScope {
   id: string;

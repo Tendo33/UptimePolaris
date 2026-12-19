@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,7 +28,12 @@ var notificationCopy = func() map[string]Object {
 	}
 	return copy
 }()
-var notificationTypes = []string{"telegram", "feishu", "slack", "discord", "webhook", "apprise", "serverchan"}
+var notificationTypes = []string{"telegram", "feishu", "slack", "discord", "webhook", "apprise", "serverchan", "qqbot"}
+var (
+	qqBotTokenURL   = "https://bots.qq.com/app/getAppAccessToken"
+	qqBotAPIBaseURL = "https://api.sgroup.qq.com"
+	qqBotTargetRe   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
 
 func notificationConfigError(kind string, config Object) string {
 	if value, ok := config["language"]; ok && notificationCopy[fmt.Sprint(value)] == nil {
@@ -50,6 +57,25 @@ func notificationConfigError(kind string, config Object) string {
 		}
 		if !regexp.MustCompile(`^sctp\d+t[A-Za-z0-9_-]+$`).MatchString(str(config, "sendkey")) {
 			return "serverchan_key_invalid"
+		}
+		return ""
+	case "qqbot":
+		if code := required("app_id", "qqbot_app_id_required"); code != "" {
+			return code
+		}
+		if code := required("client_secret", "qqbot_client_secret_required"); code != "" {
+			return code
+		}
+		targetType := strings.TrimSpace(str(config, "target_type"))
+		if !contains([]string{"group", "c2c", "channel"}, targetType) {
+			return "qqbot_target_type_invalid"
+		}
+		targetID := strings.TrimSpace(str(config, "target_id"))
+		if targetID == "" {
+			return "qqbot_target_id_required"
+		}
+		if !qqBotTargetRe.MatchString(targetID) {
+			return "qqbot_target_id_invalid"
 		}
 		return ""
 	default:
@@ -355,7 +381,7 @@ func scrubNotificationText(message string, config Object, monitorTarget bool) st
 	}
 	for key, v := range config {
 		value, ok := v.(string)
-		if !ok || !contains([]string{"bot_token", "secret", "sendkey", "key", "url", "webhook_url", "urls"}, key) {
+		if !ok || !contains([]string{"bot_token", "client_secret", "secret", "sendkey", "key", "url", "webhook_url", "urls"}, key) {
 			continue
 		}
 		value = strings.TrimSpace(value)
@@ -407,7 +433,8 @@ func scrubNotificationText(message string, config Object, monitorTarget bool) st
 		`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`,
 		`\b\d{6,}:[A-Za-z0-9_-]{20,}\b`,
 		`(?i)\bBearer\s+[^\s"']+`,
-		`(?i)\b(bot_token|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]\s*["']?[^\s&,"'}]+`,
+		`(?i)\bQQBot\s+[^\s"']+`,
+		`(?i)\b(bot_token|client_secret|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]\s*["']?[^\s&,"'}]+`,
 	}
 	for _, value := range values {
 		pattern := regexp.QuoteMeta(value)
@@ -416,13 +443,16 @@ func scrubNotificationText(message string, config Object, monitorTarget bool) st
 		}
 		patterns = append(patterns, pattern)
 	}
-	credentialField := regexp.MustCompile(`(?i)^(bot_token|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]`)
+	credentialField := regexp.MustCompile(`(?i)^(bot_token|client_secret|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]`)
 	return regexp.MustCompile(strings.Join(patterns, "|")).ReplaceAllStringFunc(message, func(match string) string {
 		if field := credentialField.FindStringSubmatch(match); field != nil {
 			return field[1] + "=[redacted]"
 		}
 		if strings.HasPrefix(strings.ToLower(match), "bearer ") {
 			return "Bearer [redacted]"
+		}
+		if strings.HasPrefix(strings.ToLower(match), "qqbot ") {
+			return "QQBot [redacted]"
 		}
 		return "[redacted]"
 	})
@@ -455,109 +485,115 @@ func notificationAttempt(ctx context.Context, channel, event Object) (Object, Ob
 	event["monitorTarget"] = publicTarget(targetValue)
 	event["message"] = scrubNotificationText(str(event, "message"), Object{"url": targetValue}, true)
 	title, message := notificationMessage(event, config)
-	target := ""
-	payload := Object{}
-	contentType := "application/json"
-	var raw []byte
-	switch kind {
-	case "telegram":
-		target = "https://api.telegram.org/bot" + str(config, "bot_token") + "/sendMessage"
-		payload = Object{"chat_id": config["chat_id"], "text": html.EscapeString(message), "parse_mode": "HTML", "disable_web_page_preview": true}
-	case "feishu":
-		target = str(config, "webhook_url")
-		payload = Object{"msg_type": "text", "content": Object{"text": message}}
-	case "slack":
-		target = str(config, "webhook_url")
-		payload = Object{"text": message, "unfurl_links": false, "unfurl_media": false}
-	case "discord":
-		target = str(config, "webhook_url")
-		runes := []rune(message)
-		if len(runes) > 2000 {
-			message = string(runes[:2000])
-		}
-		payload = Object{"content": message}
-	case "apprise":
-		target = strings.TrimRight(str(config, "url"), "/")
-		severity := "info"
-		switch integer(event, "status") {
-		case 0:
-			severity = "failure"
-		case 2:
-			severity = "warning"
-		case 1:
-			if event["prevStatus"] != nil && integer(event, "prevStatus") == 0 {
-				severity = "success"
-			}
-		}
-		payload = Object{"title": title, "body": message, "type": severity}
-		if key := str(config, "key"); key != "" {
-			target += "/" + url.PathEscape(key)
-		} else {
-			payload["urls"] = config["urls"]
-		}
-	case "serverchan":
-		key := str(config, "sendkey")
-		match := regexp.MustCompile(`^sctp(\d+)t[A-Za-z0-9_-]+$`).FindStringSubmatch(key)
-		if match != nil {
-			target = "https://" + match[1] + ".push.ft07.com/send/" + url.PathEscape(key) + ".send"
-		}
-		contentType = "application/x-www-form-urlencoded"
-		raw = []byte(url.Values{"title": {title}, "desp": {message}}.Encode())
-	case "webhook":
-		target = str(config, "url")
-		state := map[int64]string{0: "down", 1: "up", 2: "warn"}[integer(event, "status")]
-		transition := strings.ToUpper(state) + " (first reading)"
-		if event["prevStatus"] != nil {
-			transition = map[int64]string{0: "DOWN", 1: "UP", 2: "WARN"}[integer(event, "prevStatus")] + " -> " + strings.ToUpper(state)
-		}
-		payload = Object{"event": state, "monitor": Object{"name": event["monitorName"], "target": event["monitorTarget"], "type": event["monitorType"]}, "status": event["status"], "prevStatus": event["prevStatus"], "transition": transition, "recovered": integer(event, "status") == 1 && event["prevStatus"] != nil && integer(event, "prevStatus") == 0, "message": event["message"], "time": iso(integer(event, "at")), "text": message}
-		for _, key := range []string{"eventKind", "eventKey", "sourceType", "subscriptionId", "subscriptionItemId", "syncRevision"} {
-			if event[key] != nil {
-				payload[key] = event[key]
-			}
-		}
-	}
-	if raw == nil {
-		raw = []byte(encode(payload))
-	}
 	result := Object{"ok": false}
-	req, e := http.NewRequestWithContext(ctx, "POST", target, bytes.NewReader(raw))
-	if e == nil {
-		req.Header.Set("Content-Type", contentType)
-		if kind == "webhook" && str(config, "secret") != "" {
-			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(str(config, "secret")))
-		}
-		client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
-		response, err := client.Do(req)
-		e = err
-		if e == nil {
-			body, readErr := io.ReadAll(io.LimitReader(response.Body, 65536))
-			closeErr := response.Body.Close()
-			if readErr != nil {
-				e = readErr
-			} else if closeErr != nil {
-				e = closeErr
-			} else if response.StatusCode < 200 || response.StatusCode >= 300 {
-				reason := strings.TrimSpace(string(body))
-				if reason != "" {
-					e = fmt.Errorf("http_%d: %s", response.StatusCode, reason)
-				} else {
-					e = fmt.Errorf("http_%d", response.StatusCode)
+	var e error
+	if kind == "qqbot" {
+		e = sendQQBotNotification(ctx, config, message)
+	} else {
+		target := ""
+		payload := Object{}
+		contentType := "application/json"
+		var raw []byte
+		switch kind {
+		case "telegram":
+			target = "https://api.telegram.org/bot" + str(config, "bot_token") + "/sendMessage"
+			payload = Object{"chat_id": config["chat_id"], "text": html.EscapeString(message), "parse_mode": "HTML", "disable_web_page_preview": true}
+		case "feishu":
+			target = str(config, "webhook_url")
+			payload = Object{"msg_type": "text", "content": Object{"text": message}}
+		case "slack":
+			target = str(config, "webhook_url")
+			payload = Object{"text": message, "unfurl_links": false, "unfurl_media": false}
+		case "discord":
+			target = str(config, "webhook_url")
+			runes := []rune(message)
+			if len(runes) > 2000 {
+				message = string(runes[:2000])
+			}
+			payload = Object{"content": message}
+		case "apprise":
+			target = strings.TrimRight(str(config, "url"), "/")
+			severity := "info"
+			switch integer(event, "status") {
+			case 0:
+				severity = "failure"
+			case 2:
+				severity = "warning"
+			case 1:
+				if event["prevStatus"] != nil && integer(event, "prevStatus") == 0 {
+					severity = "success"
 				}
-			} else if kind == "telegram" || kind == "feishu" || kind == "serverchan" {
-				data, err := decodeObject(string(body))
-				if err != nil {
-					e = fmt.Errorf("%s response is not a JSON object", kind)
-				} else {
-					switch kind {
-					case "telegram":
-						if data["ok"] != true {
-							e = fmt.Errorf("telegram_not_ok: %s", str(data, "description"))
-						}
-					case "feishu", "serverchan":
-						code, ok := data["code"].(float64)
-						if !ok || code != 0 {
-							e = fmt.Errorf("%s_not_ok: %s", kind, str(data, "msg")+str(data, "message"))
+			}
+			payload = Object{"title": title, "body": message, "type": severity}
+			if key := str(config, "key"); key != "" {
+				target += "/" + url.PathEscape(key)
+			} else {
+				payload["urls"] = config["urls"]
+			}
+		case "serverchan":
+			key := str(config, "sendkey")
+			match := regexp.MustCompile(`^sctp(\d+)t[A-Za-z0-9_-]+$`).FindStringSubmatch(key)
+			if match != nil {
+				target = "https://" + match[1] + ".push.ft07.com/send/" + url.PathEscape(key) + ".send"
+			}
+			contentType = "application/x-www-form-urlencoded"
+			raw = []byte(url.Values{"title": {title}, "desp": {message}}.Encode())
+		case "webhook":
+			target = str(config, "url")
+			state := map[int64]string{0: "down", 1: "up", 2: "warn"}[integer(event, "status")]
+			transition := strings.ToUpper(state) + " (first reading)"
+			if event["prevStatus"] != nil {
+				transition = map[int64]string{0: "DOWN", 1: "UP", 2: "WARN"}[integer(event, "prevStatus")] + " -> " + strings.ToUpper(state)
+			}
+			payload = Object{"event": state, "monitor": Object{"name": event["monitorName"], "target": event["monitorTarget"], "type": event["monitorType"]}, "status": event["status"], "prevStatus": event["prevStatus"], "transition": transition, "recovered": integer(event, "status") == 1 && event["prevStatus"] != nil && integer(event, "prevStatus") == 0, "message": event["message"], "time": iso(integer(event, "at")), "text": message}
+			for _, key := range []string{"eventKind", "eventKey", "sourceType", "subscriptionId", "subscriptionItemId", "syncRevision"} {
+				if event[key] != nil {
+					payload[key] = event[key]
+				}
+			}
+		}
+		if raw == nil {
+			raw = []byte(encode(payload))
+		}
+		var req *http.Request
+		req, e = http.NewRequestWithContext(ctx, "POST", target, bytes.NewReader(raw))
+		if e == nil {
+			req.Header.Set("Content-Type", contentType)
+			if kind == "webhook" && str(config, "secret") != "" {
+				req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(str(config, "secret")))
+			}
+			client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+			response, err := client.Do(req)
+			e = err
+			if e == nil {
+				body, readErr := io.ReadAll(io.LimitReader(response.Body, 65536))
+				closeErr := response.Body.Close()
+				if readErr != nil {
+					e = readErr
+				} else if closeErr != nil {
+					e = closeErr
+				} else if response.StatusCode < 200 || response.StatusCode >= 300 {
+					reason := strings.TrimSpace(string(body))
+					if reason != "" {
+						e = fmt.Errorf("http_%d: %s", response.StatusCode, reason)
+					} else {
+						e = fmt.Errorf("http_%d", response.StatusCode)
+					}
+				} else if kind == "telegram" || kind == "feishu" || kind == "serverchan" {
+					data, err := decodeObject(string(body))
+					if err != nil {
+						e = fmt.Errorf("%s response is not a JSON object", kind)
+					} else {
+						switch kind {
+						case "telegram":
+							if data["ok"] != true {
+								e = fmt.Errorf("telegram_not_ok: %s", str(data, "description"))
+							}
+						case "feishu", "serverchan":
+							code, ok := data["code"].(float64)
+							if !ok || code != 0 {
+								e = fmt.Errorf("%s_not_ok: %s", kind, str(data, "msg")+str(data, "message"))
+							}
 						}
 					}
 				}
@@ -572,6 +608,238 @@ func notificationAttempt(ctx context.Context, channel, event Object) (Object, Ob
 	id := uuid()
 	delivery := Object{"id": id, "channel_id": channel["id"], "monitor_id": event["monitorId"], "monitor_name": event["monitorName"], "status": event["status"], "ok": result["ok"], "latency_ms": elapsed(start), "error": result["error"], "created_at": time.Now().Unix()}
 	return result, delivery
+}
+
+const (
+	qqBotMaxRunesGroupC2C = 2000
+	qqBotMaxRunesChannel  = 1000
+	qqBotMaxResponseBytes = 65536
+	qqBotTokenSafety      = 60 * time.Second
+)
+
+type qqTokenEntry struct {
+	token     string
+	expiresAt time.Time
+}
+
+type qqTokenCall struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
+var (
+	qqTokenMu       sync.Mutex
+	qqTokenCache    = map[string]qqTokenEntry{}
+	qqTokenInflight = map[string]*qqTokenCall{}
+)
+
+func resetQQBotTokenCache() {
+	qqTokenMu.Lock()
+	defer qqTokenMu.Unlock()
+	qqTokenCache = map[string]qqTokenEntry{}
+	qqTokenInflight = map[string]*qqTokenCall{}
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
+func readStrictBounded(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("response exceeds %d bytes", limit)
+	}
+	return b, nil
+}
+
+func parseQQExpiresIn(v any) time.Duration {
+	switch n := v.(type) {
+	case float64:
+		if n > 0 {
+			return time.Duration(n) * time.Second
+		}
+	case string:
+		if parsed, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil && parsed > 0 {
+			return time.Duration(parsed) * time.Second
+		}
+	}
+	return 0
+}
+
+func fetchQQBotToken(ctx context.Context, client *http.Client, appID, clientSecret string) (string, error) {
+	cacheKey := appID + "\x00" + clientSecret
+	qqTokenMu.Lock()
+	if entry, ok := qqTokenCache[cacheKey]; ok && time.Now().Before(entry.expiresAt) {
+		qqTokenMu.Unlock()
+		return entry.token, nil
+	}
+	if call, ok := qqTokenInflight[cacheKey]; ok {
+		qqTokenMu.Unlock()
+		select {
+		case <-call.done:
+			return call.token, call.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	call := &qqTokenCall{done: make(chan struct{})}
+	qqTokenInflight[cacheKey] = call
+	qqTokenMu.Unlock()
+
+	defer func() {
+		qqTokenMu.Lock()
+		delete(qqTokenInflight, cacheKey)
+		qqTokenMu.Unlock()
+		close(call.done)
+	}()
+
+	tokenReq, err := http.NewRequestWithContext(ctx, "POST", qqBotTokenURL, bytes.NewReader([]byte(encode(Object{
+		"appId":        appID,
+		"clientSecret": clientSecret,
+	}))))
+	if err != nil {
+		call.err = err
+		return "", err
+	}
+	tokenReq.Header.Set("Content-Type", "application/json")
+	tokenRes, err := client.Do(tokenReq)
+	if err != nil {
+		call.err = err
+		return "", err
+	}
+	tokenBody, readErr := readStrictBounded(tokenRes.Body, qqBotMaxResponseBytes)
+	closeErr := tokenRes.Body.Close()
+	if readErr != nil {
+		call.err = readErr
+		return "", readErr
+	}
+	if closeErr != nil {
+		call.err = closeErr
+		return "", closeErr
+	}
+	tokenData, _ := decodeObject(string(tokenBody))
+	if tokenRes.StatusCode < 200 || tokenRes.StatusCode >= 300 {
+		if msg := strings.TrimSpace(str(tokenData, "message")); msg != "" {
+			call.err = fmt.Errorf("%s", msg)
+		} else {
+			call.err = fmt.Errorf("http_%d", tokenRes.StatusCode)
+		}
+		return "", call.err
+	}
+	accessToken := strings.TrimSpace(str(tokenData, "access_token"))
+	if accessToken == "" {
+		if msg := strings.TrimSpace(str(tokenData, "message")); msg != "" {
+			call.err = fmt.Errorf("%s", msg)
+		} else {
+			call.err = fmt.Errorf("qqbot_token_failed")
+		}
+		return "", call.err
+	}
+	if ttl := parseQQExpiresIn(tokenData["expires_in"]) - qqBotTokenSafety; ttl > 0 {
+		qqTokenMu.Lock()
+		qqTokenCache[cacheKey] = qqTokenEntry{token: accessToken, expiresAt: time.Now().Add(ttl)}
+		qqTokenMu.Unlock()
+	}
+	call.token = accessToken
+	return accessToken, nil
+}
+
+func sendQQBotNotification(ctx context.Context, config Object, message string) error {
+	if code := notificationConfigError("qqbot", config); code != "" {
+		return fmt.Errorf("%s", code)
+	}
+	appID := strings.TrimSpace(str(config, "app_id"))
+	clientSecret := strings.TrimSpace(str(config, "client_secret"))
+	targetType := strings.TrimSpace(str(config, "target_type"))
+	targetID := strings.TrimSpace(str(config, "target_id"))
+	cacheKey := appID + "\x00" + clientSecret
+
+	client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+
+	base := strings.TrimRight(qqBotAPIBaseURL, "/")
+	escapedID := url.PathEscape(targetID)
+	var endpoint string
+	var payload Object
+	switch targetType {
+	case "group":
+		endpoint = base + "/v2/groups/" + escapedID + "/messages"
+		payload = Object{"content": truncateRunes(message, qqBotMaxRunesGroupC2C), "msg_type": 0}
+	case "c2c":
+		endpoint = base + "/v2/users/" + escapedID + "/messages"
+		payload = Object{"content": truncateRunes(message, qqBotMaxRunesGroupC2C), "msg_type": 0}
+	case "channel":
+		endpoint = base + "/channels/" + escapedID + "/messages"
+		payload = Object{"content": truncateRunes(message, qqBotMaxRunesChannel)}
+	default:
+		return fmt.Errorf("qqbot_target_type_invalid")
+	}
+
+	rawPayload := []byte(encode(payload))
+	for attempt := 0; attempt < 2; attempt++ {
+		accessToken, err := fetchQQBotToken(ctx, client, appID, clientSecret)
+		if err != nil {
+			return err
+		}
+		scrub := func(s string) string {
+			return strings.ReplaceAll(s, accessToken, "[redacted]")
+		}
+
+		req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(rawPayload))
+		if err != nil {
+			return fmt.Errorf("%s", scrub(err.Error()))
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "QQBot "+accessToken)
+		res, err := client.Do(req)
+		if err != nil {
+			return fmt.Errorf("%s", scrub(err.Error()))
+		}
+		body, readErr := readStrictBounded(res.Body, qqBotMaxResponseBytes)
+		closeErr := res.Body.Close()
+		if readErr != nil {
+			return fmt.Errorf("%s", scrub(readErr.Error()))
+		}
+		if closeErr != nil {
+			return fmt.Errorf("%s", scrub(closeErr.Error()))
+		}
+		if res.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			qqTokenMu.Lock()
+			delete(qqTokenCache, cacheKey)
+			qqTokenMu.Unlock()
+			continue
+		}
+		data, decodeErr := decodeObject(string(body))
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			if decodeErr == nil {
+				if msg := strings.TrimSpace(str(data, "message")); msg != "" {
+					return fmt.Errorf("%s", scrub(msg))
+				}
+			}
+			return fmt.Errorf("http_%d", res.StatusCode)
+		}
+		if decodeErr != nil {
+			return fmt.Errorf("qqbot_invalid_response")
+		}
+		if code, ok := data["code"].(float64); ok && code != 0 {
+			if msg := strings.TrimSpace(str(data, "message")); msg != "" {
+				return fmt.Errorf("%s", scrub(msg))
+			}
+			return fmt.Errorf("qqbot_code_%d", int(code))
+		}
+		if strings.TrimSpace(str(data, "id")) == "" {
+			return fmt.Errorf("qqbot_invalid_response")
+		}
+		return nil
+	}
+	return fmt.Errorf("qqbot_token_failed")
 }
 
 func (a *App) queueNotifications(t *transaction, m, live Object) (bool, error) {

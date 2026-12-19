@@ -925,7 +925,12 @@
       "unsupported_type": "Ce type de notification n’est pas pris en charge",
       "apprise_urls_required": "Indiquez les destinations (URL Apprise) ou l’ID de configuration enregistrée",
       "group_not_found": "L'un des groupes sélectionnés n'existe plus. Choisissez à nouveau",
-      "notification_language_invalid": "Choisissez une langue prise en charge pour les messages."
+      "notification_language_invalid": "Choisissez une langue prise en charge pour les messages.",
+      "qqbot_app_id_required": "Un AppID QQ Bot est requis",
+      "qqbot_client_secret_required": "Un AppSecret QQ Bot est requis",
+      "qqbot_target_type_invalid": "Choisissez un type de destination QQ Bot valide",
+      "qqbot_target_id_required": "Un OpenID ou identifiant de salon cible est requis",
+      "qqbot_target_id_invalid": "L’identifiant cible ne peut contenir que des lettres, chiffres, tirets bas et traits d’union"
     },
     "typeSlack": "Slack",
     "typeDiscord": "Discord",
@@ -1000,7 +1005,20 @@
       "syncAffected": "Éléments concernés : {value}",
       "syncActionFailed": "Vérifiez la connexion et la configuration de la source.",
       "syncActionRecovered": "La synchronisation de la source a repris."
-    }
+    },
+    "typeQQBot": "QQ Bot officiel",
+    "qqbotHint": "Envoie des alertes proactives via l’API officielle QQ Bot v2. Assurez-vous d’ajouter l’IP du serveur à la liste blanche, d’activer les permissions de messages proactifs et de respecter les limites de fréquence QQ.",
+    "qqbotAppId": "AppID",
+    "qqbotAppIdHint": "L’AppID du bot dans les paramètres développeur de la plateforme QQ",
+    "qqbotClientSecret": "AppSecret",
+    "qqbotClientSecretHint": "Le ClientSecret du bot dans les paramètres développeur de la plateforme QQ",
+    "qqbotTargetType": "Type de destination",
+    "qqbotTargetTypeHint": "Choisissez un groupe QQ, un message direct (C2C) ou un salon texte de guilde",
+    "qqbotTargetGroup": "Groupe QQ (group_openid)",
+    "qqbotTargetC2c": "Message direct (openid)",
+    "qqbotTargetChannel": "Salon de guilde (channel_id)",
+    "qqbotTargetId": "Identifiant cible",
+    "qqbotTargetIdHint": "Saisissez le group_openid, l’openid utilisateur ou le channel_id"
   },
   "agents": {
     "editTitle": "Modifier l’Agent",

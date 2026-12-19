@@ -202,7 +202,7 @@ export function apiErrorMessageKey(error: unknown): string {
   }
   if (Object.hasOwn(ERROR_KEYS, code)) return ERROR_KEYS[code];
   if (code.startsWith('manifest_') || code === 'invalid_zip' || code === 'too_many_files') return 'error.themePackage';
-  if (/^(telegram|feishu|slack|discord|webhook|apprise|serverchan)_/.test(code) || code === 'unsupported_type') return `admin.notify.error.${code}`;
+  if (/^(telegram|feishu|slack|discord|webhook|apprise|serverchan|qqbot)_/.test(code) || code === 'unsupported_type') return `admin.notify.error.${code}`;
   if (error instanceof ApiError) {
     if (error.status === 401) return 'error.sessionExpired';
     if (error.status === 403) return 'error.forbidden';

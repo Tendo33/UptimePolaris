@@ -925,7 +925,12 @@
       "unsupported_type": "Этот тип уведомлений не поддерживается",
       "apprise_urls_required": "Укажите назначения (Apprise URL) или Config ID сохранённой конфигурации",
       "group_not_found": "Одной из выбранных групп больше нет. Выберите заново",
-      "notification_language_invalid": "Выберите поддерживаемый язык сообщений."
+      "notification_language_invalid": "Выберите поддерживаемый язык сообщений.",
+      "qqbot_app_id_required": "Укажите AppID бота QQ",
+      "qqbot_client_secret_required": "Укажите AppSecret бота QQ",
+      "qqbot_target_type_invalid": "Выберите допустимый тип получателя QQ Bot",
+      "qqbot_target_id_required": "Укажите OpenID или ID канала получателя",
+      "qqbot_target_id_invalid": "ID получателя может содержать только буквы, цифры, подчёркивания и дефисы"
     },
     "typeSlack": "Slack",
     "typeDiscord": "Discord",
@@ -1000,7 +1005,20 @@
       "syncAffected": "Затронуто элементов: {value}",
       "syncActionFailed": "Проверьте подключение и настройки источника.",
       "syncActionRecovered": "Синхронизация источника возобновлена."
-    }
+    },
+    "typeQQBot": "Официальный QQ-бот",
+    "qqbotHint": "Отправляет проактивные уведомления через официальный API v2 QQ Open Platform. Добавьте IP сервера в белый список, включите права на проактивные сообщения и учитывайте лимиты частоты QQ.",
+    "qqbotAppId": "AppID",
+    "qqbotAppIdHint": "AppID бота из настроек разработчика QQ Open Platform",
+    "qqbotClientSecret": "AppSecret",
+    "qqbotClientSecretHint": "Секретный ключ бота (ClientSecret) из настроек разработчика QQ Open Platform",
+    "qqbotTargetType": "Тип получателя",
+    "qqbotTargetTypeHint": "Выберите отправку в группу QQ, личные сообщения (C2C) или текстовый канал гильдии",
+    "qqbotTargetGroup": "Группа QQ (group_openid)",
+    "qqbotTargetC2c": "Личные сообщения (openid)",
+    "qqbotTargetChannel": "Канал гильдии (channel_id)",
+    "qqbotTargetId": "ID получателя",
+    "qqbotTargetIdHint": "Укажите соответствующий group_openid, openid пользователя или channel_id"
   },
   "agents": {
     "editTitle": "Изменить Agent",

@@ -925,7 +925,12 @@
       "unsupported_type": "Esse tipo de notificação não é suportado",
       "apprise_urls_required": "Informe os destinos (URLs do Apprise) ou o Config ID de uma configuração salva",
       "group_not_found": "Um dos grupos selecionados não existe mais. Escolha novamente",
-      "notification_language_invalid": "Escolha um idioma de mensagem compatível."
+      "notification_language_invalid": "Escolha um idioma de mensagem compatível.",
+      "qqbot_app_id_required": "O AppID do QQ Bot é obrigatório",
+      "qqbot_client_secret_required": "O AppSecret do QQ Bot é obrigatório",
+      "qqbot_target_type_invalid": "Escolha um tipo de destino válido para o QQ Bot",
+      "qqbot_target_id_required": "Um OpenID ou ID de canal de destino é obrigatório",
+      "qqbot_target_id_invalid": "O ID de destino pode conter apenas letras, números, sublinhados e hífens"
     },
     "typeSlack": "Slack",
     "typeDiscord": "Discord",
@@ -1000,7 +1005,20 @@
       "syncAffected": "Itens afetados: {value}",
       "syncActionFailed": "Verifique a conexão e a configuração da origem.",
       "syncActionRecovered": "A sincronização da origem foi retomada."
-    }
+    },
+    "typeQQBot": "QQ Bot Oficial",
+    "qqbotHint": "Envia alertas proativos pela API v2 oficial do QQ Bot. Certifique-se de liberar o IP do servidor, habilitar permissões de mensagens proativas e respeitar os limites de taxa do QQ.",
+    "qqbotAppId": "AppID",
+    "qqbotAppIdHint": "AppID do bot nas configurações de desenvolvimento do QQ Open Platform",
+    "qqbotClientSecret": "AppSecret",
+    "qqbotClientSecretHint": "ClientSecret do bot nas configurações de desenvolvimento do QQ Open Platform",
+    "qqbotTargetType": "Tipo de destino",
+    "qqbotTargetTypeHint": "Escolha enviar para um grupo QQ, mensagem direta (C2C) ou canal de texto de guilda",
+    "qqbotTargetGroup": "Grupo QQ (group_openid)",
+    "qqbotTargetC2c": "Mensagem direta (openid)",
+    "qqbotTargetChannel": "Canal de guilda (channel_id)",
+    "qqbotTargetId": "ID de destino",
+    "qqbotTargetIdHint": "Informe o group_openid, openid do usuário ou channel_id"
   },
   "agents": {
     "editTitle": "Editar Agent",

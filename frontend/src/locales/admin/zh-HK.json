@@ -925,7 +925,12 @@
       "serverchan_key_required": "請填寫 SendKey",
       "unsupported_type": "不支援的通知類型",
       "group_not_found": "所選分組不存在，請重新選擇",
-      "notification_language_invalid": "請選擇支援的訊息語言。"
+      "notification_language_invalid": "請選擇支援的訊息語言。",
+      "qqbot_app_id_required": "請填寫機械人 AppID",
+      "qqbot_client_secret_required": "請填寫機械人 AppSecret",
+      "qqbot_target_type_invalid": "請選擇有效的發送目標類型",
+      "qqbot_target_id_required": "請填寫目標 OpenID 或子頻道 ID",
+      "qqbot_target_id_invalid": "目標 ID 僅支援字母、數字、底線同連字號"
     },
     "typeSlack": "Slack",
     "typeDiscord": "Discord",
@@ -1000,7 +1005,20 @@
       "syncAffected": "受影響項目：{value}",
       "syncActionFailed": "請檢查來源連線與介面設定。",
       "syncActionRecovered": "已恢復讀取來源資料。"
-    }
+    },
+    "typeQQBot": "QQ 官方機械人",
+    "qqbotHint": "透過 QQ 開放平台官方機械人 API v2 主動推送通知；需喺開放平台設定伺服器 IP 白名單、開通主動訊息權限並留意官方頻率限制。",
+    "qqbotAppId": "AppID",
+    "qqbotAppIdHint": "QQ 開放平台開發設定中嘅機械人 AppID",
+    "qqbotClientSecret": "AppSecret",
+    "qqbotClientSecretHint": "QQ 開放平台開發設定中嘅機械人密鑰（ClientSecret）",
+    "qqbotTargetType": "發送目標類型",
+    "qqbotTargetTypeHint": "選擇推送到 QQ 群組、單聊（私訊）或 QQ 頻道文字子頻道",
+    "qqbotTargetGroup": "QQ 群組（group_openid）",
+    "qqbotTargetC2c": "QQ 單聊（openid）",
+    "qqbotTargetChannel": "QQ 頻道子頻道（channel_id）",
+    "qqbotTargetId": "目標 ID",
+    "qqbotTargetIdHint": "填寫對應嘅 group_openid、用戶 openid 或子頻道 channel_id"
   },
   "agents": {
     "editTitle": "編輯 Agent",

@@ -712,4 +712,13 @@ export const BOOTSTRAP_FILES: readonly BootstrapFile[] = [
       "ALTER TABLE machine_history ADD COLUMN analytics_mask INTEGER NOT NULL DEFAULT 0",
     ],
   },
+  {
+    name: "0071_qqbot_notification.sql",
+    statements: [
+      "CREATE TABLE notifications_new (\n  id               TEXT PRIMARY KEY,\n  name             TEXT NOT NULL,\n  type             TEXT NOT NULL CHECK (type IN (\n                     'telegram','feishu','slack','discord','webhook','apprise','serverchan','qqbot'\n                   )),\n  config_json      TEXT NOT NULL,\n  active           INTEGER NOT NULL DEFAULT 1,\n  created_at       INTEGER NOT NULL,\n  updated_at       INTEGER NOT NULL,\n  event_kinds      TEXT NOT NULL DEFAULT '[\"monitor_state\",\"ai_state\",\"agent_resource\"]',\n  source_types     TEXT NOT NULL DEFAULT '[\"local\"]',\n  ai_channel_ids   TEXT NOT NULL DEFAULT '[]',\n  subscription_ids TEXT NOT NULL DEFAULT '[]'\n)",
+      "INSERT INTO notifications_new\n  (id, name, type, config_json, active, created_at, updated_at, event_kinds, source_types, ai_channel_ids, subscription_ids)\n  SELECT id, name, type, config_json, active, created_at, updated_at, event_kinds, source_types, ai_channel_ids, subscription_ids\n  FROM notifications",
+      "DROP TABLE notifications",
+      "ALTER TABLE notifications_new RENAME TO notifications",
+    ],
+  },
 ];

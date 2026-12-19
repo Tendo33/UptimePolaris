@@ -7,7 +7,14 @@ export const NOTIFICATION_META: Record<
     labelKey: string;
     hintKey: string;
     /** `key` is the config field name; labelKey/hintKey resolve through i18n. / `key` 是配置字段名；labelKey 和 hintKey 通过国际化解析。 */
-    fields: Array<{ key: string; labelKey: string; hintKey: string; secret?: boolean; optional?: boolean }>;
+    fields: Array<{
+      key: string;
+      labelKey: string;
+      hintKey: string;
+      secret?: boolean;
+      optional?: boolean;
+      options?: Array<{ value: string; labelKey: string }>;
+    }>;
   }
 > = {
   telegram: {
@@ -74,6 +81,25 @@ export const NOTIFICATION_META: Record<
     hintKey: 'notify.serverchanHint',
     fields: [
       { key: 'sendkey', labelKey: 'notify.sendKey', hintKey: 'notify.serverchanHintKey', secret: true },
+    ],
+  },
+  qqbot: {
+    labelKey: 'notify.typeQQBot',
+    hintKey: 'notify.qqbotHint',
+    fields: [
+      { key: 'app_id', labelKey: 'notify.qqbotAppId', hintKey: 'notify.qqbotAppIdHint' },
+      { key: 'client_secret', labelKey: 'notify.qqbotClientSecret', hintKey: 'notify.qqbotClientSecretHint', secret: true },
+      {
+        key: 'target_type',
+        labelKey: 'notify.qqbotTargetType',
+        hintKey: 'notify.qqbotTargetTypeHint',
+        options: [
+          { value: 'group', labelKey: 'notify.qqbotTargetGroup' },
+          { value: 'c2c', labelKey: 'notify.qqbotTargetC2c' },
+          { value: 'channel', labelKey: 'notify.qqbotTargetChannel' },
+        ],
+      },
+      { key: 'target_id', labelKey: 'notify.qqbotTargetId', hintKey: 'notify.qqbotTargetIdHint' },
     ],
   },
 };

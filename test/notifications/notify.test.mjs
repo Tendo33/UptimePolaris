@@ -10,7 +10,7 @@ const TELEGRAM_FIXTURE_TOKEN = ['123456789', 'TEST_TOKEN_NOT_A_REAL_SECRET_000']
 const HARNESS = `
 import { Hono } from 'hono';
 import { dispatch, retryPending } from './backends/worker/src/lib/notification/dispatch';
-import { sendToChannel } from './backends/worker/src/lib/notification/send';
+import { resetQQBotTokenCache, sendToChannel } from './backends/worker/src/lib/notification/send';
 import { validateConfig } from './backends/worker/src/lib/notification/channels';
 import { buildMessage } from './backends/worker/src/lib/notification/message';
 import { notifyRoutes } from './backends/worker/src/lib/notification/routes.ts';
@@ -90,13 +90,16 @@ export default {
     if (p === '/message-language') {
       reset();
       const input = await req.json();
-      fake = async () => Response.json({ ok: true, code: 0 });
+      fake = async (u) => u.includes('getAppAccessToken')
+        ? Response.json({ access_token: 'qq-fixture-token', expires_in: '7200' })
+        : Response.json({ ok: true, code: 0, id: 'msg-1' });
       const channel = {
         id: 'localized', name: 'localized', type: input.type, active: 1, group_ids: [],
         created_at: 0, updated_at: 0,
         config: {
           bot_token: 'fixture', chat_id: '1', webhook_url: 'https://hook.fixture.test',
           url: 'https://hook.fixture.test', urls: 'json://fixture', sendkey: 'sctp123tfixture',
+          app_id: '102030405', client_secret: 'qq-fixture-secret', target_type: 'group', target_id: 'group_open_123',
           ...(input.language === undefined ? {} : { language: input.language }),
         },
       };
@@ -339,6 +342,12 @@ export default {
         }),
         serverchanOk: validateConfig('serverchan', { sendkey: 'sctp1234tabcdef' }),
         serverchanMissing: validateConfig('serverchan', { sendkey: '   ' }),
+        qqbotOk: validateConfig('qqbot', { app_id: '102030', client_secret: 'sec', target_type: 'group', target_id: 'GROUP_OPENID_1' }),
+        qqbotNoAppId: validateConfig('qqbot', { client_secret: 'sec', target_type: 'group', target_id: 'GROUP_OPENID_1' }),
+        qqbotNoSecret: validateConfig('qqbot', { app_id: '102030', target_type: 'group', target_id: 'GROUP_OPENID_1' }),
+        qqbotBadTargetType: validateConfig('qqbot', { app_id: '102030', client_secret: 'sec', target_type: 'invalid', target_id: 'GROUP_OPENID_1' }),
+        qqbotNoTargetId: validateConfig('qqbot', { app_id: '102030', client_secret: 'sec', target_type: 'c2c', target_id: ' ' }),
+        qqbotBadTargetId: validateConfig('qqbot', { app_id: '102030', client_secret: 'sec', target_type: 'channel', target_id: '../evil' }),
         // A type written by a newer deployment than this code.
         // 模拟由比当前代码更新的部署写入的类型。
         unknownType: validateConfig('mastodon', { url: 'https://example.com' }),
@@ -431,10 +440,73 @@ export default {
       const scOk = await sendToChannel(scModern, event());
       const scModernUrl = sent[sent.length - 1].url;
 
+      // QQ Official Bot: token exchange + caching + 401 refresh + group / c2c / channel delivery + truncation + strict JSON + redirect + error scrubbing.
+      resetQQBotTokenCache();
+      const qqGroup = await mk(env, 'qqbot', { app_id: '102030405', client_secret: 'qq-secret-val', target_type: 'group', target_id: 'GROUP_ABC_123' });
+      const qqC2c = await mk(env, 'qqbot', { app_id: '102030405', client_secret: 'qq-secret-val', target_type: 'c2c', target_id: 'USER_XYZ_456' });
+      const qqChan = await mk(env, 'qqbot', { app_id: '102030405', client_secret: 'qq-secret-val', target_type: 'channel', target_id: '987654321' });
+      let qqAuthHeader = null;
+      let qqTokenCalls = 0;
+      let qqRedirectModes = [];
+      fake = async (u, init) => {
+        qqRedirectModes.push(init?.redirect ?? null);
+        if (u === 'https://bots.qq.com/app/getAppAccessToken') {
+          qqTokenCalls++;
+          return Response.json({ access_token: 'qq-live-access-token-' + qqTokenCalls, expires_in: '7200' });
+        }
+        qqAuthHeader = init.headers && (init.headers.authorization ?? init.headers.Authorization);
+        return Response.json({ id: 'qq-msg-1' });
+      };
+      const qqGroupRes = await sendToChannel(qqGroup, event());
+      const qqGroupReq = sent[sent.length - 1];
+      const qqC2cRes = await sendToChannel(qqC2c, event());
+      const qqC2cReq = sent[sent.length - 1];
+      const qqChanRes = await sendToChannel(qqChan, event());
+      const qqChanReq = sent[sent.length - 1];
+      const qqTokenCallsAfterThreeSends = qqTokenCalls;
+
+      // 401 refreshes cached token once and retries.
+      let qq401Once = true;
+      fake = async (u, init) => {
+        if (u === 'https://bots.qq.com/app/getAppAccessToken') {
+          qqTokenCalls++;
+          return Response.json({ access_token: 'qq-refreshed-token', expires_in: '7200' });
+        }
+        const auth = init.headers && (init.headers.authorization ?? init.headers.Authorization);
+        if (qq401Once) {
+          qq401Once = false;
+          return Response.json({ code: 11244, message: 'token expired' }, { status: 401 });
+        }
+        qqAuthHeader = auth;
+        return Response.json({ id: 'qq-msg-2' });
+      };
+      const qqRefreshRes = await sendToChannel(qqGroup, event());
+      const qqRefreshedAuth = qqAuthHeader;
+
+      // 2xx invalid JSON or missing id must fail.
+      fake = async () => new Response('', { status: 200 });
+      const qqEmpty200 = await sendToChannel(qqGroup, event());
+      fake = async () => Response.json({ ok: true });
+      const qqMissingId200 = await sendToChannel(qqGroup, event());
+
+      // Long messages are truncated by Unicode code points (2000 for group/c2c, 1000 for channel).
+      const longMsg = '警报🔥'.repeat(800);
+      fake = async () => Response.json({ id: 'qq-long' });
+      const qqLongGroupRes = await sendToChannel(qqGroup, event({ message: longMsg }));
+      const qqLongGroupLen = Array.from(JSON.parse(sent[sent.length - 1].body).content).length;
+      const qqLongChanRes = await sendToChannel(qqChan, event({ message: longMsg }));
+      const qqLongChanLen = Array.from(JSON.parse(sent[sent.length - 1].body).content).length;
+
+      fake = async () => Response.json({ code: 304023, message: 'rate limited QQBot qq-refreshed-token qq-secret-val' }, { status: 429 });
+      const qqBad = await sendToChannel(qqGroup, event());
+
       return json({
         slackRes, slackBody, discordRes, discordBody, slackBad,
         hookRes, hookBody, hookAuth,
         scBad, scUrl, scOk, scModernUrl,
+        qqAuthHeader, qqGroupRes, qqGroupReq, qqC2cRes, qqC2cReq, qqChanRes, qqChanReq, qqBad,
+        qqTokenCallsAfterThreeSends, qqRedirectModes, qqRefreshRes, qqRefreshedAuth,
+        qqEmpty200, qqMissingId200, qqLongGroupRes, qqLongGroupLen, qqLongChanRes, qqLongChanLen,
       });
     }
 
@@ -686,6 +758,12 @@ console.log('\nvalidateConfig\n');
 
   check('serverchan accepts a key', r.serverchanOk === null, r.serverchanOk);
   check('serverchan rejects a blank key', r.serverchanMissing === 'serverchan_key_required', r.serverchanMissing);
+  check('qqbot accepts valid config', r.qqbotOk === null, r.qqbotOk);
+  check('qqbot rejects missing app_id', r.qqbotNoAppId === 'qqbot_app_id_required', r.qqbotNoAppId);
+  check('qqbot rejects missing client_secret', r.qqbotNoSecret === 'qqbot_client_secret_required', r.qqbotNoSecret);
+  check('qqbot rejects invalid target_type', r.qqbotBadTargetType === 'qqbot_target_type_invalid', r.qqbotBadTargetType);
+  check('qqbot rejects blank target_id', r.qqbotNoTargetId === 'qqbot_target_id_required', r.qqbotNoTargetId);
+  check('qqbot rejects unsafe target_id', r.qqbotBadTargetId === 'qqbot_target_id_invalid', r.qqbotBadTargetId);
 
   // A row can name a type this build does not know; that is reported, not ignored.
   // 数据行可能指定当前构建未知的类型；应报告而不是忽略。
@@ -765,6 +843,18 @@ console.log('\nslack, discord, webhook, serverchan\n');
   check('serverchan: sctp key puts the account id in the host',
     r.scModernUrl === 'https://1234.push.ft07.com/send/sctp1234tabcdef.send', r.scModernUrl);
   check('serverchan: a zero code is a success', r.scOk.ok === true, JSON.stringify(r.scOk));
+
+  check('qqbot: caches access_token across sends', r.qqTokenCallsAfterThreeSends === 1, r.qqTokenCallsAfterThreeSends);
+  check('qqbot: disables redirects on token and message requests', r.qqRedirectModes.every(m => m === 'manual' || m === 'error'), r.qqRedirectModes);
+  check('qqbot: refreshes cached token once on 401', r.qqRefreshRes.ok === true && r.qqRefreshedAuth === 'QQBot qq-refreshed-token', { res: r.qqRefreshRes, auth: r.qqRefreshedAuth });
+  check('qqbot: group endpoint and payload', r.qqGroupRes.ok === true && r.qqGroupReq.url === 'https://api.sgroup.qq.com/v2/groups/GROUP_ABC_123/messages' && JSON.parse(r.qqGroupReq.body).msg_type === 0, r.qqGroupReq);
+  check('qqbot: c2c endpoint and payload', r.qqC2cRes.ok === true && r.qqC2cReq.url === 'https://api.sgroup.qq.com/v2/users/USER_XYZ_456/messages' && JSON.parse(r.qqC2cReq.body).msg_type === 0, r.qqC2cReq);
+  check('qqbot: channel endpoint and payload', r.qqChanRes.ok === true && r.qqChanReq.url === 'https://api.sgroup.qq.com/channels/987654321/messages' && JSON.parse(r.qqChanReq.body).msg_type === undefined, r.qqChanReq);
+  check('qqbot: 2xx empty body fails as invalid response', r.qqEmpty200.ok === false && r.qqEmpty200.error === 'qqbot_invalid_response', r.qqEmpty200);
+  check('qqbot: 2xx JSON without id fails as invalid response', r.qqMissingId200.ok === false && r.qqMissingId200.error === 'qqbot_invalid_response', r.qqMissingId200);
+  check('qqbot: truncates group content to 2000 Unicode chars', r.qqLongGroupRes.ok === true && r.qqLongGroupLen === 2000, r.qqLongGroupLen);
+  check('qqbot: truncates channel content to 1000 Unicode chars', r.qqLongChanRes.ok === true && r.qqLongChanLen === 1000, r.qqLongChanLen);
+  check('qqbot: error scrubs access_token and client_secret', r.qqBad.ok === false && r.qqBad.error.includes('rate limited') && !r.qqBad.error.includes('qq-refreshed-token') && !r.qqBad.error.includes('qq-secret-val'), r.qqBad);
 }
 
 // --- routes -----------------------------------------------------------------
@@ -856,14 +946,14 @@ console.log('\nnotification outbound security\n');
     ['probe-user:probe-password@db.example:5432/check?password=probe-token#access_token=fragment-token', 'db.example:5432/check', 'tcp'],
     ['db.example:5432', 'db.example:5432', 'tcp'],
   ];
-  for (const type of ['telegram', 'feishu', 'slack', 'discord', 'webhook', 'apprise', 'serverchan']) {
+  for (const type of ['telegram', 'feishu', 'slack', 'discord', 'webhook', 'apprise', 'serverchan', 'qqbot']) {
     for (const [target, expected, monitorType] of targets) {
       const response = await postJson('/message-language', { type, language: 'en-US', event: { monitorTarget: target, monitorType, message: 'HTTP 503 at ' + target } });
       const result = await response.json();
-      const rawBody = result.sent[0]?.body ?? '';
+      const rawBody = result.sent[result.sent.length - 1]?.body ?? '';
       const payload = type === 'serverchan' ? null : JSON.parse(rawBody);
       const text = type === 'serverchan' ? new URLSearchParams(rawBody).get('desp')
-        : type === 'feishu' ? payload.content.text : type === 'discord' ? payload.content : type === 'apprise' ? payload.body : payload.text;
+        : type === 'feishu' ? payload.content.text : (type === 'discord' || type === 'qqbot') ? payload.content : type === 'apprise' ? payload.body : payload.text;
       check(type + ' sends a readable redacted target', result.result.ok === true && text.includes('Target: ' + expected) && text.includes('HTTP 503'), text);
       check(type + ' removes target credentials from all outbound fields', ['probe-user', 'probe-password', 'probe-token', 'fragment-token'].every(secret => !rawBody.includes(secret)), rawBody);
       if (type === 'webhook') check('webhook structured and rendered targets agree', payload.monitor.target === expected, payload.monitor);
@@ -889,7 +979,7 @@ console.log('\nnotification outbound security\n');
 console.log('\nnotification languages\n');
 {
   const codes = ['en-US', 'zh-CN', 'zh-TW', 'zh-HK', 'ja-JP', 'ko-KR', 'fr-FR', 'pt-BR', 'ru-RU'];
-  const types = ['telegram', 'feishu', 'slack', 'discord', 'webhook', 'apprise', 'serverchan'];
+  const types = ['telegram', 'feishu', 'slack', 'discord', 'webhook', 'apprise', 'serverchan', 'qqbot'];
   const name = 'a<b>&"c"{state}';
   const diagnostic = 'HTTP 503 {value} & <raw>';
   const catalogs = Object.fromEntries(codes.map(code => [code, JSON.parse(readFileSync('frontend/src/locales/admin/' + code + '.json', 'utf8')).notify.message]));
@@ -902,7 +992,7 @@ console.log('\nnotification languages\n');
     }
     const payload = JSON.parse(body);
     return {
-      text: type === 'feishu' ? payload.content.text : type === 'discord' ? payload.content : type === 'apprise' ? payload.body : payload.text,
+      text: type === 'feishu' ? payload.content.text : (type === 'discord' || type === 'qqbot') ? payload.content : type === 'apprise' ? payload.body : payload.text,
       title: payload.title,
       payload,
     };
@@ -912,7 +1002,7 @@ console.log('\nnotification languages\n');
     for (const type of types) {
       const response = await postJson('/message-language', { type, language, event: { monitorName: name, message: diagnostic } });
       const result = await response.json();
-      const body = content(type, result.sent[0].body);
+      const body = content(type, result.sent[result.sent.length - 1].body);
       check(language + ' ' + type + ' sends successfully', result.result.ok === true, result.result);
       check(language + ' ' + type + ' localizes fields and state', body.text.includes(copy.target.split('{value}')[0]) && body.text.includes(copy.down), body.text);
       check(language + ' ' + type + ' preserves raw values without interpreting placeholders', type === 'telegram'

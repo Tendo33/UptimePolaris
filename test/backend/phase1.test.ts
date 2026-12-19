@@ -70,18 +70,39 @@ console.log('PASS WS: single-frame UTF-8 bytes and queued total close with 1009'
 const originalFetch = globalThis.fetch;
 const event = { monitorName: 'test', monitorTarget: 'https://fixture.test', monitorType: 'http' as const, status: 0 as const, message: 'test', at: 1 };
 try {
-  for (const type of ['telegram', 'feishu', 'serverchan', 'slack', 'webhook', 'apprise', 'discord']) {
-    const config = { bot_token: 'fixture', chat_id: 'one', webhook_url: 'https://notify.test', url: 'https://notify.test', urls: 'mailto:fixture@test.test', sendkey: ['sctp', '12', 'tfixture'].join('') };
+  for (const type of ['telegram', 'feishu', 'serverchan', 'qqbot', 'slack', 'webhook', 'apprise', 'discord']) {
+    const config = {
+      bot_token: 'fixture',
+      chat_id: 'one',
+      webhook_url: 'https://notify.test',
+      url: 'https://notify.test',
+      urls: 'mailto:fixture@test.test',
+      sendkey: ['sctp', '12', 'tfixture'].join(''),
+      app_id: '102030405',
+      client_secret: 'qq-fixture-secret',
+      target_type: 'group',
+      target_id: 'GROUP_OPENID_1',
+    };
     const channel = { type, config } as NotificationChannel;
     const successWithoutBody = ['slack', 'webhook', 'apprise', 'discord'].includes(type);
     const stream = source(new Uint8Array(8192).fill(120));
-    globalThis.fetch = async () => new Response(stream.body, { status: successWithoutBody ? 200 : 500 });
+    globalThis.fetch = async (url) => {
+      if (type === 'qqbot' && String(url).includes('getAppAccessToken')) {
+        return Response.json({ access_token: 'qq-phase1-token', expires_in: '7200' });
+      }
+      return new Response(stream.body, { status: successWithoutBody ? 200 : 500 });
+    };
     const response = await sendToChannel(channel, event);
     assert.equal(response.ok, successWithoutBody);
     assert.equal(stream.cancelled(), true, type);
-    assert.ok(stream.pulls() <= 1, 'status-only responses must not be drained');
+    assert.ok(stream.pulls() <= (type === 'qqbot' ? MAX_NOTIFY_RESPONSE_BYTES / 8192 + 2 : 1), 'status-only responses must not be drained');
     const oversized = source(new Uint8Array(8192).fill(120));
-    globalThis.fetch = async () => new Response(oversized.body, { status: successWithoutBody ? 400 : 200 });
+    globalThis.fetch = async (url) => {
+      if (type === 'qqbot' && String(url).includes('getAppAccessToken')) {
+        return Response.json({ access_token: 'qq-phase1-token', expires_in: '7200' });
+      }
+      return new Response(oversized.body, { status: successWithoutBody ? 400 : 200 });
+    };
     const failure = await sendToChannel(channel, event);
     assert.equal(failure.ok, false);
     assert.match(failure.error!, /exceeds/);
@@ -89,4 +110,4 @@ try {
     assert.ok(oversized.pulls() <= MAX_NOTIFY_RESPONSE_BYTES / 8192 + 2);
   }
 } finally { globalThis.fetch = originalFetch; }
-console.log('PASS notify: all seven providers bound error/JSON bodies and release status-only bodies');
+console.log('PASS notify: all eight providers bound error/JSON bodies and release status-only bodies');

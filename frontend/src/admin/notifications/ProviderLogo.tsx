@@ -121,6 +121,22 @@ function SlackMark({ px }: { px: number }) {
   );
 }
 
+/** QQ Official Bot penguin silhouette in Tencent QQ blue. / QQ 官方机器人标志。 */
+function QQMark({ px }: { px: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={px} height={px} role="img" aria-label="QQ Bot">
+      <path
+        fill="#12B7F5"
+        d="M12 2C7.9 2 5.4 5 5.4 9.2c0 0.6 0.1 1.2 0.2 1.8c-0.9 1.2 -1.6 2.8 -1.6 4.1c0 0.9 0.4 1.3 1 0.9c0.5 -0.3 1 -0.9 1.4 -1.6c0.5 1.3 1.4 2.4 2.5 3.1c-0.7 0.4 -1.2 0.9 -1.2 1.4c0 0.7 1.2 1.1 2.7 1.1c1 0 1.8 -0.3 2.1 -0.7c0.2 0 0.5 0 0.7 0c0.3 0.4 1.1 0.7 2.1 0.7c1.5 0 2.7 -0.4 2.7 -1.1c0 -0.5 -0.5 -1 -1.2 -1.4c1.1 -0.7 2 -1.8 2.5 -3.1c0.4 0.7 0.9 1.3 1.4 1.6c0.6 0.4 1 0 1 -0.9c0 -1.3 -0.7 -2.9 -1.6 -4.1c0.1 -0.6 0.2 -1.2 0.2 -1.8C18.6 5 16.1 2 12 2Z"
+      />
+      <ellipse cx="9.8" cy="8.7" rx="1.1" ry="1.5" fill="#FFFFFF" />
+      <ellipse cx="14.2" cy="8.7" rx="1.1" ry="1.5" fill="#FFFFFF" />
+      <path fill="#FFB800" d="M9.6 11.4c0 -0.6 1.1 -1 2.4 -1s2.4 0.4 2.4 1c0 0.7 -1.1 1.4 -2.4 1.4s-2.4 -0.7 -2.4 -1.4Z" />
+      <path fill="#FFFFFF" d="M8.5 13.7c0.9 0.7 2.1 1.1 3.5 1.1s2.6 -0.4 3.5 -1.1c0.2 1.9 -0.9 3.6 -3.5 3.6s-3.7 -1.7 -3.5 -3.6Z" />
+    </svg>
+  );
+}
+
 /**
  * A notification channel's vendor, as its mark on the shared tile.
  *
@@ -147,6 +163,9 @@ export function ProviderLogo({ type, size = 'md', className }: { type: string; s
       break;
     case 'serverchan':
       mark = <SimpleMark icon={siWechat} px={px} />;
+      break;
+    case 'qqbot':
+      mark = <QQMark px={px} />;
       break;
     case 'apprise':
       mark = <Megaphone size={px} className="text-[#4F46E5]" strokeWidth={2} />;

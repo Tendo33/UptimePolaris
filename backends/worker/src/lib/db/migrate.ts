@@ -59,6 +59,7 @@ const EXPECTED_PG_MIGRATIONS = [
   '0048_d1_probe_query_and_index_opt.postgres.sql',
   '0049_d1_write_amplification_opt.postgres.sql',
   '0050_direct_results.postgres.sql',
+  '0051_qqbot_notification.postgres.sql',
 ] as const;
 
 export interface MigrateProbeResult {

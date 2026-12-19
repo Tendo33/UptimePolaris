@@ -15,7 +15,8 @@ export type NotificationType =
   | 'discord'
   | 'webhook'
   | 'apprise'
-  | 'serverchan';
+  | 'serverchan'
+  | 'qqbot';
 
 /** Runtime provider allow-list, checked for completeness against NotificationType below. / 运行时提供商白名单，下方与 NotificationType 比较以检查完整性。 */
 export const NOTIFICATION_TYPES = [
@@ -26,6 +27,7 @@ export const NOTIFICATION_TYPES = [
   'webhook',
   'apprise',
   'serverchan',
+  'qqbot',
 ] as const;
 
 /** Fail compilation when the runtime allow-list omits a NotificationType. / 运行时白名单遗漏 NotificationType 时使编译失败。 */
@@ -337,6 +339,16 @@ export function validateConfig(
     case 'serverchan':
       if (!config.sendkey?.trim()) return 'serverchan_key_required';
       return /^sctp\d+t[A-Za-z0-9_-]+$/.test(config.sendkey.trim()) ? null : 'serverchan_key_invalid';
+
+    case 'qqbot': {
+      if (!config.app_id?.trim()) return 'qqbot_app_id_required';
+      if (!config.client_secret?.trim()) return 'qqbot_client_secret_required';
+      const targetType = config.target_type?.trim() ?? '';
+      if (!['group', 'c2c', 'channel'].includes(targetType)) return 'qqbot_target_type_invalid';
+      const targetId = config.target_id?.trim() ?? '';
+      if (!targetId) return 'qqbot_target_id_required';
+      return /^[A-Za-z0-9_-]+$/.test(targetId) ? null : 'qqbot_target_id_invalid';
+    }
 
     case 'webhook':
       return requireHttpsUrl('url', 'webhook_url_invalid') === null

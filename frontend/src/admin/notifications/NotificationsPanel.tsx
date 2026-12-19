@@ -543,9 +543,14 @@ function ChannelForm({
   useEffect(() => {
     if (!open) return;
     setSaving(false);
+    const nextType = channel?.type ?? initialType ?? 'telegram';
+    const defaults: Record<string, string> = {};
+    for (const f of NOTIFICATION_META[nextType].fields) {
+      if (f.options?.length) defaults[f.key] = f.options[0].value;
+    }
     setName(channel?.name ?? '');
-    setType(channel?.type ?? initialType ?? 'telegram');
-    setConfig(channel?.config ?? {});
+    setType(nextType);
+    setConfig(channel ? { ...defaults, ...channel.config } : defaults);
     setLanguage(resolveNotificationLanguage(channel ? channel.config.language : locale));
     setGroupIds(channel ? scopeIds(channel) : []);
     setScope({ event_kinds: channel?.event_kinds ?? ['monitor_state', 'ai_state', 'agent_resource'], source_types: channel?.source_types ?? ['local'] });
@@ -621,8 +626,13 @@ function ChannelForm({
             // Provider is locked after creation; switching means a new channel. / 创建后锁定提供商；要换就新建渠道。
             description={channel ? undefined : t('notify.typeLocked')}
             onChange={(e) => {
-              setType(e.target.value as NotificationType);
-              setConfig({});
+              const nextType = e.target.value as NotificationType;
+              const defaults: Record<string, string> = {};
+              for (const f of NOTIFICATION_META[nextType].fields) {
+                if (f.options?.length) defaults[f.key] = f.options[0].value;
+              }
+              setType(nextType);
+              setConfig(defaults);
             }}
           >
             {(item) => <SelectItem key={item.type} textValue={item.label}>{item.label}</SelectItem>}
@@ -635,17 +645,34 @@ function ChannelForm({
           <p className="text-small text-default-500">{t(meta.hintKey)}</p>
 
           {meta.fields.map((f) => (
-            <Input
-              key={f.key}
-              variant="bordered"
-              isRequired={notificationFieldRequired(type, f.key, config)}
-              type={f.secret ? 'password' : 'text'}
-              label={t(f.labelKey)}
-              description={t(f.hintKey)}
-              value={config[f.key] ?? ''}
-              onValueChange={(v) => setConfig((c) => ({ ...c, [f.key]: v }))}
-              isDisabled={saving}
-            />
+            f.options ? (
+              <Select
+                key={f.key}
+                items={f.options.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
+                variant="bordered"
+                isRequired={notificationFieldRequired(type, f.key, config)}
+                label={t(f.labelKey)}
+                description={t(f.hintKey)}
+                selectedKeys={config[f.key] ? [config[f.key]] : []}
+                disallowEmptySelection
+                isDisabled={saving}
+                onChange={(e) => setConfig((c) => ({ ...c, [f.key]: e.target.value }))}
+              >
+                {(item) => <SelectItem key={item.value} textValue={item.label}>{item.label}</SelectItem>}
+              </Select>
+            ) : (
+              <Input
+                key={f.key}
+                variant="bordered"
+                isRequired={notificationFieldRequired(type, f.key, config)}
+                type={f.secret ? 'password' : 'text'}
+                label={t(f.labelKey)}
+                description={t(f.hintKey)}
+                value={config[f.key] ?? ''}
+                onValueChange={(v) => setConfig((c) => ({ ...c, [f.key]: v }))}
+                isDisabled={saving}
+              />
+            )
           ))}
 
           <Select
@@ -790,11 +817,13 @@ function ChannelRow({ c, stat, busy, groupName, toggleActive, test, onEdit, onDe
             <span className="truncate text-small font-semibold">{c.name}</span>
             <span className="shrink-0 text-[11px] text-default-400">{typeLabel(c.type, t)}</span>
           </p>
-          {/* Telegram 显示 chat_id；URL 仅缩略末段以便辨识。 / Show Telegram chat_id; abbreviate the last URL segment for identification. */}
+          {/* Telegram 显示 chat_id；QQ 机器人显示目标类型与 ID；URL 仅缩略末段以便辨识。 / Show Telegram chat_id, QQ Bot target, or abbreviate the last URL segment for identification. */}
           <p className="mt-0.5 truncate font-mono text-[11.5px] text-default-400">
             {c.type === 'telegram'
               ? (c.config.chat_id ?? '—')
-              : (c.config.webhook_url ?? c.config.url ?? '').replace(/\/[^/]+$/, '/…') || '—'}
+              : c.type === 'qqbot'
+                ? (c.config.target_id ? `${c.config.target_type ?? 'group'}:${c.config.target_id}` : '—')
+                : (c.config.webhook_url ?? c.config.url ?? '').replace(/\/[^/]+$/, '/…') || '—'}
           </p>
         </div>
         <Switch

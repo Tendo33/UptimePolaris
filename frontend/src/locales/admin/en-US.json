@@ -925,7 +925,12 @@
       "serverchan_key_required": "A SendKey is required",
       "unsupported_type": "That notification type is not supported",
       "group_not_found": "One of the selected groups no longer exists. Please choose again",
-      "notification_language_invalid": "Choose a supported message language."
+      "notification_language_invalid": "Choose a supported message language.",
+      "qqbot_app_id_required": "A QQ Bot AppID is required",
+      "qqbot_client_secret_required": "A QQ Bot AppSecret is required",
+      "qqbot_target_type_invalid": "Choose a valid QQ Bot destination type",
+      "qqbot_target_id_required": "A target OpenID or channel ID is required",
+      "qqbot_target_id_invalid": "Target ID may only contain letters, digits, underscores and hyphens"
     },
     "typeSlack": "Slack",
     "typeDiscord": "Discord",
@@ -1000,7 +1005,20 @@
       "syncAffected": "Affected items: {value}",
       "syncActionFailed": "Check the source connection and configuration.",
       "syncActionRecovered": "Source synchronization has resumed."
-    }
+    },
+    "typeQQBot": "QQ Official Bot",
+    "qqbotHint": "Pushes proactive alerts via the QQ Open Platform Official Bot API v2. Ensure your server IP is whitelisted, active-message permissions are enabled, and QQ rate limits are accounted for.",
+    "qqbotAppId": "AppID",
+    "qqbotAppIdHint": "The bot AppID from QQ Open Platform development settings",
+    "qqbotClientSecret": "AppSecret",
+    "qqbotClientSecretHint": "The bot ClientSecret from QQ Open Platform development settings",
+    "qqbotTargetType": "Destination type",
+    "qqbotTargetTypeHint": "Choose whether to deliver to a QQ group, direct message (C2C), or guild text channel",
+    "qqbotTargetGroup": "QQ Group (group_openid)",
+    "qqbotTargetC2c": "Direct Message (openid)",
+    "qqbotTargetChannel": "Guild Channel (channel_id)",
+    "qqbotTargetId": "Target ID",
+    "qqbotTargetIdHint": "Enter the group_openid, user openid, or guild channel_id"
   },
   "agents": {
     "editTitle": "Edit Agent",

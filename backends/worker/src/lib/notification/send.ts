@@ -42,7 +42,7 @@ function scrubNotificationText(text: string, config: Record<string, string>, tar
     }
   };
   for (const [key, raw] of Object.entries(config)) {
-    if (!['bot_token', 'secret', 'sendkey', 'key', 'url', 'webhook_url', 'urls'].includes(key)) continue;
+    if (!['bot_token', 'client_secret', 'secret', 'sendkey', 'key', 'url', 'webhook_url', 'urls'].includes(key)) continue;
     const value = raw.trim();
     add(value);
     if (key !== 'url' && key !== 'webhook_url' && key !== 'urls') continue;
@@ -72,16 +72,18 @@ function scrubNotificationText(text: string, config: Record<string, string>, tar
     /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/i.source,
     /\b\d{6,}:[A-Za-z0-9_-]{20,}\b/.source,
     /\bBearer\s+[^\s"']+/i.source,
-    /\b(?:bot_token|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]\s*["']?[^\s&,"'}]+/i.source,
+    /\bQQBot\s+[^\s"']+/i.source,
+    /\b(?:bot_token|client_secret|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]\s*["']?[^\s&,"'}]+/i.source,
     ...values.map((value) => {
       const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       return value.length <= 3 && /^\w+$/.test(value) ? `\\b${escaped}\\b` : escaped;
     }),
   ];
   text = text.replace(new RegExp(patterns.join('|'), 'gi'), (match) => {
-    const field = match.match(/^(bot_token|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]/i);
+    const field = match.match(/^(bot_token|client_secret|access_token|api_key|token|key|secret|password|sendkey)["']?\s*[:=]/i);
     if (field) return `${field[1]}=[redacted]`;
     if (/^Bearer\s/i.test(match)) return 'Bearer [redacted]';
+    if (/^QQBot\s/i.test(match)) return 'QQBot [redacted]';
     return '[redacted]';
   });
   if (target) return text;
@@ -140,6 +142,9 @@ export async function sendToChannel(
         break;
       case 'serverchan':
         result = await sendServerChan(channel, event, timeoutMs, budget);
+        break;
+      case 'qqbot':
+        result = await sendQQBot(channel, event, timeoutMs, budget);
         break;
       case 'webhook':
         result = await sendWebhook(channel, event, timeoutMs, budget);
@@ -419,6 +424,156 @@ async function sendServerChan(
     return { ok: false, error: describe(json.message, json.info) ?? `serverchan_code_${json.code}` };
   }
   return { ok: true };
+}
+
+/** QQ Official Bot API v2: exchange AppID/ClientSecret for an access token, then post to group, C2C, or guild channel. / QQ 官方机器人 API v2：使用 AppID/ClientSecret 获取访问令牌后向群聊、私聊或频道发消息。 */
+const QQBOT_MAX_CHARS_GROUP_C2C = 2000;
+const QQBOT_MAX_CHARS_CHANNEL = 1000;
+const QQBOT_TOKEN_SAFETY_MS = 60_000;
+
+const qqTokenCache = new Map<string, { token: string; expiresAt: number }>();
+const qqTokenInflight = new Map<string, Promise<{ token?: string; error?: string }>>();
+
+/** Reset in-memory QQ Bot token cache (used by tests). / 重置内存中的 QQ 机器人令牌缓存（供测试使用）。 */
+export function resetQQBotTokenCache(): void {
+  qqTokenCache.clear();
+  qqTokenInflight.clear();
+}
+
+function truncateUnicode(text: string, maxChars: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  return `${chars.slice(0, maxChars - 1).join('')}…`;
+}
+
+function parseExpiresInSeconds(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
+  return 0;
+}
+
+async function fetchQQBotToken(
+  appId: string,
+  clientSecret: string,
+  remainingMs: () => number,
+  budget?: ExternalRequestBudget,
+): Promise<{ token?: string; error?: string }> {
+  const cacheKey = `${appId}\0${clientSecret}`;
+  const cached = qqTokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { token: cached.token };
+  }
+  const existing = qqTokenInflight.get(cacheKey);
+  if (existing) return existing;
+
+  const pending = (async (): Promise<{ token?: string; error?: string }> => {
+    const tokenRes = await budgetedFetch('https://bots.qq.com/app/getAppAccessToken', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ appId, clientSecret }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(remainingMs()),
+    }, budget);
+
+    const tokenBody = await readJson(tokenRes);
+    if (!tokenRes.ok) {
+      return {
+        error: describe(tokenBody?.message, tokenBody?.code && `qqbot_code_${tokenBody.code}`) ?? `http_${tokenRes.status}`,
+      };
+    }
+    const accessToken = typeof tokenBody?.access_token === 'string' ? tokenBody.access_token.trim() : '';
+    if (!accessToken) {
+      return {
+        error: describe(tokenBody?.message, tokenBody?.code && `qqbot_code_${tokenBody.code}`) ?? 'qqbot_token_failed',
+      };
+    }
+    const expiresInSec = parseExpiresInSeconds(tokenBody?.expires_in);
+    const ttlMs = expiresInSec * 1000 - QQBOT_TOKEN_SAFETY_MS;
+    if (ttlMs > 0) {
+      qqTokenCache.set(cacheKey, { token: accessToken, expiresAt: Date.now() + ttlMs });
+    }
+    return { token: accessToken };
+  })();
+
+  qqTokenInflight.set(cacheKey, pending);
+  try {
+    return await pending;
+  } finally {
+    qqTokenInflight.delete(cacheKey);
+  }
+}
+
+async function sendQQBot(
+  channel: NotificationChannel,
+  event: NotifyEvent,
+  timeoutMs: number,
+  budget?: ExternalRequestBudget,
+): Promise<{ ok: boolean; error?: string }> {
+  const appId = channel.config.app_id?.trim() ?? '';
+  const clientSecret = channel.config.client_secret?.trim() ?? '';
+  const targetType = channel.config.target_type?.trim() ?? '';
+  const targetId = channel.config.target_id?.trim() ?? '';
+  if (!appId) return { ok: false, error: 'qqbot_app_id_required' };
+  if (!clientSecret) return { ok: false, error: 'qqbot_client_secret_required' };
+  if (!['group', 'c2c', 'channel'].includes(targetType)) return { ok: false, error: 'qqbot_target_type_invalid' };
+  if (!targetId) return { ok: false, error: 'qqbot_target_id_required' };
+  if (!/^[A-Za-z0-9_-]+$/.test(targetId)) return { ok: false, error: 'qqbot_target_id_invalid' };
+
+  const deadline = Date.now() + timeoutMs;
+  const remainingMs = () => Math.max(1, deadline - Date.now());
+  const cacheKey = `${appId}\0${clientSecret}`;
+
+  const maxChars = targetType === 'channel' ? QQBOT_MAX_CHARS_CHANNEL : QQBOT_MAX_CHARS_GROUP_C2C;
+  const content = truncateUnicode(buildMessage(event, channel.config.language), maxChars);
+  const encodedId = encodeURIComponent(targetId);
+  const endpoint = targetType === 'group'
+    ? `https://api.sgroup.qq.com/v2/groups/${encodedId}/messages`
+    : targetType === 'c2c'
+      ? `https://api.sgroup.qq.com/v2/users/${encodedId}/messages`
+      : `https://api.sgroup.qq.com/channels/${encodedId}/messages`;
+  const payload = targetType === 'channel'
+    ? { content }
+    : { content, msg_type: 0 };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const tokenResult = await fetchQQBotToken(appId, clientSecret, remainingMs, budget);
+    if (!tokenResult.token) {
+      return { ok: false, error: tokenResult.error ?? 'qqbot_token_failed' };
+    }
+    const accessToken = tokenResult.token;
+    const scrubToken = (msg: string) => (accessToken ? msg.split(accessToken).join('[redacted]') : msg);
+
+    const res = await budgetedFetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `QQBot ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+      redirect: 'error',
+      signal: AbortSignal.timeout(remainingMs()),
+    }, budget);
+
+    const body = await readJson(res);
+    if (res.status === 401 && attempt === 0) {
+      qqTokenCache.delete(cacheKey);
+      continue;
+    }
+    if (!res.ok) {
+      const detail = describe(body?.message, body?.code && `qqbot_code_${body.code}`) ?? `http_${res.status}`;
+      return { ok: false, error: scrubToken(detail) };
+    }
+    if (!body) return { ok: false, error: 'qqbot_invalid_response' };
+    if (typeof body.code === 'number' && body.code !== 0) {
+      const detail = describe(body.message) ?? `qqbot_code_${body.code}`;
+      return { ok: false, error: scrubToken(detail) };
+    }
+    if (typeof body.id !== 'string' || !body.id.trim()) {
+      return { ok: false, error: 'qqbot_invalid_response' };
+    }
+    return { ok: true };
+  }
+  return { ok: false, error: 'qqbot_token_failed' };
 }
 
 /** Generic webhook: structured JSON to any URL, 2xx is success; provider text surfaces on failure. / 通用 webhook：向任意 URL 发结构化 JSON，2xx 即成功；失败时显示提供商原文。 */

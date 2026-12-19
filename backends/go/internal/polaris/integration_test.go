@@ -620,6 +620,10 @@ func TestAllNotificationProviders(t *testing.T) {
 	received := []Object{}
 	fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(r.Host, "bots.qq.com") {
+			io.WriteString(w, `{"access_token":"qq-fixture-token","expires_in":"7200"}`)
+			return
+		}
 		mu.Lock()
 		received = append(received, Object{"host": r.Host, "path": r.URL.Path, "body": string(raw), "contentType": r.Header.Get("Content-Type")})
 		mu.Unlock()
@@ -628,6 +632,8 @@ func TestAllNotificationProviders(t *testing.T) {
 			io.WriteString(w, `{"ok":true}`)
 		case strings.Contains(r.Host, "feishu"), strings.Contains(r.Host, "ft07"):
 			io.WriteString(w, `{"code":0}`)
+		case strings.Contains(r.Host, "api.sgroup.qq.com"):
+			io.WriteString(w, `{"id":"qq-msg-1"}`)
 		case strings.Contains(r.Host, "discord"):
 			w.WriteHeader(204)
 		default:
@@ -644,7 +650,7 @@ func TestAllNotificationProviders(t *testing.T) {
 	}}
 	defer func() { http.DefaultTransport = oldTransport }()
 	for _, kind := range notificationTypes {
-		config := Object{"language": "zh-CN", "url": "https://webhook.example/notify", "webhook_url": "https://" + kind + ".example/notify", "bot_token": "123456:fixture-not-real", "chat_id": "1", "sendkey": "sctp123tfixture", "key": "stored-config", "urls": "tgram://fixture"}
+		config := Object{"language": "zh-CN", "url": "https://webhook.example/notify", "webhook_url": "https://" + kind + ".example/notify", "bot_token": "123456:fixture-not-real", "chat_id": "1", "sendkey": "sctp123tfixture", "key": "stored-config", "urls": "tgram://fixture", "app_id": "102030405", "client_secret": "qq-fixture-secret", "target_type": "group", "target_id": "GROUP_OPENID_1"}
 		code, channel := s.request(t, "POST", "/api/notifications", Object{"name": kind, "type": kind, "config": config, "group_ids": []string{}}, true)
 		expectStatus(t, code, 201, channel)
 		for _, language := range []string{"zh-CN", "en-US"} {
@@ -676,7 +682,7 @@ func TestAllNotificationProviders(t *testing.T) {
 				switch kind {
 				case "feishu":
 					text = str(object(payload["content"]), "text")
-				case "discord":
+				case "discord", "qqbot":
 					text = str(payload, "content")
 				case "apprise":
 					text = str(payload, "body")
