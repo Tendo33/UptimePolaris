@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/XingLingQAQ/uptime/backends/go/internal/githubmirror"
 )
 
 //go:embed agent-release-repository.json
@@ -32,11 +34,15 @@ var releaseRepository = func() string {
 	}
 	return v.Repository
 }()
-var releaseCache struct {
-	sync.Mutex
+type agentReleaseCacheEntry struct {
 	value     Object
 	until     time.Time
 	checkedAt time.Time
+}
+
+var releaseCache struct {
+	sync.Mutex
+	entries map[string]agentReleaseCacheEntry
 }
 
 // 合并刷新请求；等待者拿到锁后重新检查五分钟缓存。
@@ -45,23 +51,32 @@ var releaseFetchLock sync.Mutex
 var releaseRefreshRunning atomic.Bool
 
 func refreshAgentRelease() {
+	refreshAgentReleaseWithMirror("")
+}
+
+func refreshAgentReleaseWithMirror(mirror string) {
 	if !releaseRefreshRunning.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		defer releaseRefreshRunning.Store(false)
-		_, _ = latestAgentRelease()
+		_, _ = latestAgentReleaseWithMirror(mirror)
 	}()
 }
 
-var releaseClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+var releaseClient = &http.Client{Timeout: 10 * time.Second, Transport: githubmirror.NewSafeTransport(), CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 	return http.ErrUseLastResponse
 }}
 var releaseManifestPattern = regexp.MustCompile(`^(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))/manifest\.json$`)
+var releaseStableTagPattern = regexp.MustCompile(`^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$`)
 var agentVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 func agentReleaseURL(tag, file string) string {
-	return "https://github.com/" + releaseRepository + "/releases/download/" + tag + "/" + file
+	return agentReleaseURLWithMirror(tag, file, "")
+}
+
+func agentReleaseURLWithMirror(tag, file, mirror string) string {
+	return githubmirror.Rewrite("https://github.com/"+releaseRepository+"/releases/download/"+tag+"/"+file, mirror)
 }
 
 func agentReleaseFailureReason(err error) string {
@@ -74,28 +89,46 @@ func agentReleaseFailureReason(err error) string {
 }
 
 func requestAgentManifest() (Object, string, error) {
+	return requestAgentManifestWithMirror("")
+}
+
+func requestAgentManifestWithMirror(mirror string) (Object, string, error) {
+	normalizedMirror, ok := githubmirror.Normalize(mirror)
+	if !ok {
+		normalizedMirror = ""
+	}
 	latest := "https://github.com/" + releaseRepository + "/releases/latest/download/manifest.json"
 	base := "https://github.com/" + releaseRepository + "/releases/download/"
-	next, _ := url.Parse(latest)
+	next, _ := url.Parse(githubmirror.Rewrite(latest, normalizedMirror))
 	tag := ""
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for count := 0; count < 5; count++ {
-		if next.Scheme != "https" || next.User != nil || next.Port() != "" || next.Fragment != "" {
+		canonicalStr, _, valid := githubmirror.Unwrap(next.String(), normalizedMirror)
+		if !valid {
 			return nil, "", failure("invalid_release_redirect", 502)
 		}
-		if next.Hostname() == "github.com" {
-			if count != 0 || next.String() != latest {
-				match := releaseManifestPattern.FindStringSubmatch(strings.TrimPrefix(next.String(), base))
+		canonicalURL, err := url.Parse(canonicalStr)
+		if err != nil {
+			return nil, "", failure("invalid_release_redirect", 502)
+		}
+		if canonicalURL.Hostname() == "github.com" {
+			if count != 0 || canonicalStr != latest {
+				match := releaseManifestPattern.FindStringSubmatch(strings.TrimPrefix(canonicalStr, base))
 				if match == nil || tag != "" && tag != match[1] {
 					return nil, "", failure("invalid_release_redirect", 502)
 				}
 				tag = match[1]
 			}
-		} else if next.Hostname() != "release-assets.githubusercontent.com" || tag == "" {
+		} else if canonicalURL.Hostname() != "release-assets.githubusercontent.com" || (tag == "" && normalizedMirror == "") {
 			return nil, "", failure("invalid_release_redirect", 502)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, next.String(), nil)
+		targetStr := githubmirror.Rewrite(canonicalStr, normalizedMirror)
+		targetURL, err := url.Parse(targetStr)
+		if err != nil {
+			return nil, "", failure("invalid_release_redirect", 502)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetStr, nil)
 		if err != nil {
 			return nil, "", failure("invalid_release_redirect", 502)
 		}
@@ -114,7 +147,7 @@ func requestAgentManifest() (Object, string, error) {
 			if location == "" {
 				return nil, "", failure("invalid_release_redirect", 502)
 			}
-			next, err = next.Parse(location)
+			next, err = targetURL.Parse(location)
 			if err != nil {
 				return nil, "", failure("invalid_release_redirect", 502)
 			}
@@ -130,7 +163,7 @@ func requestAgentManifest() (Object, string, error) {
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
 			return nil, "", failure("github_unavailable", 502)
 		}
-		if tag == "" {
+		if tag == "" && normalizedMirror == "" {
 			return nil, "", failure("invalid_release_redirect", 502)
 		}
 		const limit = 65536
@@ -157,22 +190,41 @@ func requestAgentManifest() (Object, string, error) {
 }
 
 func latestAgentRelease() (Object, error) {
-	return readAgentRelease(false)
+	return readAgentReleaseWithMirror(false, "")
+}
+
+func latestAgentReleaseWithMirror(mirror string) (Object, error) {
+	return readAgentReleaseWithMirror(false, mirror)
 }
 
 func readAgentRelease(refresh bool) (Object, error) {
+	return readAgentReleaseWithMirror(refresh, "")
+}
+
+func readAgentReleaseWithMirror(refresh bool, mirror string) (Object, error) {
+	normalizedMirror, ok := githubmirror.Normalize(mirror)
+	if !ok {
+		normalizedMirror = ""
+	}
 	releaseFetchLock.Lock()
 	defer releaseFetchLock.Unlock()
 	releaseCache.Lock()
-	if time.Now().Before(releaseCache.until) && (!refresh || time.Since(releaseCache.checkedAt) < time.Minute) {
-		value := releaseCache.value
+	if entry, exists := releaseCache.entries[normalizedMirror]; exists && time.Now().Before(entry.until) && (!refresh || time.Since(entry.checkedAt) < time.Minute) {
+		value := entry.value
 		releaseCache.Unlock()
 		return value, nil
 	}
 	releaseCache.Unlock()
-	manifest, tag, err := requestAgentManifest()
+	manifest, tag, err := requestAgentManifestWithMirror(normalizedMirror)
 	if err != nil {
 		return nil, err
+	}
+	if tag == "" {
+		candidate := str(manifest, "tag")
+		if !releaseStableTagPattern.MatchString(candidate) {
+			return nil, failure("invalid_release_manifest", 502)
+		}
+		tag = candidate
 	}
 	version := strings.TrimPrefix(tag, "v")
 	if str(manifest, "tag") != tag || str(manifest, "version") != version || str(manifest, "repository") != releaseRepository || len(array(manifest["platforms"])) == 0 {
@@ -194,9 +246,15 @@ func readAgentRelease(refresh bool) (Object, error) {
 		seen[key] = true
 	}
 	releaseCache.Lock()
-	releaseCache.value = manifest
-	releaseCache.until = time.Now().Add(5 * time.Minute)
-	releaseCache.checkedAt = time.Now()
+	if releaseCache.entries == nil {
+		releaseCache.entries = map[string]agentReleaseCacheEntry{}
+	}
+	now := time.Now()
+	releaseCache.entries[normalizedMirror] = agentReleaseCacheEntry{
+		value:     manifest,
+		until:     now.Add(5 * time.Minute),
+		checkedAt: now,
+	}
 	releaseCache.Unlock()
 	return manifest, nil
 }
@@ -233,10 +291,18 @@ func agentVersionState(actual, latest string) string {
 }
 
 func cachedAgentManifest() Object {
+	return cachedAgentManifestWithMirror("")
+}
+
+func cachedAgentManifestWithMirror(mirror string) Object {
+	normalizedMirror, ok := githubmirror.Normalize(mirror)
+	if !ok {
+		normalizedMirror = ""
+	}
 	releaseCache.Lock()
 	defer releaseCache.Unlock()
-	if time.Now().Before(releaseCache.until) {
-		return releaseCache.value
+	if entry, exists := releaseCache.entries[normalizedMirror]; exists && time.Now().Before(entry.until) {
+		return entry.value
 	}
 	return nil
 }

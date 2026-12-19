@@ -735,6 +735,8 @@
     "syncMonitorIconsHint": "預設關閉。開啟後 Worker 會去各監控站點抓取圖示並經快取代理提供；抓不到的站點仍顯示預設圖示。",
     "showPublicAgentHardware": "公開顯示 Agent 網卡與掛載點詳情",
     "showPublicAgentHardwareHint": "預設關閉。開啟後，監控詳情頁（/monitor/:id）中的 Agent 檢視會顯示網卡名稱（如 tailscale0、docker0）與磁碟掛載路徑（不影響 /servers 機器頁）；僅建議私有或受存取控制保護的執行個體啟用。",
+    "githubMirror": "GitHub 鏡像/代理前綴",
+    "githubMirrorHint": "選填，留空表示直連官方 GitHub。僅支援 HTTPS 代理前綴（例如 https://gh-proxy.com），代理需支援在路徑後拼接完整原始 GitHub URL（如 /https://github.com/...）。僅套用於 Agent 安裝腳本與二進位檔、系統版本更新、主題商店與官方訂閱範本等 GitHub 出站請求。",
     "loadFailed": "無法載入設定，請重試。",
     "resetFailed": "無法還原此項的預設值，請重試。",
     "eventsLoadFailed": "無法載入狀態變更紀錄，請重試。",

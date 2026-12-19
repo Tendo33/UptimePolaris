@@ -735,6 +735,8 @@
     "syncMonitorIconsHint": "Off by default. When on, the Worker fetches the icon from every monitored site and serves it through a cached proxy. Sites without one keep the generic mark.",
     "showPublicAgentHardware": "Show Agent network interfaces and disk mounts publicly",
     "showPublicAgentHardwareHint": "Off by default. When on, public Agent monitor detail pages (/monitor/:id) display interface names (such as tailscale0 or docker0) and mount paths; does not affect the standalone server page (/servers). Enable only on private or access-controlled instances.",
+    "githubMirror": "GitHub Mirror / Proxy Prefix",
+    "githubMirrorHint": "Optional. Leave empty to connect to GitHub directly. Must be an HTTPS proxy prefix (for example https://gh-proxy.com) that forwards full GitHub URLs appended to its path (such as /https://github.com/...). Applies only to GitHub outbound requests (Agent install scripts and binaries, self-updates, theme store, and official subscription templates).",
     "loadFailed": "Could not load settings. Try again.",
     "resetFailed": "Could not reset this setting. Try again.",
     "eventsLoadFailed": "Could not load status changes. Try again.",

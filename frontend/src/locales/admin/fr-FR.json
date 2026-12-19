@@ -735,6 +735,8 @@
     "syncMonitorIconsHint": "Désactivé par défaut. Une fois activé, le Worker récupère l'icône de chaque site surveillé et la sert via un proxy mis en cache. Les sites sans icône gardent la marque générique.",
     "showPublicAgentHardware": "Afficher publiquement les interfaces réseau et points de montage des agents",
     "showPublicAgentHardwareHint": "Désactivé par défaut. Une fois activé, la vue Agent des pages de détail de moniteur (/monitor/:id) affiche les noms d’interfaces (tels que tailscale0 ou docker0) et les chemins de montage, sans affecter la page dédiée aux serveurs (/servers). À n’activer que sur des instances privées ou protégées par un contrôle d’accès.",
+    "githubMirror": "Préfixe miroir / proxy GitHub",
+    "githubMirrorHint": "Facultatif. Laissez vide pour vous connecter directement à GitHub. Doit être un préfixe proxy HTTPS (par exemple https://gh-proxy.com) capable de relayer l’URL GitHub complète ajoutée au chemin (comme /https://github.com/...). S’applique uniquement aux requêtes sortantes GitHub (scripts et binaires Agent, mises à jour, boutique de thèmes et modèles d’abonnement officiels).",
     "loadFailed": "Impossible de charger les paramètres. Réessayez.",
     "resetFailed": "Impossible de rétablir ce paramètre. Réessayez.",
     "eventsLoadFailed": "Impossible de charger les changements d’état. Réessayez.",

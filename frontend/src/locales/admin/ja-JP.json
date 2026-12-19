@@ -735,6 +735,8 @@
     "syncMonitorIconsHint": "既定ではオフです。オンにすると Worker が監視対象サイトからアイコンを取得し、キャッシュしたプロキシ経由で配信します。取得できないサイトは既定のアイコンのままです。",
     "showPublicAgentHardware": "公開ページで Agent の NIC とマウント情報を表示",
     "showPublicAgentHardwareHint": "既定ではオフです。オンにすると監視詳細ページ（/monitor/:id）の Agent 表示に NIC 名（tailscale0 や docker0 など）とマウントパスが表示されます（/servers ページには影響しません）。非公開またはアクセス制限されたインスタンスでのみ有効にしてください。",
+    "githubMirror": "GitHub ミラー / プロキシプレフィックス",
+    "githubMirrorHint": "任意。空欄の場合は公式 GitHub に直接接続します。HTTPS プロキシプレフィックス（例: https://gh-proxy.com）のみ対応し、パス末尾に元の GitHub URL（例: /https://github.com/...）を連結して転送できる必要があります。Agent のインストールスクリプト・バイナリ、本体更新、テーマストア、公式購読テンプレートなど GitHub 向け通信にのみ適用されます。",
     "loadFailed": "設定を読み込めませんでした。もう一度お試しください。",
     "resetFailed": "この設定を初期値に戻せませんでした。もう一度お試しください。",
     "eventsLoadFailed": "状態の変更履歴を読み込めませんでした。もう一度お試しください。",

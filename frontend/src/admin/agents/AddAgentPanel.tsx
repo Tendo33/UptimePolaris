@@ -24,6 +24,7 @@ import {
 } from '../../../../shared/agent-install';
 import { AgentCommandHelp } from './AgentCommandHelp';
 import { agentsApi, taxonomyApi } from './api';
+import { settingsApi } from '@/admin/settings/api';
 import { TaxonomyFields, useAgentTaxonomy } from './Taxonomy';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CONTENT_TRANSITION, FEEDBACK_TRANSITION } from '@/lib/motion';
@@ -196,9 +197,26 @@ export function AddAgentPanel({
     Number(reportInterval) > 1800 ||
     Number(sampleInterval) > Number(reportInterval);
 
+  const [mirrorState, setMirrorState] = useState<{ status: 'loading' | 'ready' | 'error'; value: string; error: string }>({ status: 'loading', value: '', error: '' });
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setMirrorState({ status: 'loading', value: '', error: '' });
+    settingsApi.listSettings().then((response) => {
+      if (!active) return;
+      const value = typeof response.values['site.githubMirror'] === 'string' ? response.values['site.githubMirror'] : '';
+      setMirrorState({ status: 'ready', value, error: '' });
+    }).catch((err) => {
+      if (!active) return;
+      setMirrorState({ status: 'error', value: '', error: apiErrorMessage(err) });
+    });
+    return () => { active = false; };
+  }, [open, apiErrorMessage]);
+
   const installModes = installModesForPlatform('linux');
   const installCommands = useMemo(() => {
-    if (!created || cadenceInvalid) return [];
+    if (!created || cadenceInvalid || mirrorState.status !== 'ready') return [];
     return ([
       { os: 'linux', label: 'Linux' },
       { os: 'windows', label: 'Windows' },
@@ -217,10 +235,11 @@ export function AddAgentPanel({
         ...filters,
         installDir,
         autoUpdate: autoUpdate && installMode !== 'docker' && installMode !== 'manual',
+        githubMirror: mirrorState.value,
       }, os);
       return [{ key: os, label, ...result }];
     });
-  }, [created, cadenceInvalid, installMode, endpoint, sampleInterval, reportInterval, filters, installDir, autoUpdate, registerCommand, privacyMinimal]);
+  }, [created, cadenceInvalid, mirrorState.status, mirrorState.value, installMode, endpoint, sampleInterval, reportInterval, filters, installDir, autoUpdate, registerCommand, privacyMinimal]);
 
   const pollRef = useRef<number | null>(null);
   const stopPolling = useCallback(() => {
@@ -796,6 +815,12 @@ export function AddAgentPanel({
                 {!detected ? <Button isIconOnly size="sm" variant="light" aria-label={t('refresh')} className="shrink-0 text-[var(--polaris-ink-3)]" isLoading={checking} isDisabled={checking} onPress={() => setPollAttempt((value) => value + 1)}><RefreshCw size={16} /></Button> : null}
               </div>
               {pollError && !detected ? <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-warning/[0.06] px-3 py-2 text-tiny text-warning-700"><span className="min-w-0 flex-1">{pollError}</span><Button size="sm" variant="light" isDisabled={checking} onPress={() => setPollAttempt((value) => value + 1)}>{ta('action.retry')}</Button></div> : null}
+
+              {mirrorState.status === 'error' ? (
+                <p role="alert" className="text-tiny text-danger">{mirrorState.error}</p>
+              ) : mirrorState.status === 'loading' ? (
+                <div className="flex items-center py-2"><Loader2 size={15} className="animate-spin text-default-400" /></div>
+              ) : null}
 
               {installCommands.length > 0 ? (
                 <div className="flex flex-col gap-3">

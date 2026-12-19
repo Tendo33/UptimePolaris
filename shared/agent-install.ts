@@ -1,4 +1,5 @@
 import source from './agent-release-repository.json';
+import { rewriteGitHubUrl } from './github-mirror';
 
 export type InstallMode = 'system' | 'user' | 'manual' | 'docker';
 export type InstallPlatform = 'linux' | 'darwin' | 'windows';
@@ -22,6 +23,7 @@ export interface InstallCommandOptions {
   serviceName?: string;
   autoUpdate?: boolean;
   privacyMinimal?: boolean;
+  githubMirror?: string;
 }
 
 export function shellQuote(value: string): string {
@@ -42,9 +44,9 @@ export function agentBinaryUrl(downloadBase: string, platformKey: string): strin
   return `${downloadBase}/polaris-agent-${platformKey}${extension}`;
 }
 
-export function agentInstallScriptUrl(platform: InstallPlatform | 'posix'): string {
+export function agentInstallScriptUrl(platform: InstallPlatform | 'posix', githubMirror?: string): string {
   const file = platform === 'windows' ? 'install.ps1' : 'install.sh';
-  return `https://raw.githubusercontent.com/${source.repository}/main/${file}`;
+  return rewriteGitHubUrl(`https://raw.githubusercontent.com/${source.repository}/main/${file}`, githubMirror);
 }
 
 /** 检查平台与安装模式后生成命令，失败时返回错误文本。 / Validate the platform and install mode, then generate a command or return an error. */
@@ -82,7 +84,7 @@ export function buildInstallCommand(options: InstallCommandOptions, platform: 'p
   const reinstall = options.operation === 'reinstall';
   const endpoint = new URL(options.endpoint);
   if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('installation requires an HTTP(S) site URL without credentials');
-  const scriptUrl = agentInstallScriptUrl(platform);
+  const scriptUrl = agentInstallScriptUrl(platform, options.githubMirror);
   const origin = endpoint.origin;
   const values: Array<[string, string]> = [
     ['endpoint', origin],

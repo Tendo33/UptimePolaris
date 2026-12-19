@@ -15,12 +15,14 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/XingLingQAQ/uptime/backends/go/internal/githubmirror"
 )
 
 func defaultSettings() Object {
 	return Object{
 		"metrics.enabled": false, "metrics.token": "",
-		"site.title": "Uptime Polaris", "site.description": "服务可用性监控", "site.icon": "/api/public/icon", "site.syncMonitorIcons": false, "site.showPublicAgentHardware": false,
+		"site.title": "Uptime Polaris", "site.description": "服务可用性监控", "site.icon": "/api/public/icon", "site.syncMonitorIcons": false, "site.showPublicAgentHardware": false, "site.githubMirror": "",
 		"monitor.defaultIntervalSec": 60, "monitor.defaultTimeoutMs": 10000, "monitor.defaultRetries": 3,
 		"retention.availabilityDays": 400, "retention.detailDays": 90, "retention.eventDays": 90,
 		"alerts.maintenanceWindows": []any{}, "alerts.maintenanceNote": "", "maintenance.enabled": false, "maintenance.scheduleEnabled": false, "maintenance.announcementTitle": "", "maintenance.announcementDescription": "", "maintenance.title": "", "maintenance.description": "",
@@ -34,9 +36,31 @@ func (a *App) settings(ctx context.Context) (Object, error) {
 		return nil, failure("database_unavailable", 503)
 	}
 	for k, v := range stored {
+		if k == "site.githubMirror" {
+			s, ok := v.(string)
+			if !ok {
+				continue
+			}
+			if normalized, valid := githubmirror.Normalize(s); valid {
+				out[k] = normalized
+			}
+			continue
+		}
 		out[k] = v
 	}
 	return out, nil
+}
+
+func (a *App) githubMirror(ctx context.Context) (string, error) {
+	s, err := a.settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	normalized, ok := githubmirror.Normalize(str(s, "site.githubMirror"))
+	if !ok {
+		return "", nil
+	}
+	return normalized, nil
 }
 
 var metricsTokenPattern = regexp.MustCompile(`^[\x21-\x7e]{16,256}$`)
@@ -45,6 +69,14 @@ func validSetting(key string, v any) bool {
 	if key == "metrics.token" {
 		value, ok := v.(string)
 		return ok && (value == "" || metricsTokenPattern.MatchString(value))
+	}
+	if key == "site.githubMirror" {
+		value, ok := v.(string)
+		if !ok {
+			return false
+		}
+		_, valid := githubmirror.Normalize(value)
+		return valid
 	}
 	defaults := defaultSettings()
 	def, ok := defaults[key]
@@ -374,6 +406,14 @@ func (a *App) settingsRoutes() {
 				s = Object{}
 			}
 			for k, v := range b {
+				if k == "site.githubMirror" {
+					if raw, ok := v.(string); ok {
+						if normalized, valid := githubmirror.Normalize(raw); valid {
+							s[k] = normalized
+							continue
+						}
+					}
+				}
 				s[k] = v
 			}
 			return t.put("config", "settings", s)
@@ -384,6 +424,9 @@ func (a *App) settingsRoutes() {
 		settings, e := a.settings(r.Context())
 		if e != nil {
 			return e
+		}
+		if _, touched := b["site.githubMirror"]; touched {
+			a.syncUpdaterMirror(r.Context(), str(settings, "site.githubMirror"))
 		}
 		respond(w, 200, Object{"ok": true, "values": settingsView(settings)})
 		return nil
@@ -407,6 +450,9 @@ func (a *App) settingsRoutes() {
 		})
 		if e != nil {
 			return e
+		}
+		if key == "site.githubMirror" {
+			a.syncUpdaterMirror(r.Context(), "")
 		}
 		respond(w, 200, Object{"ok": true, "value": v})
 		return nil

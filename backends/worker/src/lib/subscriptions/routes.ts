@@ -73,7 +73,8 @@ async function owner(c: Context<{ Bindings: Env }>): Promise<string> {
 }
 
 subscriptionRoutes.get('/api/admin/subscription-catalog', async c => {
-  const store = new SubscriptionStore(getDB(c.env)), catalog = await subscriptionCatalog(store);
+  const mirror = await readSetting(c.env, 'site.githubMirror');
+  const store = new SubscriptionStore(getDB(c.env)), catalog = await subscriptionCatalog(store, false, mirror);
   const subscriptions = await store.list();
   const installed = (await Promise.all(subscriptions.map(row => store.document<StoredSubscriptionConfig>('config', row.configId)))).filter(config => config !== null);
   const entries = catalog.entries.map(entry => ({ ...entry, installedCount: installed.filter(config => config.origin === 'official' && config.descriptor.id === entry.id).length }));
@@ -84,8 +85,9 @@ subscriptionRoutes.get('/api/admin/subscription-catalog', async c => {
   return c.json({ ...catalog, entries: [...entries, ...external, ...imported], repositories: repositories.map(repositoryView) });
 });
 subscriptionRoutes.post('/api/admin/subscription-catalog/refresh', async c => {
+  const mirror = await readSetting(c.env, 'site.githubMirror');
   const store = new SubscriptionStore(getDB(c.env));
-  const [catalog, repositories] = await Promise.all([subscriptionCatalog(store, true), subscriptionRepositories(store, true)]);
+  const [catalog, repositories] = await Promise.all([subscriptionCatalog(store, true, mirror), subscriptionRepositories(store, true)]);
   return c.json({ ...catalog, repositories: repositories.map(repositoryView) });
 });
 subscriptionRoutes.post('/api/admin/subscription-repositories', async c => {
@@ -105,14 +107,18 @@ subscriptionRoutes.delete('/api/admin/subscription-repositories/:id', async c =>
   await store.db.execute(store.sql("DELETE FROM subscription_documents WHERE kind='repository' AND id=?"), [id]);
   return c.json({ ok: true });
 });
-subscriptionRoutes.get('/api/admin/subscription-catalog/:templateId', async c => c.json(await catalogDescriptor(new SubscriptionStore(getDB(c.env)), c.req.param('templateId'))));
+subscriptionRoutes.get('/api/admin/subscription-catalog/:templateId', async c => {
+  const mirror = await readSetting(c.env, 'site.githubMirror');
+  return c.json(await catalogDescriptor(new SubscriptionStore(getDB(c.env)), c.req.param('templateId'), mirror));
+});
 
 subscriptionRoutes.post('/api/admin/subscription-configs/import', async c => {
   const body = object(await c.req.json());
   const store = new SubscriptionStore(getDB(c.env));
+  const mirror = await readSetting(c.env, 'site.githubMirror');
   const count = await store.db.queryOne<{ total: number }>("SELECT COUNT(*) AS total FROM subscription_documents WHERE kind='library'");
   if (Number(count?.total) >= 500) throw new SubscriptionError('subscription_limit_exceeded', 413);
-  const descriptor = body.url ? await cachedRemoteDescriptor(store, text(body.url, 2048)) : validateSubscriptionDescriptor(body.descriptor);
+  const descriptor = body.url ? await cachedRemoteDescriptor(store, text(body.url, 2048), false, mirror) : validateSubscriptionDescriptor(body.descriptor);
   const id = `local-${crypto.randomUUID()}`, sourceUrl = typeof body.url === 'string' ? subscriptionFileUrl(body.url) : null;
   await store.putDocument('library', id, { id, descriptor, sourceUrl, fetchedAt: now() });
   return c.json({ id, descriptor, sourceUrl, origin: 'local' });
@@ -125,8 +131,9 @@ subscriptionRoutes.delete('/api/admin/subscription-configs/:configId', async c =
 });
 subscriptionRoutes.post('/api/admin/subscription-configs/preview', async c => {
   const body = object(await c.req.json()), store = new SubscriptionStore(getDB(c.env));
-  const imported = body.templateId ? await catalogDescriptor(store, text(body.templateId, 128)) : { descriptor: validateSubscriptionDescriptor(body.descriptor), sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : null, origin: 'local' as const };
-  const preview = await createSubscriptionPreview(store, c.env, { ...imported, parameters: body.parameters ?? {} }, await owner(c), undefined, work => c.executionCtx.waitUntil(work));
+  const mirror = await readSetting(c.env, 'site.githubMirror');
+  const imported = body.templateId ? await catalogDescriptor(store, text(body.templateId, 128), mirror) : { descriptor: validateSubscriptionDescriptor(body.descriptor), sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : null, origin: 'local' as const };
+  const preview = await createSubscriptionPreview(store, c.env, { ...imported, parameters: body.parameters ?? {} }, await owner(c), subscriptionTransport(undefined, mirror), work => c.executionCtx.waitUntil(work));
   return c.json({ preview: previewView(preview), previewId: preview.id }, 202);
 });
 subscriptionRoutes.get('/api/admin/subscription-previews/:previewId', async c => {
@@ -160,9 +167,10 @@ subscriptionRoutes.get('/api/admin/subscriptions', async c => {
     if (row.sourceUrl && (!update || now() - update.checkedAt >= 86400)) due.push(row);
   }
   c.executionCtx.waitUntil((async () => {
+    const mirror = await readSetting(c.env, 'site.githubMirror');
     for (const row of due.slice(0, 2)) {
       const config = await store.document<StoredSubscriptionConfig>('config', row.configId);
-      if (config) await checkSubscriptionUpdate(store, config, row.id);
+      if (config) await checkSubscriptionUpdate(store, config, row.id, false, mirror);
     }
   })().catch(() => {}));
   return c.json({ ...result, summary });
@@ -298,7 +306,8 @@ subscriptionRoutes.patch('/api/admin/subscriptions/:id/items', async c => {
 });
 subscriptionRoutes.post('/api/admin/subscriptions/:id/sync', async c => {
   const subscription = await new SubscriptionStore(getDB(c.env)).get(c.req.param('id'));
-  const run = await runSubscription(c.env, subscription.id, true, undefined, undefined, work => c.executionCtx.waitUntil(work));
+  const mirror = await readSetting(c.env, 'site.githubMirror');
+  const run = await runSubscription(c.env, subscription.id, true, subscriptionTransport(undefined, mirror), undefined, work => c.executionCtx.waitUntil(work));
   return c.json({ runId: run.id, run }, 202);
 });
 subscriptionRoutes.get('/api/admin/subscriptions/:id/runs', async c => {
@@ -332,7 +341,8 @@ subscriptionRoutes.post('/api/admin/subscriptions/:id/config/check-update', asyn
   const store = new SubscriptionStore(getDB(c.env)), subscription = await store.get(c.req.param('id'));
   const config = await store.document<StoredSubscriptionConfig>('config', subscription.configId);
   if (!config?.sourceUrl) throw new SubscriptionError('subscription_update_source_missing');
-  const update = await checkSubscriptionUpdate(store, config, subscription.id, true);
+  const mirror = await readSetting(c.env, 'site.githubMirror');
+  const update = await checkSubscriptionUpdate(store, config, subscription.id, true, mirror);
   if (update.error) throw new SubscriptionError(update.error, 502);
   return c.json({ ...update, currentVersion: config.descriptor.version });
 });
@@ -349,13 +359,15 @@ subscriptionRoutes.post('/api/admin/subscriptions/:id/config/preview', async c =
   if (Object.keys(secrets).some(name => descriptor.inputs[name] && descriptor.inputs[name].type !== 'secret')) throw new SubscriptionError('subscription_secret_type_changed', 409);
   const inherited = Object.fromEntries(Object.entries({ ...(candidate?.parameters ?? config.parameters), ...secrets }).filter(([name]) => Object.hasOwn(descriptor.inputs, name)));
   const oldBindings = subscriptionCredentialBindings(config.descriptor, { ...config.parameters, ...secrets });
-  const parameters = await subscriptionPreviewParameters(descriptor, { ...inherited, ...object(body.parameters ?? {}) }, subscriptionTransport());
+  const mirror = await readSetting(c.env, 'site.githubMirror');
+  const transport = subscriptionTransport(undefined, mirror);
+  const parameters = await subscriptionPreviewParameters(descriptor, { ...inherited, ...object(body.parameters ?? {}) }, transport);
   const newBindings = subscriptionCredentialBindings(descriptor, parameters);
   if (Object.keys(secrets).some(name => descriptor.inputs[name] && JSON.stringify(oldBindings[name]) !== JSON.stringify(newBindings[name]) && !Object.hasOwn(object(body.parameters ?? {}), name))) throw new SubscriptionError('subscription_credentials_rebind_required', 409);
   const knownUpdate = await store.document<{ candidate?: SubscriptionDescriptor; sourceUrl?: string }>('config-update', config.id);
   const modified = JSON.stringify(descriptor) === JSON.stringify(knownUpdate?.candidate) ? false : JSON.stringify(descriptor) === JSON.stringify(config.descriptor) ? config.modified : true;
   const sourceUrl = body.rollback === true ? candidate?.sourceUrl : !modified ? knownUpdate?.sourceUrl ?? config.sourceUrl : config.sourceUrl;
-  const preview = await createSubscriptionPreview(store, c.env, { descriptor, parameters, sourceUrl, origin: config.origin, subscriptionId: subscription.id, revision: subscription.revision, modified }, await owner(c), undefined, work => c.executionCtx.waitUntil(work));
+  const preview = await createSubscriptionPreview(store, c.env, { descriptor, parameters, sourceUrl, origin: config.origin, subscriptionId: subscription.id, revision: subscription.revision, modified }, await owner(c), transport, work => c.executionCtx.waitUntil(work));
   return c.json({ preview: previewView(preview), previewId: preview.id }, 202);
 });
 subscriptionRoutes.put('/api/admin/subscriptions/:id/config', async c => {

@@ -225,12 +225,24 @@ func subscriptionFileURL(address string) (string, error) {
 	return target.String(), nil
 }
 
+func mirroredCacheKey(base, mirror string) string {
+	if mirror == "" {
+		return base
+	}
+	return base + "\nmirror=" + mirror
+}
+
 func (a *App) cachedSubscriptionDescriptor(ctx context.Context, address string, force bool) (Object, error) {
 	key, err := subscriptionFileURL(address)
 	if err != nil {
 		return nil, err
 	}
-	cached, err := a.store.get(ctx, "subscription_remote_file", key)
+	mirror, err := a.githubMirror(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cacheKey := mirroredCacheKey(key, mirror)
+	cached, err := a.store.get(ctx, "subscription_remote_file", cacheKey)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +276,7 @@ func (a *App) cachedSubscriptionDescriptor(ctx context.Context, address string, 
 	if err := validateSubscriptionDescriptor(descriptor); err != nil {
 		return nil, err
 	}
-	if err = a.store.put(ctx, "subscription_remote_file", key, Object{"descriptor": descriptor, "checkedAt": now, "expiresAt": now + 7*86400, "etag": result["etag"], "modified": result["modified"]}); err != nil {
+	if err = a.store.put(ctx, "subscription_remote_file", cacheKey, Object{"descriptor": descriptor, "checkedAt": now, "expiresAt": now + 7*86400, "etag": result["etag"], "modified": result["modified"]}); err != nil {
 		return nil, err
 	}
 	return descriptor, nil
@@ -273,7 +285,12 @@ func (a *App) cachedSubscriptionDescriptor(ctx context.Context, address string, 
 func (a *App) subscriptionCatalog(ctx context.Context, refresh bool) (Object, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cached, err := a.store.get(ctx, "subscription_catalog", "official")
+	mirror, err := a.githubMirror(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cacheKey := mirroredCacheKey("official", mirror)
+	cached, err := a.store.get(ctx, "subscription_catalog", cacheKey)
 	if err != nil {
 		return nil, err
 	}
@@ -293,8 +310,8 @@ func (a *App) subscriptionCatalog(ctx context.Context, refresh bool) (Object, er
 		entries, parseErr := parseSubscriptionCatalog(object(result["value"]))
 		valid := parseErr == nil
 		if valid {
-			cached = Object{"id": "official", "entries": entries, "fetchedAt": now, "stale": false, "error": nil}
-			if err := a.store.put(ctx, "subscription_catalog", "official", cached); err != nil {
+			cached = Object{"id": cacheKey, "entries": entries, "fetchedAt": now, "stale": false, "error": nil}
+			if err := a.store.put(ctx, "subscription_catalog", cacheKey, cached); err != nil {
 				return nil, err
 			}
 			return cached, nil
@@ -362,7 +379,11 @@ func (a *App) subscriptionTemplate(ctx context.Context, id string) (Object, stri
 		if id == "uptime-kuma" && entry["version"] == subscriptionTemplates[0]["version"] {
 			return clone(subscriptionTemplates[0]), address, nil
 		}
-		cacheID := id + ":" + str(entry, "version")
+		mirror, err := a.githubMirror(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		cacheID := mirroredCacheKey(id+":"+str(entry, "version"), mirror)
 		cached, err := a.store.get(ctx, "subscription_template", cacheID)
 		if err != nil {
 			return nil, "", err
@@ -386,7 +407,12 @@ func (a *App) subscriptionTemplate(ctx context.Context, id string) (Object, stri
 }
 
 func (a *App) checkSubscriptionUpdate(ctx context.Context, config Object, subscriptionID string, force bool) (Object, error) {
-	cached, err := a.store.get(ctx, "subscription_update", str(config, "id"))
+	mirror, err := a.githubMirror(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cacheKey := mirroredCacheKey(str(config, "id"), mirror)
+	cached, err := a.store.get(ctx, "subscription_update", cacheKey)
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +465,7 @@ func (a *App) checkSubscriptionUpdate(ctx context.Context, config Object, subscr
 		update["version"], update["changed"], update["conflict"], update["candidate"] = candidate["version"], changed, changed && candidate["version"] == object(config["descriptor"])["version"], candidate
 		update["sourceUrl"] = sourceURL
 	}
-	if err := a.store.put(ctx, "subscription_update", str(config, "id"), update); err != nil {
+	if err := a.store.put(ctx, "subscription_update", cacheKey, update); err != nil {
 		return nil, err
 	}
 	return update, nil

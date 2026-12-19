@@ -14,7 +14,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/XingLingQAQ/uptime/backends/go/internal/githubmirror"
 )
 
 var Version = "dev"
@@ -64,25 +67,63 @@ type Releases struct {
 	Repository string
 	API        string
 	Downloads  string
+	mu         sync.RWMutex
+	Mirror     string
 }
 
-func officialClient() *http.Client {
-	return &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+func (r *Releases) SetMirror(mirror string) error {
+	normalized, ok := githubmirror.Normalize(mirror)
+	if !ok {
+		return errors.New("invalid_request")
+	}
+	r.mu.Lock()
+	r.Mirror = normalized
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *Releases) GetMirror() string {
+	r.mu.RLock()
+	mirror := r.Mirror
+	r.mu.RUnlock()
+	normalized, ok := githubmirror.Normalize(mirror)
+	if !ok {
+		return ""
+	}
+	return normalized
+}
+
+func (r *Releases) rewriteURL(address string) string {
+	return githubmirror.Rewrite(address, r.GetMirror())
+}
+
+func officialClient(mirrorFn func() string) *http.Client {
+	return &http.Client{Timeout: 5 * time.Minute, Transport: githubmirror.NewSafeTransport(), CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > 5 || req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Port() != "" {
 			return errors.New("release_redirect_invalid")
 		}
-		switch req.URL.Hostname() {
-		case "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
-			return nil
+		mirror := ""
+		if mirrorFn != nil {
+			mirror = mirrorFn()
+		}
+		if canonical, _, ok := githubmirror.Unwrap(req.URL.String(), mirror); ok {
+			if parsed, err := url.Parse(canonical); err == nil {
+				switch parsed.Hostname() {
+				case "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
+					return nil
+				}
+			}
 		}
 		return errors.New("release_redirect_invalid")
 	}}
 }
 func OfficialReleases() *Releases {
-	return &Releases{Client: officialClient(), Repository: Repository, API: "https://api.github.com", Downloads: "https://github.com"}
+	r := &Releases{Repository: Repository, API: "https://api.github.com", Downloads: "https://github.com"}
+	r.Client = officialClient(r.GetMirror)
+	return r
 }
 func (r *Releases) get(ctx context.Context, address string, limit int64) ([]byte, error) {
-	req, e := http.NewRequestWithContext(ctx, "GET", address, nil)
+	req, e := http.NewRequestWithContext(ctx, "GET", r.rewriteURL(address), nil)
 	if e != nil {
 		return nil, e
 	}
@@ -153,7 +194,7 @@ func (r *Releases) Download(ctx context.Context, release Release, osName, arch, 
 	if expected == "" {
 		return errors.New("update_checksum_invalid")
 	}
-	req, e := http.NewRequestWithContext(ctx, "GET", base+url.PathEscape(name), nil)
+	req, e := http.NewRequestWithContext(ctx, "GET", r.rewriteURL(base+url.PathEscape(name)), nil)
 	if e != nil {
 		return e
 	}

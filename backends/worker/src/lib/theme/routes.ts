@@ -8,6 +8,7 @@ import { resolvePage } from '../presentation/store';
 import { loadPublicMonitors } from '../monitor/store';
 import { invalidatePublicCache } from '../public/cache';
 import { checkThemeUpdate, installFromUpload, installFromUrl, MAX_INSTALL_REQUEST_BYTES, readBoundedStream } from './install';
+import { readSetting } from '../settings/store';
 import { parseManifest } from './manifest';
 import { getTheme, listThemes, pageTheme, removeTheme } from './registry';
 import { themeVersionEntryAvailable } from './storage';
@@ -96,7 +97,8 @@ themeRoutes.get('/api/themes/:short/update-check', async c => {
   const db = getDB(c.env);
   const versions = await db.query<{ digest: string; manifest_json: string }>(themeSQL[db.type].versionsById, [theme.id]);
   const current = versions.find(item => { try { const parsed = parseManifest(JSON.parse(item.manifest_json)); return parsed.ok && parsed.manifest.version === theme.version; } catch { return false; } });
-  const result = await checkThemeUpdate(theme.source_url, theme.version, current?.digest ?? null, theme.id);
+  const mirror = await readSetting(c.env, 'site.githubMirror');
+  const result = await checkThemeUpdate(theme.source_url, theme.version, current?.digest ?? null, theme.id, mirror);
   if ('ok' in result) return c.json({ error: result.error, message: result.message }, 502);
   return c.json(result, 200, { 'cache-control': 'no-store' });
 });

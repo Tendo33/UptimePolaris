@@ -556,7 +556,11 @@ func (a *App) enqueueCommand(ctx context.Context, id, action string) (string, er
 		return "", failure("agent_offline", 409)
 	}
 	if action == "upgrade" {
-		release, err := latestAgentRelease()
+		mirror, err := a.githubMirror(ctx)
+		if err != nil {
+			return "", err
+		}
+		release, err := latestAgentReleaseWithMirror(mirror)
 		if err != nil {
 			return "", failure("agent_update_unavailable", 502)
 		}

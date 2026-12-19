@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/XingLingQAQ/uptime/backends/go/internal/githubmirror"
 )
 
 type subscriptionFetchError struct {
@@ -215,6 +217,10 @@ func (a *App) subFetchJSON(ctx context.Context, target *url.URL, method string, 
 	if client == nil {
 		return nil, subscriptionError("fetch_failed")
 	}
+	mirror, err := a.githubMirror(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for redirect := 0; redirect <= 3; redirect++ {
 		if _, err := subscriptionURL(target.String()); err != nil {
 			return nil, err
@@ -227,7 +233,15 @@ func (a *App) subFetchJSON(ctx context.Context, target *url.URL, method string, 
 		if body != nil {
 			reader = bytes.NewReader([]byte(encode(body)))
 		}
-		request, err := http.NewRequestWithContext(ctx, method, target.String(), reader)
+		useMirror := mirror != "" && githubmirror.IsTarget(target)
+		requestURL := target.String()
+		if useMirror {
+			requestURL = githubmirror.Rewrite(requestURL, mirror)
+			if _, err := subscriptionURL(requestURL); err != nil {
+				return nil, err
+			}
+		}
+		request, err := http.NewRequestWithContext(ctx, method, requestURL, reader)
 		if err != nil {
 			return nil, subscriptionError("fetch_failed")
 		}
@@ -238,9 +252,19 @@ func (a *App) subFetchJSON(ctx context.Context, target *url.URL, method string, 
 		}
 		if contains([]string{"301", "302", "303", "307", "308"}, strconv.Itoa(response.StatusCode)) {
 			response.Body.Close()
-			next, err := target.Parse(response.Header.Get("Location"))
+			next, err := request.URL.Parse(response.Header.Get("Location"))
 			if err != nil || redirect == 3 {
 				return nil, subscriptionError("redirect_invalid")
+			}
+			if useMirror {
+				canonical, _, ok := githubmirror.Unwrap(next.String(), mirror)
+				if !ok {
+					return nil, subscriptionError("redirect_invalid")
+				}
+				next, err = url.Parse(canonical)
+				if err != nil {
+					return nil, subscriptionError("redirect_invalid")
+				}
 			}
 			if next.Host != target.Host {
 				if body != nil {

@@ -11,6 +11,7 @@ import { prepareNotificationOutbox } from '../notification/dispatch';
 import type { NotifyEvent } from '../notification/message';
 import { loadPresentation } from '../presentation/store';
 import { alertsSuppressed } from '../settings/maintenance';
+import { readSetting } from '../settings/store';
 import { subscriptionTransport, type StoredSubscriptionConfig } from './config';
 import { decryptSubscriptionSecrets } from './credentials';
 import { SubscriptionStore, hasEnabledSubscriptions, invalidateEnabledSubscriptions } from './store';
@@ -38,7 +39,8 @@ export function newSubscriptionItem(source: SubscriptionSourceItem, subscription
 
 const numericStatus = (status: string): 0 | 1 | 2 => status === 'up' ? 1 : status === 'down' ? 0 : 2;
 
-export async function runSubscription(env: Env, id: string, force = false, transport: SubscriptionTransport = subscriptionTransport(), expectedVersion?: string, defer?: (work: Promise<unknown>) => void): Promise<SubscriptionRun> {
+export async function runSubscription(env: Env, id: string, force = false, transport?: SubscriptionTransport, expectedVersion?: string, defer?: (work: Promise<unknown>) => void): Promise<SubscriptionRun> {
+  const activeTransport = transport ?? subscriptionTransport(undefined, await readSetting(env, 'site.githubMirror'));
   const store = new SubscriptionStore(getDB(env));
   let subscription = await store.get(id);
   const now = Math.floor(Date.now() / 1000), token = crypto.randomUUID();
@@ -65,7 +67,7 @@ export async function runSubscription(env: Env, id: string, force = false, trans
     if (!parsed || !checkpoint) {
       const secrets = await decryptSubscriptionSecrets(config.ciphertext, config.id, env.ADMIN_TOKEN);
       const cache = await readResponseCache(store, subscription, env.ADMIN_TOKEN);
-      const fetched = await fetchSubscriptionResponses(config.descriptor, { ...config.parameters, ...secrets }, transport, now, cache, force);
+      const fetched = await fetchSubscriptionResponses(config.descriptor, { ...config.parameters, ...secrets }, activeTransport, now, cache, force);
       failures = fetched.failures;
       run.requests = fetched.requests; run.phase = 'parsing';
       await store.putDocument('run', token, run, id, now + 7 * 86400);
@@ -208,9 +210,11 @@ export async function runDueSubscriptions(env: Env, budget: ExternalRequestBudge
   await cleanupDueSubscriptionDocuments(env);
   if (!await hasEnabledSubscriptions(env)) return;
   const rows = await store.db.query<{ id: string }>(store.sql('SELECT id FROM subscriptions WHERE enabled=1 AND next_due<=? AND lease_until<=? ORDER BY next_due LIMIT 4'), [now, now]);
+  if (!rows.length) return;
+  const mirror = await readSetting(env, 'site.githubMirror');
   for (const row of rows) {
     if (budget.remaining < 2) break;
-    try { await runSubscription(env, row.id, false, subscriptionTransport(budget)); }
+    try { await runSubscription(env, row.id, false, subscriptionTransport(budget, mirror)); }
     catch (error) { console.warn(JSON.stringify({ event: 'subscription_deferred', code: error instanceof SubscriptionError ? error.code : 'subscription_storage_unavailable' })); }
   }
 }

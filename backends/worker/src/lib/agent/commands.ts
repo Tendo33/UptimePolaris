@@ -5,6 +5,7 @@ import { randomToken } from '../auth/service';
 import { getDB } from '../db/factory';
 import { commandsSQL } from '../db/sql/commands';
 import { readAll } from '../settings/store';
+import { readSetting } from '../settings/store';
 import { latestAgentRelease } from './release';
 import { agentVersionState } from '../../../../../shared/agent-version';
 
@@ -91,7 +92,8 @@ export async function enqueueCommand(
   if (online !== true) return { ok: false, error: 'agent_offline' };
 
   if (action === 'upgrade') {
-    const release = await latestAgentRelease().catch(() => null);
+    const mirror = await readSetting(env, 'site.githubMirror');
+    const release = await latestAgentRelease(false, mirror).catch(() => null);
     const state = agentVersionState(agent.version, release?.version ?? null);
     if (state === 'unknown' || state === 'not_reported') return { ok: false, error: 'agent_update_unavailable' };
     if (state !== 'behind') return { ok: false, error: 'agent_up_to_date' };

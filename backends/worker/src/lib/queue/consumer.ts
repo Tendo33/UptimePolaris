@@ -12,6 +12,7 @@ import { runAiTick } from '../ai/runtime';
 import { SubscriptionStore } from '../subscriptions/store';
 import { runSubscription } from '../subscriptions/runtime';
 import { subscriptionTransport } from '../subscriptions/config';
+import { readSetting } from '../settings/store';
 import { AiStore, aiStorageError } from '../ai/store';
 import { retryPending } from '../notification/dispatch';
 import { invalidateQueueCache, loadQueue, queueWrite } from './control';
@@ -140,10 +141,14 @@ export async function consumeCheckQueue(batch: MessageBatch<unknown>, env: Env, 
                 beforeCheck: model => Date.now() + model.timeoutMs + 5000 <= deadline,
               });
             }
-            for (const task of selected.filter(task => task.kind === 'subscription')) {
-              if (Date.now() + 35000 > deadline || budget.remaining < 2) break;
-              await runSubscription(scoped, task.id, false, subscriptionTransport(budget), task.version);
-              completed.add(task.token);
+            const subscriptionTasks = selected.filter(task => task.kind === 'subscription');
+            if (subscriptionTasks.length) {
+              const mirror = await readSetting(scoped, 'site.githubMirror');
+              for (const task of subscriptionTasks) {
+                if (Date.now() + 35000 > deadline || budget.remaining < 2) break;
+                await runSubscription(scoped, task.id, false, subscriptionTransport(budget, mirror), task.version);
+                completed.add(task.token);
+              }
             }
             pending.message.tasks = pending.message.tasks.filter(task => !completed.has(task.token));
             if (!pending.message.tasks.length)

@@ -1,4 +1,6 @@
 import source from '../../../../../shared/agent-release-repository.json';
+import { normalizeGitHubMirror, rewriteGitHubUrl, unwrapGitHubMirrorUrl } from '../../../../../shared/github-mirror';
+import { validateSubscriptionDestination } from '../subscriptions/egress';
 
 export const AGENT_RELEASE_REPOSITORY = source.repository;
 export const PROBE_PLATFORMS: Record<string, string> = {
@@ -7,8 +9,10 @@ export const PROBE_PLATFORMS: Record<string, string> = {
 };
 export interface AgentPlatform { key: string; file: string; size: number; sha256: string; version: string }
 export interface AgentManifest { repository: string; tag: string; version: string; platforms: AgentPlatform[] }
-let cached: { value: AgentManifest; until: number; checkedAt: number } | undefined;
-let pending: Promise<AgentManifest> | undefined;
+const cachedByMirror = new Map<string, { value: AgentManifest; until: number; checkedAt: number }>();
+const pendingByMirror = new Map<string, Promise<AgentManifest>>();
+
+const stableTagPattern = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 export function agentReleaseFailureReason(error: unknown): string {
   if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) return 'github_timeout';
@@ -21,33 +25,44 @@ const latestManifest = `https://github.com/${AGENT_RELEASE_REPOSITORY}/releases/
 
 // 每次跳转都检查目标；流式计数不依赖 Content-Length 是否存在或准确。
 // Check each redirect target; count streamed bytes independently of Content-Length.
-async function requestManifest(): Promise<{ value: unknown; tag: string }> {
-  let next = new URL(latestManifest);
+async function requestManifest(mirror: string): Promise<{ value: unknown; tag: string | null }> {
+  let next = new URL(rewriteGitHubUrl(latestManifest, mirror));
   let response: Response | undefined;
-  let tag: string | undefined;
+  let tag: string | null = null;
   const signal = AbortSignal.timeout(10000);
   for (let count = 0; count < 5; count++) {
-    if (next.protocol !== 'https:' || next.port || next.username || next.password || next.hash) throw new Error('invalid_release_redirect');
-    if (next.hostname === 'github.com') {
-      if (count !== 0 || next.href !== latestManifest) {
-        const path = next.href.startsWith(releaseBase) ? next.href.slice(releaseBase.length) : '';
+    const unwrapped = unwrapGitHubMirrorUrl(next.href, mirror);
+    if (!unwrapped) throw new Error('invalid_release_redirect');
+    const canonical = new URL(unwrapped.canonical);
+    if (canonical.hostname === 'github.com') {
+      if (count !== 0 || canonical.href !== latestManifest) {
+        const path = canonical.href.startsWith(releaseBase) ? canonical.href.slice(releaseBase.length) : '';
         const match = /^(v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\/manifest\.json$/.exec(path);
         if (!match || (tag && tag !== match[1])) throw new Error('invalid_release_redirect');
         tag = match[1];
       }
-    } else if (next.hostname !== 'release-assets.githubusercontent.com' || !tag) {
+    } else if (canonical.hostname !== 'release-assets.githubusercontent.com' || (!tag && !mirror)) {
       throw new Error('invalid_release_redirect');
     }
-    response = await fetch(next.toString(), { headers: { 'User-Agent': 'Uptime-Polaris', Accept: 'application/json' }, signal, redirect: 'manual' });
+    const targetUrl = rewriteGitHubUrl(canonical.href, mirror);
+    if (mirror) {
+      try {
+        await validateSubscriptionDestination(new URL(targetUrl));
+      } catch {
+        throw new Error('invalid_release_redirect');
+      }
+    }
+    response = await fetch(targetUrl, { headers: { 'User-Agent': 'Uptime-Polaris', Accept: 'application/json' }, signal, redirect: 'manual' });
     if (response.status < 300 || response.status >= 400) break;
     const location = response.headers.get('location');
     if (!location) throw new Error('invalid_release_redirect');
-    next = new URL(location, next);
+    await response.body?.cancel();
+    try { next = new URL(location, targetUrl); } catch { throw new Error('invalid_release_redirect'); }
     response = undefined;
   }
   if (!response) throw new Error('invalid_release_redirect');
   if (!response.ok) throw new Error(response.status === 403 || response.status === 429 ? 'github_rate_limited' : response.status === 404 ? 'release_not_found' : 'github_unavailable');
-  if (!tag) throw new Error('invalid_release_redirect');
+  if (!tag && !mirror) throw new Error('invalid_release_redirect');
   const limit = 65536;
   if (Number(response.headers.get('content-length')) > limit) throw new Error('release_response_too_large');
   if (!response.body) throw new Error('empty_release_response');
@@ -70,9 +85,11 @@ async function requestManifest(): Promise<{ value: unknown; tag: string }> {
   catch { throw new Error('invalid_release_manifest'); }
 }
 
-async function load(): Promise<AgentManifest> {
-  const { value, tag } = await requestManifest();
+async function load(mirror: string): Promise<AgentManifest> {
+  const { value, tag: redirectTag } = await requestManifest(mirror);
   const manifest = value as AgentManifest;
+  const tag = redirectTag ?? (typeof manifest?.tag === 'string' && stableTagPattern.test(manifest.tag) ? manifest.tag : '');
+  if (!tag) throw new Error('invalid_release_manifest');
   const version = tag.slice(1);
   if (!manifest || manifest.repository !== AGENT_RELEASE_REPOSITORY || manifest.tag !== tag || manifest.version !== version || !Array.isArray(manifest.platforms) || !manifest.platforms.length) throw new Error('invalid_release_manifest');
   const seen = new Set<string>();
@@ -83,14 +100,26 @@ async function load(): Promise<AgentManifest> {
   return manifest;
 }
 /** 成功结果缓存五分钟，并合并同一实例内的并发刷新。 / Cache successful results for five minutes and share concurrent refreshes within this instance. */
-export async function latestAgentRelease(refresh = false): Promise<AgentManifest> {
+export async function latestAgentRelease(refresh = false, mirror = ''): Promise<AgentManifest> {
+  const key = normalizeGitHubMirror(mirror) ?? '';
+  const cached = cachedByMirror.get(key);
   if (cached && cached.until > Date.now() && (!refresh || Date.now() - cached.checkedAt < 60_000)) return cached.value;
-  pending ??= load().then(value => { const now = Date.now(); cached = { value, until: now + 300_000, checkedAt: now }; return value; }).finally(() => { pending = undefined; });
+  let pending = pendingByMirror.get(key);
+  if (!pending) {
+    pending = load(key).then(value => {
+      const now = Date.now();
+      cachedByMirror.set(key, { value, until: now + 300_000, checkedAt: now });
+      return value;
+    }).finally(() => { pendingByMirror.delete(key); });
+    pendingByMirror.set(key, pending);
+  }
   return pending;
 }
-export function cachedAgentRelease(): AgentManifest | null {
+export function cachedAgentRelease(mirror = ''): AgentManifest | null {
+  const key = normalizeGitHubMirror(mirror) ?? '';
+  const cached = cachedByMirror.get(key);
   return cached && cached.until > Date.now() ? cached.value : null;
 }
-export function releaseUrl(manifest: AgentManifest, file: string): string {
-  return `https://github.com/${AGENT_RELEASE_REPOSITORY}/releases/download/${manifest.tag}/${file}`;
+export function releaseUrl(manifest: AgentManifest, file: string, mirror = ''): string {
+  return rewriteGitHubUrl(`https://github.com/${AGENT_RELEASE_REPOSITORY}/releases/download/${manifest.tag}/${file}`, mirror);
 }

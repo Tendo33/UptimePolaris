@@ -20,7 +20,11 @@ func (a *App) agentDownload(w http.ResponseWriter, r *http.Request) error {
 	if match == nil || (match[2] == "windows-x86_64") != (match[3] == ".exe") {
 		return failure("unsupported_platform", 422)
 	}
-	manifest, err := latestAgentRelease()
+	mirror, err := a.githubMirror(r.Context())
+	if err != nil {
+		return err
+	}
+	manifest, err := latestAgentReleaseWithMirror(mirror)
 	if err != nil {
 		return err
 	}
@@ -28,7 +32,7 @@ func (a *App) agentDownload(w http.ResponseWriter, r *http.Request) error {
 		entry := object(v)
 		if str(entry, "key") == match[2] && (match[1] == "" || file == str(entry, "file")) {
 			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, agentReleaseURL(str(manifest, "tag"), str(entry, "file")), http.StatusFound)
+			http.Redirect(w, r, agentReleaseURLWithMirror(str(manifest, "tag"), str(entry, "file"), mirror), http.StatusFound)
 			return nil
 		}
 	}
@@ -37,7 +41,11 @@ func (a *App) agentDownload(w http.ResponseWriter, r *http.Request) error {
 
 func (a *App) agentTransportRoutes() {
 	manifestHandler := func(w http.ResponseWriter, r *http.Request) error {
-		manifest, err := latestAgentRelease()
+		mirror, err := a.githubMirror(r.Context())
+		if err != nil {
+			return err
+		}
+		manifest, err := latestAgentReleaseWithMirror(mirror)
 		if err != nil {
 			return err
 		}

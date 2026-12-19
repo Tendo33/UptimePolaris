@@ -14,7 +14,16 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/XingLingQAQ/uptime/backends/go/internal/githubmirror"
 )
+
+const HeaderGitHubMirror = "X-Polaris-GitHub-Mirror"
+
+type updatePolicy struct {
+	Automatic    bool   `json:"automatic"`
+	GitHubMirror string `json:"githubMirror,omitempty"`
+}
 
 type State struct {
 	Current   string `json:"current"`
@@ -82,9 +91,7 @@ func NewController(ctx context.Context, dir, token string, state State, release 
 	}
 	c := &Controller{dir: dir, token: token, state: state, releases: release, apply: apply, ctx: ctx}
 	c.state.Phase = "idle"
-	var policy struct {
-		Automatic bool `json:"automatic"`
-	}
+	var policy updatePolicy
 	raw, e := os.ReadFile(filepath.Join(dir, "policy.json"))
 	if e == nil {
 		if json.Unmarshal(raw, &policy) != nil {
@@ -94,6 +101,15 @@ func NewController(ctx context.Context, dir, token string, state State, release 
 		return nil, e
 	}
 	c.state.Automatic = policy.Automatic
+	if policy.GitHubMirror != "" {
+		if normalized, ok := githubmirror.Normalize(policy.GitHubMirror); ok {
+			if c.releases != nil {
+				_ = c.releases.SetMirror(normalized)
+			}
+		} else {
+			return nil, errors.New("update_policy_invalid")
+		}
+	}
 	var previous State
 	if raw, e := os.ReadFile(filepath.Join(dir, "result.json")); e == nil && json.Unmarshal(raw, &previous) == nil {
 		c.state.Phase = previous.Phase
@@ -221,6 +237,31 @@ func (c *Controller) Handler() http.Handler {
 			io.WriteString(w, `{"error":"unauthorized"}`)
 			return
 		}
+		if _, hasMirror := r.Header[http.CanonicalHeaderKey(HeaderGitHubMirror)]; hasMirror {
+			normalized, ok := githubmirror.Normalize(r.Header.Get(HeaderGitHubMirror))
+			if !ok {
+				w.WriteHeader(409)
+				json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request"})
+				return
+			}
+			c.mu.Lock()
+			currentMirror := ""
+			if c.releases != nil {
+				currentMirror = c.releases.GetMirror()
+			}
+			if normalized != currentMirror {
+				if e := WriteJSON(filepath.Join(c.dir, "policy.json"), updatePolicy{Automatic: c.state.Automatic, GitHubMirror: normalized}); e != nil {
+					c.mu.Unlock()
+					w.WriteHeader(409)
+					json.NewEncoder(w).Encode(map[string]string{"error": "update_storage_failed"})
+					return
+				}
+				if c.releases != nil {
+					_ = c.releases.SetMirror(normalized)
+				}
+			}
+			c.mu.Unlock()
+		}
 		var e error
 		switch r.Method + " " + r.URL.Path {
 		case "GET /status":
@@ -243,7 +284,11 @@ func (c *Controller) Handler() http.Handler {
 				e = errors.New("invalid_request")
 			} else {
 				c.mu.Lock()
-				e = WriteJSON(filepath.Join(c.dir, "policy.json"), input)
+				currentMirror := ""
+				if c.releases != nil {
+					currentMirror = c.releases.GetMirror()
+				}
+				e = WriteJSON(filepath.Join(c.dir, "policy.json"), updatePolicy{Automatic: *input.Automatic, GitHubMirror: currentMirror})
 				if e != nil {
 					e = errors.New("update_storage_failed")
 				}

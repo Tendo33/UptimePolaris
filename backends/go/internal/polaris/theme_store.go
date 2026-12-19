@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/XingLingQAQ/uptime/backends/go/internal/githubmirror"
 )
 
 type themeStoreIndexItem struct {
@@ -36,6 +38,14 @@ func (a *App) themeStoreSources(ctx context.Context) ([]ThemeStoreSource, error)
 }
 
 func (a *App) readThemeStoreRegistry(ctx context.Context, address string) (*ThemeStoreRegistry, error) {
+	mirror, err := a.githubMirror(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.readThemeStoreRegistryWithMirror(ctx, address, mirror)
+}
+
+func (a *App) readThemeStoreRegistryWithMirror(ctx context.Context, address, mirror string) (*ThemeStoreRegistry, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	client := a.themeStoreClient
@@ -47,7 +57,12 @@ func (a *App) readThemeStoreRegistry(ctx context.Context, address string) (*Them
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalized, nil)
+		useMirror := mirror != "" && githubmirror.IsTargetString(normalized)
+		requestURL := normalized
+		if useMirror {
+			requestURL = githubmirror.Rewrite(normalized, mirror)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 		if err != nil {
 			return nil, failure("theme_store_fetch_failed", 502)
 		}
@@ -66,7 +81,15 @@ func (a *App) readThemeStoreRegistry(ctx context.Context, address string) (*Them
 			if err != nil {
 				return nil, failure("theme_store_fetch_failed", 502)
 			}
-			address = next.String()
+			if useMirror {
+				canonical, _, ok := githubmirror.Unwrap(next.String(), mirror)
+				if !ok {
+					return nil, failure("theme_store_fetch_failed", 502)
+				}
+				address = canonical
+			} else {
+				address = next.String()
+			}
 			continue
 		}
 		if response.StatusCode != 200 {
@@ -87,8 +110,18 @@ func (a *App) readThemeStoreRegistry(ctx context.Context, address string) (*Them
 }
 
 func (a *App) themeStoreCatalog(ctx context.Context, sources []ThemeStoreSource, refresh bool) *themeStoreIndex {
+	mirror, mirrorErr := a.githubMirror(ctx)
+	if mirrorErr != nil {
+		index := &themeStoreIndex{key: "", items: []themeStoreIndexItem{}, errors: []ThemeStoreError{}}
+		for _, source := range sources {
+			if source.Enabled {
+				index.errors = append(index.errors, ThemeStoreError{URL: source.URL, Error: mirrorErr.Error()})
+			}
+		}
+		return index
+	}
 	a.themeStore.mu.Lock()
-	key := encode(sources)
+	key := encode(Object{"sources": sources, "mirror": mirror})
 	if index := a.themeStore.index; !refresh && index != nil && index.key == key && time.Now().Before(index.expiresAt) {
 		a.themeStore.mu.Unlock()
 		return index
@@ -100,7 +133,7 @@ func (a *App) themeStoreCatalog(ctx context.Context, sources []ThemeStoreSource,
 		if !source.Enabled {
 			continue
 		}
-		registry, err := a.readThemeStoreRegistry(ctx, source.URL)
+		registry, err := a.readThemeStoreRegistryWithMirror(ctx, source.URL, mirror)
 		if err != nil {
 			index.errors = append(index.errors, ThemeStoreError{URL: source.URL, Error: err.Error()})
 			continue

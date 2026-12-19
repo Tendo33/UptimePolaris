@@ -1,10 +1,13 @@
 import type { Env } from '../../types';
 import { themeInstallChecksum } from '../../../../../shared/theme-store';
+import { isGitHubMirrorTarget, normalizeGitHubMirror, rewriteGitHubUrl, unwrapGitHubMirrorUrl } from '../../../../../shared/github-mirror';
 import { PAGE_KINDS } from '../../../../../shared/presentation';
 import { validateThemePageLayout } from '../../../../../shared/theme-layout';
 import { invalidatePresentationCache, loadPresentation } from '../presentation/store';
 import { invalidateVisibilityRevisionCache, visibilityRevisionWrite } from '../public/cache';
 import { getDB } from '../db/factory';
+import { readSetting } from '../settings/store';
+import { validateSubscriptionDestination } from '../subscriptions/egress';
 import { themeSQL } from '../db/sql/themes';
 import { isSafeThemePath, parseManifest, validOption, type ThemeManifest } from './manifest';
 import { acquireThemeLease } from './lease';
@@ -132,6 +135,32 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function fetchThemePackage(url: URL, mirror: string): Promise<Response> {
+  const normalizedMirror = normalizeGitHubMirror(mirror) ?? '';
+  if (!normalizedMirror || !isGitHubMirrorTarget(url)) {
+    return fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+  }
+  const signal = AbortSignal.timeout(30_000);
+  let canonical = url.href;
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    await validateSubscriptionDestination(new URL(canonical));
+    const target = rewriteGitHubUrl(canonical, normalizedMirror);
+    await validateSubscriptionDestination(new URL(target));
+    const response = await fetch(target, { redirect: 'manual', signal });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
+      const location = response.headers.get('location');
+      if (!location || redirects >= 5) throw new Error('invalid redirect');
+      const unwrapped = unwrapGitHubMirrorUrl(new URL(location, target).href, normalizedMirror);
+      if (!unwrapped) throw new Error('redirect blocked');
+      canonical = unwrapped.canonical;
+      continue;
+    }
+    return response;
+  }
+  throw new Error('invalid redirect');
+}
+
 export async function installFromUrl(env: Env, source: string, expectedChecksum: unknown = null): Promise<InstallResult> {
   let checksum: string | null;
   try { checksum = themeInstallChecksum(expectedChecksum); }
@@ -139,8 +168,9 @@ export async function installFromUrl(env: Env, source: string, expectedChecksum:
   let url: URL;
   try { url = new URL(source); } catch { return failure('bad_url', 'source must be an HTTP(S) URL'); }
   if (!['http:', 'https:'].includes(url.protocol)) return failure('bad_url', 'source must be an HTTP(S) URL');
+  const mirror = await readSetting(env, 'site.githubMirror');
   let response: Response;
-  try { response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) }); }
+  try { response = await fetchThemePackage(url, mirror); }
   catch (error) { return failure('download_failed', String(error)); }
   if (!response.ok) return failure('download_failed', 'source returned HTTP ' + response.status);
   let bytes: Uint8Array;
@@ -272,12 +302,12 @@ export async function installPackage(env: Env, bytes: Uint8Array, sourceUrl: str
   } finally { try { await lease.release(); } catch { } }
 }
 
-export async function checkThemeUpdate(source: string, currentVersion: string, currentDigest: string | null, expectedId: string): Promise<{ available: boolean; current: string; latest: string; digest: string } | InstallFailure> {
+export async function checkThemeUpdate(source: string, currentVersion: string, currentDigest: string | null, expectedId: string, mirror = ''): Promise<{ available: boolean; current: string; latest: string; digest: string } | InstallFailure> {
   let url: URL;
   try { url = new URL(source); } catch { return failure('bad_url', 'source must be an HTTP(S) URL'); }
   if (!['http:', 'https:'].includes(url.protocol)) return failure('bad_url', 'source must be an HTTP(S) URL');
   let response: Response;
-  try { response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) }); }
+  try { response = await fetchThemePackage(url, mirror); }
   catch (error) { return failure('download_failed', String(error)); }
   if (!response.ok) return failure('download_failed', 'source returned HTTP ' + response.status);
   let bytes: Uint8Array;

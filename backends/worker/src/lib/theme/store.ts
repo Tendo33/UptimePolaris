@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { parseThemeStoreRegistryText, THEME_STORE_LIMITS, ThemeStoreValidationError, themeStoreCatalogItem, themeStoreUrl, validateThemeStoreSources, type ThemeStoreError, type ThemeStoreItem, type ThemeStoreSource } from '../../../../../shared/theme-store';
+import { isGitHubMirrorTarget, normalizeGitHubMirror, rewriteGitHubUrl, unwrapGitHubMirrorUrl } from '../../../../../shared/github-mirror';
 import type { Env } from '../../types';
 import { deploymentEnv } from '../db/setup-control';
+import { readSetting } from '../settings/store';
 import { validateSubscriptionDestination } from '../subscriptions/egress';
 import { listThemes } from './registry';
 import { readBoundedResponse } from './install';
@@ -28,19 +30,29 @@ async function loadSources(env: Env): Promise<ThemeStoreSource[]> {
   return validateThemeStoreSources({ sources });
 }
 
-async function readRegistry(source: string) {
+async function readRegistry(source: string, mirror = '') {
   let url = themeStoreUrl(source);
   const signal = AbortSignal.timeout(30_000);
   try {
     for (let redirects = 0; ; redirects++) {
       signal.throwIfAborted();
       await validateSubscriptionDestination(new URL(url));
-      const response = await fetch(url, { redirect: 'manual', signal, headers: { accept: 'application/json' } });
+      const useMirror = !!mirror && isGitHubMirrorTarget(url);
+      const fetchUrl = useMirror ? rewriteGitHubUrl(url, mirror) : url;
+      if (useMirror) await validateSubscriptionDestination(new URL(fetchUrl));
+      const response = await fetch(fetchUrl, { redirect: 'manual', signal, headers: { accept: 'application/json' } });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get('location');
         if (!location || redirects >= 3) throw new Error('redirect limit');
-        url = themeStoreUrl(new URL(location, url).href);
+        const resolved = new URL(location, fetchUrl).href;
+        if (useMirror) {
+          const unwrapped = unwrapGitHubMirrorUrl(resolved, mirror);
+          if (!unwrapped) throw new Error('redirect blocked');
+          url = themeStoreUrl(unwrapped.canonical);
+        } else {
+          url = themeStoreUrl(resolved);
+        }
         continue;
       }
       if (response.status !== 200) { await response.body?.cancel(); throw new Error('fetch failed'); }
@@ -66,14 +78,15 @@ async function readRegistry(source: string) {
 }
 
 async function catalog(env: Env, sources: ThemeStoreSource[], refresh: boolean): Promise<StoreIndex> {
+  const mirror = normalizeGitHubMirror(await readSetting(env, 'site.githubMirror')) ?? '';
   const state = cacheState(env), revision = state.revision;
-  const key = JSON.stringify(sources), existing = state.index;
+  const key = JSON.stringify({ sources, mirror }), existing = state.index;
   if (!refresh && existing?.key === key && existing.expiresAt > Date.now()) return existing;
   const index: StoreIndex = { key, expiresAt: 0, items: [], errors: [] };
   for (const source of sources) {
     if (!source.enabled) continue;
     try {
-      const registry = await readRegistry(source.url);
+      const registry = await readRegistry(source.url, mirror);
       index.items.push(...registry.themes.map(item => ({ item, sourceUrl: source.url })));
     } catch (error) {
       index.errors.push({ url: source.url, error: error instanceof ThemeStoreValidationError ? error.code : 'theme_store_fetch_failed' });

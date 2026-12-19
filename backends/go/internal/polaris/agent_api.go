@@ -55,7 +55,11 @@ func (a *App) fleetRow(ctx context.Context, agent Object) (Object, error) {
 		row["gpus_json"] = live["gpus_json"]
 	}
 	if str(live, "version") != "" {
-		row["version_state"] = agentVersionState(str(live, "version"), str(cachedAgentManifest(), "version"))
+		mirror, err := a.githubMirror(ctx)
+		if err != nil {
+			return nil, err
+		}
+		row["version_state"] = agentVersionState(str(live, "version"), str(cachedAgentManifestWithMirror(mirror), "version"))
 	}
 	monitors, _ := a.store.list(ctx, "monitor")
 	for _, m := range monitors {
@@ -79,7 +83,11 @@ func (a *App) agentRoutes() {
 	a.latencyRoutes()
 	a.route("POST /api/admin/agents/check-update", false, func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Cache-Control", "private, no-store")
-		release, err := readAgentRelease(true)
+		mirror, err := a.githubMirror(r.Context())
+		if err != nil {
+			return err
+		}
+		release, err := readAgentReleaseWithMirror(true, mirror)
 		if err != nil {
 			respond(w, 502, Object{"error": "agent_update_unavailable", "reason": agentReleaseFailureReason(err)})
 			return nil
@@ -92,10 +100,14 @@ func (a *App) agentRoutes() {
 		if e != nil {
 			return e
 		}
-		refreshAgentRelease()
+		mirror, err := a.githubMirror(r.Context())
+		if err != nil {
+			return err
+		}
+		refreshAgentReleaseWithMirror(mirror)
 		rows := []Object{}
 		summary := Object{"total": len(agents), "online": 0, "offline": 0, "neverReported": 0, "paused": 0, "behind": 0, "latestVersion": nil}
-		if v := str(cachedAgentManifest(), "version"); v != "" {
+		if v := str(cachedAgentManifestWithMirror(mirror), "version"); v != "" {
 			summary["latestVersion"] = v
 		}
 		for _, agent := range agents {

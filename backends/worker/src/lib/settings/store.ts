@@ -2,6 +2,7 @@
 
 import type { Env } from '../../types';
 import { PROJECT_NAME } from '../../../../../shared/project';
+import { normalizeGitHubMirror } from '../../../../../shared/github-mirror';
 import { databaseIdentity, deploymentEnv } from '../db/setup-control';
 import { getDB } from '../db/factory';
 
@@ -96,6 +97,9 @@ export const SPECS = {
 
   /** Expose Agent NIC names and mount paths on the public detail endpoint; default off to avoid leaking host topology. / 在公开 Agent 详情接口返回网卡名和挂载点路径；默认关闭，避免暴露主机拓扑。 */
   'site.showPublicAgentHardware': { default: false, parse: (v) => (isBool(v) ? v : null) },
+
+  /** Optional HTTPS GitHub mirror/proxy prefix for GitHub outbound requests (empty means direct GitHub). / 可选的 HTTPS GitHub 镜像/代理前缀，用于 GitHub 相关出站请求（留空直连 GitHub）。 */
+  'site.githubMirror': { default: '', parse: (v) => normalizeGitHubMirror(v) },
 } as const satisfies Record<string, SettingSpec<unknown>>;
 
 export type SettingKey = keyof typeof SPECS;

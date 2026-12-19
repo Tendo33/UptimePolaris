@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/XingLingQAQ/uptime/backends/go/internal/githubmirror"
 )
 
 var themeIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -331,16 +333,65 @@ func (a *App) downloadTheme(ctx context.Context, source string) ([]byte, error) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", source, nil)
-	client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) > 5 || !contains([]string{"http", "https"}, r.URL.Scheme) {
-			return fmt.Errorf("invalid redirect")
+	mirror, err := a.githubMirror(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var response *http.Response
+	if mirror != "" && githubmirror.IsTarget(u) {
+		client := a.themeStoreClient
+		if client == nil {
+			client = a.subscriptionClient
 		}
-		return nil
-	}}
-	response, e := client.Do(req)
-	if e != nil {
-		return nil, failure("download_failed", 502)
+		if client == nil {
+			client = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		}
+		canonical := u.String()
+		for redirects := 0; redirects <= 5; redirects++ {
+			target := githubmirror.Rewrite(canonical, mirror)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if err != nil {
+				return nil, failure("download_failed", 502)
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				return nil, failure("download_failed", 502)
+			}
+			if res.StatusCode == 301 || res.StatusCode == 302 || res.StatusCode == 303 || res.StatusCode == 307 || res.StatusCode == 308 {
+				location := res.Header.Get("Location")
+				res.Body.Close()
+				if location == "" || redirects >= 5 {
+					return nil, failure("download_failed", 502)
+				}
+				next, err := req.URL.Parse(location)
+				if err != nil {
+					return nil, failure("download_failed", 502)
+				}
+				unwrapped, _, ok := githubmirror.Unwrap(next.String(), mirror)
+				if !ok {
+					return nil, failure("download_failed", 502)
+				}
+				canonical = unwrapped
+				continue
+			}
+			response = res
+			break
+		}
+		if response == nil {
+			return nil, failure("download_failed", 502)
+		}
+	} else {
+		req, _ := http.NewRequestWithContext(ctx, "GET", source, nil)
+		client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) > 5 || !contains([]string{"http", "https"}, r.URL.Scheme) {
+				return fmt.Errorf("invalid redirect")
+			}
+			return nil
+		}}
+		response, e = client.Do(req)
+		if e != nil {
+			return nil, failure("download_failed", 502)
+		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {

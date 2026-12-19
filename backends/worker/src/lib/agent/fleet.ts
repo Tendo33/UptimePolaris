@@ -14,6 +14,7 @@ import type { Monitor } from '../../types';
 import type { AgentMachineOptions, Env } from '../../types';
 import { parseOptions } from '../../types';
 import { getDB } from '../db/factory';
+import { readSetting } from '../settings/store';
 import { cachedAgentRelease, latestAgentRelease } from './release';
 import { agentIsOnline, agentStaleAfterSec } from './liveness';
 import { loadAgentTagLinks } from '../presentation/taxonomy';
@@ -163,7 +164,8 @@ function toNumber(value: unknown): number | null {
 
 /** 包含暂停和从未上报的机器。 / Include paused machines and those that have never reported. */
 export async function loadFleet(env: Env, now: number): Promise<FleetAgent[]> {
-  const release = latestAgentRelease().catch(() => null);
+  const mirror = await readSetting(env, 'site.githubMirror');
+  const release = latestAgentRelease(false, mirror).catch(() => null);
   const db = getDB(env);
   const sql = `
     SELECT m.*,
@@ -286,7 +288,8 @@ export async function loadFleetWithSummary(
   env: Env,
   now: number,
 ): Promise<{ agents: FleetAgent[]; summary: FleetSummary }> {
+  const mirror = await readSetting(env, 'site.githubMirror');
   const agents = await loadFleet(env, now);
-  const latest = cachedAgentRelease()?.version ?? null;
+  const latest = cachedAgentRelease(mirror)?.version ?? null;
   return { agents, summary: summariseFleet(agents, latest) };
 }

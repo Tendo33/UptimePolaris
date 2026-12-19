@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 type releaseTransport func(*http.Request) (*http.Response, error)
@@ -33,14 +32,13 @@ func TestAgentReleaseContract(t *testing.T) {
 	// Start cold: an earlier fleet request may have cached a real manifest in the background.
 	// 先清空缓存；之前访问清单接口的后台刷新可能已缓存真实清单。
 	releaseCache.Lock()
-	releaseCache.value, releaseCache.until, releaseCache.checkedAt = nil, time.Time{}, time.Time{}
+	releaseCache.entries = nil
 	releaseCache.Unlock()
 	original := releaseClient.Transport
 	defer func() {
 		releaseClient.Transport = original
 		releaseCache.Lock()
-		releaseCache.value = nil
-		releaseCache.until = time.Time{}
+		releaseCache.entries = nil
 		releaseCache.Unlock()
 	}()
 	tag, version := "v0.2.0", "0.2.0"

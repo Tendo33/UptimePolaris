@@ -8,6 +8,7 @@ import { handleGetAgentConfiguration, handleSaveAgentConfiguration } from './run
 import { agentPresentationEnabled } from '../presentation/store';
 import { invalidateVisibilityRevisionCache, visibilityRevisionWrite } from '../public/cache';
 import { invalidateConfig } from '../monitor/store';
+import { readSetting } from '../settings/store';
 import { agentReleaseFailureReason, latestAgentRelease } from './release';
 
 /** 管理 Agent 清单、运行配置、命令及详情的接口。 / Endpoints for managing the Agent fleet, runtime configuration, commands, and details. */
@@ -18,7 +19,8 @@ agentRoutes.put('/api/admin/agents/:id/config', handleSaveAgentConfiguration);
 agentRoutes.post('/api/admin/agents/check-update', async c => {
   c.header('cache-control', 'private, no-store');
   try {
-    const release = await latestAgentRelease(true);
+    const mirror = await readSetting(c.env, 'site.githubMirror');
+    const release = await latestAgentRelease(true, mirror);
     return c.json({ latestVersion: release.version });
   } catch (error) {
     return c.json({ error: 'agent_update_unavailable', reason: agentReleaseFailureReason(error) }, 502);

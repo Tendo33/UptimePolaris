@@ -1,4 +1,5 @@
 import { settingsApi } from '@/admin/settings/api';
+import { normalizeGitHubMirror } from '../../../../shared/github-mirror';
 import { CheckQueuePanel } from './CheckQueuePanel';
 import { PrometheusMetricsCard } from './PrometheusMetricsCard';
 import { useBackendCapabilities } from '@/api/backend';
@@ -89,7 +90,7 @@ const READ_ONLY_GROUPS: readonly SettingGroup[] = ['presentation', 'latencyPrese
  */
 const GROUP_KEYS: Record<SettingGroup, string[]> = {
   presentation: [],
-  site: ['site.title', 'site.description', 'site.icon', 'site.syncMonitorIcons', 'site.showPublicAgentHardware'],
+  site: ['site.title', 'site.description', 'site.icon', 'site.syncMonitorIcons', 'site.showPublicAgentHardware', 'site.githubMirror'],
   monitor: ['monitor.defaultIntervalSec', 'monitor.defaultTimeoutMs', 'monitor.defaultRetries'],
   latencyPresets: [],
   retention: ['retention.availabilityDays', 'retention.detailDays', 'retention.eventDays'],
@@ -216,7 +217,9 @@ export function SettingsSections({
     const versions = new Map<string, number | undefined>();
     for (const key of GROUP_KEYS[group]) {
       if (key in draftRef.current && !invalidDrafts.current.has(key)) {
-        payload[key] = draftRef.current[key];
+        const raw = draftRef.current[key];
+        const normalized = key === 'site.githubMirror' ? normalizeGitHubMirror(raw) : null;
+        payload[key] = normalized !== null ? normalized : raw;
         versions.set(key, draftVersions.current.get(key));
       }
     }
@@ -234,7 +237,7 @@ export function SettingsSections({
         setSpecs((previous) => previous.map((spec) => spec.key in payload ? { ...spec, stored: true } : spec));
         const remaining = { ...draftRef.current };
         for (const key of Object.keys(payload)) {
-          if (draftVersions.current.get(key) === versions.get(key) && Object.is(remaining[key], payload[key])) delete remaining[key];
+          if (draftVersions.current.get(key) === versions.get(key)) delete remaining[key];
         }
         draftRef.current = remaining;
         setDraft(remaining);
@@ -591,9 +594,14 @@ function SettingField({
               <Input
                 size="sm"
                 aria-label={label}
+                placeholder={spec.key === 'site.githubMirror' ? 'https://gh-proxy.com' : undefined}
                 className="text-tiny [&_input]:text-tiny"
                 value={typeof value === 'string' ? value : ''}
                 onValueChange={onChange}
+                onBlur={spec.key === 'site.githubMirror' ? () => {
+                  const normalized = normalizeGitHubMirror(value);
+                  if (normalized !== null && normalized !== value) onChange(normalized);
+                } : undefined}
               />
               {/*
                 The icon setting carries two ways to answer the same question.
@@ -763,6 +771,7 @@ const LABELS: Record<string, { label: string; hint?: string }> = {
   'site.icon': { label: 'siteIcon', hint: 'siteIconHint' },
   'site.syncMonitorIcons': { label: 'syncMonitorIcons', hint: 'syncMonitorIconsHint' },
   'site.showPublicAgentHardware': { label: 'showPublicAgentHardware', hint: 'showPublicAgentHardwareHint' },
+  'site.githubMirror': { label: 'githubMirror', hint: 'githubMirrorHint' },
   'monitor.defaultIntervalSec': { label: 'defaultInterval', hint: 'defaultIntervalHint' },
   'monitor.defaultTimeoutMs': { label: 'defaultTimeout', hint: 'defaultTimeoutHint' },
   'monitor.defaultRetries': { label: 'defaultRetries', hint: 'defaultRetriesHint' },
