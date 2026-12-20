@@ -5,6 +5,7 @@ import { useLocale } from '@/i18n/IntlProvider';
 import { DEFAULT_SERVER_CARD_FIELDS, type ServerCardFieldSettings } from '@/lib/page-layout';
 import {
   hasPublicBilling,
+  jitterTone,
   latencyTone,
   lossTone,
   type PublicServerWithTelemetry,
@@ -264,7 +265,9 @@ export const ServerCard = memo(function ServerCard({ server, href, now, pinned, 
       {summaries.length > 0 ? (
         <div className="flex flex-col gap-1.5 border-t border-[var(--polaris-line-soft)] pt-2.5">
           {summaries.map((item) => {
-            const msTone = latencyTone(item.latest_ms);
+            const toneCtx = { expected_ms: item.expected_ms, baseline_ms: item.baseline_ms };
+            const msTone = latencyTone(item.latest_ms, toneCtx);
+            const jTone = jitterTone(item.jitter_ms, toneCtx);
             const lTone = lossTone(item.loss_percent);
             return (
               <div key={item.target_id} className="flex items-center gap-1.5 text-[11px]">
@@ -285,7 +288,27 @@ export const ServerCard = memo(function ServerCard({ server, href, now, pinned, 
                 >
                   {item.latest_ms != null ? `${Math.round(item.latest_ms)} ms` : '—'}
                 </span>
-                <MiniLatencyStrip points={item.points ?? []} maxPoints={8} />
+                {item.jitter_ms != null ? (
+                  <span
+                    title={`${t('latencyJitter')}: ${Math.round(item.jitter_ms)} ms`}
+                    className={clsx(
+                      'polaris-num shrink-0 font-mono text-[10px]',
+                      jTone === 'down'
+                        ? 'font-semibold text-danger-600'
+                        : jTone === 'warn'
+                          ? 'font-semibold text-warning-700'
+                          : 'text-[var(--polaris-ink-4)]',
+                    )}
+                  >
+                    {`J ${Math.round(item.jitter_ms)}ms`}
+                  </span>
+                ) : null}
+                <MiniLatencyStrip
+                  points={item.points ?? []}
+                  maxPoints={8}
+                  expectedMs={item.expected_ms}
+                  baselineMs={item.baseline_ms}
+                />
                 <span
                   className={clsx(
                     'polaris-num w-9 shrink-0 text-right font-mono text-[10.5px]',

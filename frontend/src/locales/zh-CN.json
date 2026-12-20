@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "多节点探测结果",
     "layoutBlockAiSpecializedChecks": "专项探测能力",
     "layoutBlockAiCheckHistory": "历史探测记录",
-    "layoutPreviewMaintenanceSlot": "有计划维护窗口时将在此处展示维护通告。"
+    "layoutPreviewMaintenanceSlot": "有计划维护窗口时将在此处展示维护通告。",
+    "latencyJitter": "抖动"
   },
   "ai": {
     "title": "AI 模型",

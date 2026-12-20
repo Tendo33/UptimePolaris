@@ -33,6 +33,7 @@ function emptyTargetDraft(agentId: string, sortOrder: number): AgentLatencyTarge
     port: 443,
     interval_seconds: 60,
     timeout_ms: 5000,
+    expected_ms: null,
     agent_ids: [agentId],
     is_public: true,
     enabled: true,
@@ -111,6 +112,7 @@ export function AgentLatencySection({
       port: target.port,
       interval_seconds: target.interval_seconds,
       timeout_ms: target.timeout_ms,
+      expected_ms: target.expected_ms ?? null,
       agent_ids: target.agent_ids.includes(agentId) ? [...target.agent_ids] : [...target.agent_ids, agentId],
       is_public: target.is_public,
       enabled: target.enabled,
@@ -131,6 +133,7 @@ export function AgentLatencySection({
         port: preset.protocol === 'tcp' ? (preset.port ?? 443) : null,
         interval_seconds: preset.interval_seconds,
         timeout_ms: preset.timeout_ms,
+        expected_ms: preset.expected_ms ?? null,
         agent_ids: [agentId],
         is_public: preset.is_public,
         enabled: true,
@@ -153,13 +156,24 @@ export function AgentLatencySection({
       setFormError(t('latencyTargetRequired'));
       return;
     }
+    const timeoutMs = Math.min(60000, Math.max(500, Math.round(draft.timeout_ms || 5000)));
+    let expectedMs: number | null = null;
+    if (draft.expected_ms != null) {
+      const parsed = Math.round(Number(draft.expected_ms));
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 15000 || parsed > timeoutMs) {
+        setFormError(t('latencyExpectedInvalid', { max: Math.min(15000, timeoutMs) }));
+        return;
+      }
+      expectedMs = parsed;
+    }
     const payload: AgentLatencyTargetInput = {
       ...draft,
       name,
       host,
       port: draft.protocol === 'tcp' ? (draft.port && draft.port > 0 ? Math.min(65535, Math.round(draft.port)) : 443) : null,
       interval_seconds: Math.max(10, Math.round(draft.interval_seconds || 60)),
-      timeout_ms: Math.min(60000, Math.max(500, Math.round(draft.timeout_ms || 5000))),
+      timeout_ms: timeoutMs,
+      expected_ms: expectedMs,
       agent_ids: editing ? draft.agent_ids : [agentId],
       sort_order: Math.round(draft.sort_order || 0),
     };
@@ -310,7 +324,7 @@ export function AgentLatencySection({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[12.5px] font-medium text-[var(--polaris-ink)]">{target.name}</p>
                 <p className="truncate font-mono text-[11px] text-[var(--polaris-ink-4)]">
-                  {target.host}{target.protocol === 'tcp' && target.port ? `:${target.port}` : ''} · {target.interval_seconds}s
+                  {target.host}{target.protocol === 'tcp' && target.port ? `:${target.port}` : ''} · {target.interval_seconds}s{target.expected_ms != null ? ` · ≤${target.expected_ms}ms` : ''}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -443,6 +457,20 @@ export function AgentLatencySection({
                 isDisabled={saving}
               />
             </div>
+
+            <Input
+              type="number"
+              size="sm"
+              variant="bordered"
+              min={1}
+              max={Math.min(15000, draft.timeout_ms || 5000)}
+              label={t('latencyFieldExpected')}
+              description={t('latencyFieldExpectedHint')}
+              placeholder={t('latencyFieldExpectedPlaceholder')}
+              value={draft.expected_ms != null ? String(draft.expected_ms) : ''}
+              onValueChange={(val) => setDraft((prev) => ({ ...prev, expected_ms: val.trim() === '' ? null : Number(val) }))}
+              isDisabled={saving}
+            />
 
             <div className="polaris-well grid grid-cols-1 gap-2.5 rounded-xl px-3.5 py-2.5 sm:grid-cols-2">
               <Switch

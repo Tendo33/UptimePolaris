@@ -735,7 +735,12 @@ func (a *App) publicServers(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
-	servers := []Object{}
+	groups, err := a.agentGroupMap(r.Context())
+	if err != nil {
+		return err
+	}
+	filteredAgents := make([]Object, 0, len(agents))
+	liveByID := make(map[string]Object, len(agents))
 	for _, agent := range agents {
 		if !boolean(agent["active"]) || !boolean(agent["is_public"]) {
 			continue
@@ -747,20 +752,36 @@ func (a *App) publicServers(w http.ResponseWriter, r *http.Request) error {
 		if live == nil || live["reported_at"] == nil {
 			continue
 		}
-		row := Object{"id": agent["id"], "name": agent["name"], "online": agentOnline(live, time.Now().Unix()), "reportedAt": live["reported_at"], "group": nil, "tags": a.tags(r.Context(), "agent_tag", stringsOf(agent["tag_ids"]))}
+		filteredAgents = append(filteredAgents, agent)
+		liveByID[str(agent, "id")] = live
+	}
+	sortAgentsWithGroups(filteredAgents, groups)
+	publicIDs := make([]string, 0, len(filteredAgents))
+	for _, agent := range filteredAgents {
+		publicIDs = append(publicIDs, str(agent, "id"))
+	}
+	now := time.Now().Unix()
+	latencyMap, err := a.latencySummariesBatch(r.Context(), publicIDs, true, 0, now)
+	if err != nil {
+		return err
+	}
+	servers := []Object{}
+	for _, agent := range filteredAgents {
+		live := liveByID[str(agent, "id")]
+		row := Object{"id": agent["id"], "name": agent["name"], "online": agentOnline(live, now), "reportedAt": live["reported_at"], "group": nil, "tags": a.tags(r.Context(), "agent_tag", stringsOf(agent["tag_ids"]))}
 		if publicPageCountry(page) {
 			country := publicCountry(live["region"])
 			if country != nil {
 				row["region"] = country
 			}
 		}
-		if group, _ := a.store.get(r.Context(), "agent_group", str(agent, "group_id")); group != nil {
+		if group := groups[str(agent, "group_id")]; group != nil {
 			row["group"] = Object{"id": group["id"], "name": group["name"]}
 		}
 		for key, value := range publicServerMetrics(live, page) {
 			row[key] = value
 		}
-		host, err := a.hostView(r.Context(), agent, live, true)
+		host, err := a.hostViewWithLatency(r.Context(), agent, live, true, latencyMap[str(agent, "id")])
 		if err != nil {
 			return err
 		}

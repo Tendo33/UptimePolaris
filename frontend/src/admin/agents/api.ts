@@ -12,6 +12,7 @@ import {
 } from '@/types/agent-telemetry';
 
 export interface AgentMetaUpdate {
+  sort_order?: number;
   billing_amount?: number | null;
   billing_currency?: string | null;
   billing_cycle?: BillingCycle | null;

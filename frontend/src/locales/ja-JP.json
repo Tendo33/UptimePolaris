@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "マルチノード計測",
     "layoutBlockAiSpecializedChecks": "専用チェック機能",
     "layoutBlockAiCheckHistory": "チェック履歴",
-    "layoutPreviewMaintenanceSlot": "予定メンテナンスがある場合、ここに通知が表示されます。"
+    "layoutPreviewMaintenanceSlot": "予定メンテナンスがある場合、ここに通知が表示されます。",
+    "latencyJitter": "ジッター"
   },
   "ai": {
     "title": "AI モデル",

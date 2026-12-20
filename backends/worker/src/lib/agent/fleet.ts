@@ -24,6 +24,7 @@ export interface FleetAgent {
   id: string;
   name: string;
   is_public: number;
+  sort_order: number;
   group_id: string | null;
   tags: { id: string; name: string; color: string }[];
   /** Monitor row's own fields - an agent is a monitor of type `agent`. / 监控记录自身的字段；Agent 是类型为 `agent` 的监控。 */
@@ -177,9 +178,10 @@ export async function loadFleet(env: Env, now: number): Promise<FleetAgent[]> {
            ml.connections_tcp, ml.connections_udp, ml.interfaces_json, ml.mounts_json,
            ml.gpus_json, ml.reported_at
       FROM agents m
+      LEFT JOIN agent_groups g ON g.id = m.group_id
       LEFT JOIN machine_live ml ON ml.agent_id = m.id
      WHERE 1=1
-     ORDER BY m.name`;
+     ORDER BY CASE WHEN g.id IS NULL THEN 1 ELSE 0 END, g.weight, g.name, g.id, m.sort_order, m.name, m.id`;
   const rows = await db.query<Record<string, unknown>>(sql);
   /** Probe target counts parsed from options_json in one pass. / 一次遍历 options_json 统计探测目标。 */
   const sourceRows = await db.query<Record<string, unknown>>(
@@ -229,6 +231,7 @@ export async function loadFleet(env: Env, now: number): Promise<FleetAgent[]> {
       id: String(row.id),
       name: String(row.name),
       is_public: Number(row.is_public),
+      sort_order: toNumber(row.sort_order) ?? 0,
       group_id: row.group_id == null ? null : String(row.group_id),
       tags: tags.filter(tag => tag.agent_id === row.id).map(({id,name,color}) => ({id,name,color})),
       active: Number(row.active) === 1,

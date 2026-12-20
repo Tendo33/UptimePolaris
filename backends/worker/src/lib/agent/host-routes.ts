@@ -54,7 +54,7 @@ hostRoutes.on(['POST', 'PUT'], ['/api/admin/agent-latency-targets', '/api/admin/
   }
   const now = new Date(Math.max(Date.now(), previous ? Date.parse(String(previous.updated_at)) + 1 : 0)).toISOString();
   const target = { ...parsed, id: id ?? crypto.randomUUID(), created_at: previous ? String(previous.created_at) : now, updated_at: now };
-  const fields = ['name','protocol','host','port','interval_seconds','timeout_ms','agent_ids','is_public','enabled','sort_order','created_at','updated_at'] as const;
+  const fields = ['name','protocol','host','port','interval_seconds','timeout_ms','expected_ms','agent_ids','is_public','enabled','sort_order','created_at','updated_at'] as const;
   const params = fields.map(key => key === 'agent_ids' ? JSON.stringify(target[key]) : typeof target[key] === 'boolean' ? Number(target[key]) : target[key]);
   const write = id ? { sql: hostSQL(db, `UPDATE agent_latency_targets SET ${fields.map(key => `${key}=?`).join(',')} WHERE id=?`), params: [...params, id] }
     : { sql: hostSQL(db, `INSERT INTO agent_latency_targets(${fields.join(',')},id) VALUES (${[...fields,'id'].map(() => '?').join(',')})`), params: [...params, target.id] };

@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "Мультиузловая проверка",
     "layoutBlockAiSpecializedChecks": "Специализированные проверки",
     "layoutBlockAiCheckHistory": "История проверок",
-    "layoutPreviewMaintenanceSlot": "Уведомления о плановом обслуживании будут показаны здесь."
+    "layoutPreviewMaintenanceSlot": "Уведомления о плановом обслуживании будут показаны здесь.",
+    "latencyJitter": "Джиттер"
   },
   "ai": {
     "title": "Модели ИИ",

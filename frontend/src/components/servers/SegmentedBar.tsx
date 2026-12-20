@@ -58,26 +58,31 @@ export function SegmentedBar({
 export function MiniLatencyStrip({
   points,
   maxPoints = 12,
+  expectedMs,
+  baselineMs,
   className,
 }: {
   points: AgentLatencyPoint[];
   maxPoints?: number;
+  expectedMs?: number | null;
+  baselineMs?: number | null;
   className?: string;
 }) {
   const slice = points.slice(-maxPoints);
   const pad = Math.max(0, maxPoints - slice.length);
+  const toneContext = { expected_ms: expectedMs, baseline_ms: baselineMs };
   return (
     <div className={clsx('flex h-2.5 items-end gap-[1.5px]', className)} aria-hidden="true">
       {Array.from({ length: pad }, (_, i) => (
         <span key={`p-${i}`} className="h-1 w-[3px] rounded-[1px] bg-[var(--polaris-active)]" />
       ))}
       {slice.map((point, idx) => {
-        const tone = !point.success ? 'down' : latencyTone(point.latency_ms);
+        const tone = !point.success ? 'idle' : latencyTone(point.latency_ms, toneContext);
         const h = !point.success || point.latency_ms == null
-          ? 'h-full'
-          : point.latency_ms <= 40
+          ? 'h-1'
+          : tone === 'up'
             ? 'h-[45%]'
-            : point.latency_ms <= 120
+            : tone === 'warn'
               ? 'h-[72%]'
               : 'h-full';
         return (

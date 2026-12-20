@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "Multi-Node Probe",
     "layoutBlockAiSpecializedChecks": "Specialized Checks",
     "layoutBlockAiCheckHistory": "Check History",
-    "layoutPreviewMaintenanceSlot": "Scheduled maintenance notices appear here when active."
+    "layoutPreviewMaintenanceSlot": "Scheduled maintenance notices appear here when active.",
+    "latencyJitter": "Jitter"
   },
   "ai": {
     "title": "AI models",

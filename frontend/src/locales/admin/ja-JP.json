@@ -1430,7 +1430,13 @@
     "billingLongTerm": "無期限",
     "billingSetLongTerm": "無期限にする",
     "billingExpiresLongTermPlaceholder": "無期限（または YYYY-MM-DD）",
-    "billingPickDate": "有効期限を選択"
+    "billingPickDate": "有効期限を選択",
+    "sortOrder": "並び順",
+    "sortOrderHint": "グループ内で昇順（小さい値が先）",
+    "latencyFieldExpected": "想定レイテンシ（ms・任意）",
+    "latencyFieldExpectedHint": "空欄時は過去7日間のベースラインを自動使用します。",
+    "latencyFieldExpectedPlaceholder": "自動（7日間ベースライン）",
+    "latencyExpectedInvalid": "想定レイテンシは 1〜{max} ms の整数で入力してください。"
   },
   "quick": {
     "lastPush": "最終受信",

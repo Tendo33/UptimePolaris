@@ -31,6 +31,10 @@ export interface AgentLatencySummary {
   target_id: string;
   name: string;
   protocol: LatencyProtocol;
+  expected_ms?: number | null;
+  baseline_ms?: number | null;
+  baseline_sample_count?: number;
+  jitter_ms?: number | null;
   latest_ms: number | null;
   loss_percent: number;
   points: AgentLatencyPoint[];
@@ -69,6 +73,7 @@ export interface AgentLatencyTarget {
   port: number | null;
   interval_seconds: number;
   timeout_ms: number;
+  expected_ms: number | null;
   agent_ids: string[];
   is_public: boolean;
   enabled: boolean;
@@ -85,6 +90,7 @@ export interface AgentLatencyPreset {
   port: number | null;
   interval_seconds: number;
   timeout_ms: number;
+  expected_ms?: number | null;
   is_public: boolean;
 }
 
@@ -116,6 +122,10 @@ export interface PublicAgentLatencySeries {
   target_id: string;
   name: string;
   protocol: LatencyProtocol;
+  expected_ms?: number | null;
+  baseline_ms?: number | null;
+  baseline_sample_count?: number;
+  jitter_ms?: number | null;
   avg_ms: number | null;
   p95_ms: number | null;
   loss_percent: number;
@@ -184,11 +194,52 @@ export function billingExpiryInfo(expiresAt: string | null | undefined): {
   };
 }
 
-export function latencyTone(ms: number | null | undefined): Tone {
+export interface LatencyToneContext {
+  expected_ms?: number | null;
+  baseline_ms?: number | null;
+}
+
+function validPositiveMs(value: number | null | undefined): number | null {
+  return value != null && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+export function latencyTone(ms: number | null | undefined, context?: LatencyToneContext): Tone {
   if (ms == null || !Number.isFinite(ms)) return 'idle';
-  if (ms <= 80) return 'up';
-  if (ms <= 180) return 'warn';
-  return 'down';
+  const expected = validPositiveMs(context?.expected_ms);
+  const baseline = validPositiveMs(context?.baseline_ms);
+  if (expected == null && baseline == null) {
+    if (ms <= 80) return 'up';
+    if (ms <= 180) return 'warn';
+    return 'down';
+  }
+  let warnAt = Infinity;
+  let downAt = Infinity;
+  if (expected != null) {
+    warnAt = Math.min(warnAt, expected * 1.5 + 10);
+    downAt = Math.min(downAt, expected * 2 + 25);
+  }
+  if (baseline != null) {
+    warnAt = Math.min(warnAt, baseline * 1.5 + 10);
+    downAt = Math.min(downAt, baseline * 2 + 25);
+  }
+  if (ms >= downAt) return 'down';
+  if (ms >= warnAt) return 'warn';
+  return 'up';
+}
+
+export function jitterTone(jitterMs: number | null | undefined, context?: LatencyToneContext): Tone {
+  if (jitterMs == null || !Number.isFinite(jitterMs)) return 'idle';
+  const ref = validPositiveMs(context?.expected_ms) ?? validPositiveMs(context?.baseline_ms);
+  if (ref != null) {
+    const warnAt = Math.max(5, ref * 0.1);
+    const downAt = Math.max(15, ref * 0.25);
+    if (jitterMs >= downAt) return 'down';
+    if (jitterMs >= warnAt) return 'warn';
+    return 'up';
+  }
+  if (jitterMs >= 15) return 'down';
+  if (jitterMs >= 5) return 'warn';
+  return 'up';
 }
 
 export function lossTone(lossPercent: number | null | undefined): Tone {

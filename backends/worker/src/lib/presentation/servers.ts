@@ -29,7 +29,7 @@ export async function publicServersForPage(env: Env, page: PageView = DEFAULT_PA
     ml.mem_used,ml.mem_total,ml.disk_used,ml.disk_total,ml.load_1,
     ml.net_up_rate,ml.net_down_rate,ml.net_up_total,ml.net_down_total,ml.uptime
     FROM agents a LEFT JOIN agent_groups g ON g.id=a.group_id
-    LEFT JOIN machine_live ml ON ml.agent_id=a.id WHERE a.active=1 AND a.is_public=1 AND ml.reported_at IS NOT NULL ORDER BY COALESCE(g.weight,0),a.name`);
+    LEFT JOIN machine_live ml ON ml.agent_id=a.id WHERE a.active=1 AND a.is_public=1 AND ml.reported_at IS NOT NULL ORDER BY CASE WHEN g.id IS NULL THEN 1 ELSE 0 END,g.weight,g.name,g.id,a.sort_order,a.name,a.id`);
   const links = await loadAgentTagLinks(env);
   const hosts = await hostViews(env, rows, now, true);
   const summaries = await latencySummaries(env, rows.map(row => String(row.id)), true, undefined, now);

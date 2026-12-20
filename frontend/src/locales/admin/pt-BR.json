@@ -1430,7 +1430,13 @@
     "billingLongTerm": "Permanente",
     "billingSetLongTerm": "Definir permanente",
     "billingExpiresLongTermPlaceholder": "Permanente (ou YYYY-MM-DD)",
-    "billingPickDate": "Escolher data"
+    "billingPickDate": "Escolher data",
+    "sortOrder": "Ordem",
+    "sortOrderHint": "Crescente no grupo (menor primeiro)",
+    "latencyFieldExpected": "Latência esperada (ms, opcional)",
+    "latencyFieldExpectedHint": "Deixe em branco para usar automaticamente a linha de base de 7 dias.",
+    "latencyFieldExpectedPlaceholder": "Automático (base de 7 dias)",
+    "latencyExpectedInvalid": "A latência esperada deve ser um inteiro entre 1 e {max} ms."
   },
   "quick": {
     "lastPush": "Último sinal",

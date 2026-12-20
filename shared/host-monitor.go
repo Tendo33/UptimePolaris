@@ -52,11 +52,15 @@ func validateHostPatch(input Object) error {
 		return failure("invalid_request", 400)
 	}
 	for field, value := range input {
-		if _, ok := hostDefaults[field]; !ok {
-			return failure("invalid_request", 400)
+		if field != "sort_order" {
+			if _, ok := hostDefaults[field]; !ok {
+				return failure("invalid_request", 400)
+			}
 		}
 		valid := false
 		switch field {
+		case "sort_order":
+			valid = hostNumeric(value, -2147483648, 2147483647, true)
 		case "billing_amount":
 			valid = value == nil || hostNumeric(value, 0, math.MaxFloat64, false)
 		case "billing_currency":
@@ -200,7 +204,7 @@ func billingDue(config Object, now int64) bool {
 	return ok && !boolean(config["billing_auto_renew"]) && number(config["billing_alert_days"]) > 0 && float64(date.UnixMilli())/1000-float64(now) <= number(config["billing_alert_days"])*86400
 }
 func validateLatencyTarget(input, previous Object) (Object, error) {
-	defaults := Object{"name": "", "protocol": "tcp", "host": "", "port": nil, "interval_seconds": float64(60), "timeout_ms": float64(3000), "agent_ids": []any{}, "is_public": true, "enabled": true, "sort_order": float64(0)}
+	defaults := Object{"name": "", "protocol": "tcp", "host": "", "port": nil, "interval_seconds": float64(60), "timeout_ms": float64(3000), "expected_ms": nil, "agent_ids": []any{}, "is_public": true, "enabled": true, "sort_order": float64(0)}
 	if input == nil {
 		return nil, failure("invalid_request", 400)
 	}
@@ -234,6 +238,7 @@ func validateLatencyTarget(input, previous Object) (Object, error) {
 	valid["port"] = protocol == "tcp" && hostNumeric(out["port"], 1, 65535, true) || protocol == "icmp" && out["port"] == nil
 	valid["interval_seconds"] = hostNumeric(out["interval_seconds"], 15, 3600, true)
 	valid["timeout_ms"] = hostNumeric(out["timeout_ms"], 500, 15000, true)
+	valid["expected_ms"] = out["expected_ms"] == nil || (hostNumeric(out["expected_ms"], 1, 15000, true) && number(out["expected_ms"]) <= number(out["timeout_ms"]))
 	ids, ok := out["agent_ids"].([]any)
 	valid["agent_ids"] = ok && len(ids) <= 500
 	unique := []string{}
@@ -247,7 +252,7 @@ func validateLatencyTarget(input, previous Object) (Object, error) {
 	_, valid["is_public"] = out["is_public"].(bool)
 	_, valid["enabled"] = out["enabled"].(bool)
 	valid["sort_order"] = hostNumeric(out["sort_order"], -2147483648, 2147483647, true)
-	for _, key := range []string{"name", "protocol", "host", "port", "interval_seconds", "timeout_ms", "agent_ids", "is_public", "enabled", "sort_order"} {
+	for _, key := range []string{"name", "protocol", "host", "port", "interval_seconds", "timeout_ms", "expected_ms", "agent_ids", "is_public", "enabled", "sort_order"} {
 		if !valid[key] {
 			return nil, failure("invalid_latency_"+key, 400)
 		}
@@ -264,6 +269,7 @@ type AgentLatencyPreset struct {
 	Port            *int64 `json:"port"`
 	IntervalSeconds int64  `json:"interval_seconds"`
 	TimeoutMS       int64  `json:"timeout_ms"`
+	ExpectedMS      *int64 `json:"expected_ms,omitempty"`
 	IsPublic        bool   `json:"is_public"`
 }
 
@@ -291,7 +297,7 @@ func validateAgentLatencyPresets(input Object) ([]AgentLatencyPreset, error) {
 			return nil, failure("invalid_request", 400)
 		}
 		for key := range item {
-			if !contains([]string{"id", "name", "protocol", "host", "port", "interval_seconds", "timeout_ms", "is_public"}, key) {
+			if !contains([]string{"id", "name", "protocol", "host", "port", "interval_seconds", "timeout_ms", "expected_ms", "is_public"}, key) {
 				return nil, failure("invalid_request", 400)
 			}
 		}
@@ -326,8 +332,13 @@ func validateAgentLatencyPresets(input Object) ([]AgentLatencyPreset, error) {
 			value := integer(target, "port")
 			port = &value
 		}
+		var expectedMS *int64
+		if target["expected_ms"] != nil {
+			value := integer(target, "expected_ms")
+			expectedMS = &value
+		}
 		presets = append(presets, AgentLatencyPreset{ID: id, Name: str(target, "name"), Protocol: str(target, "protocol"), Host: str(target, "host"), Port: port,
-			IntervalSeconds: integer(target, "interval_seconds"), TimeoutMS: integer(target, "timeout_ms"), IsPublic: boolean(target["is_public"])})
+			IntervalSeconds: integer(target, "interval_seconds"), TimeoutMS: integer(target, "timeout_ms"), ExpectedMS: expectedMS, IsPublic: boolean(target["is_public"])})
 	}
 	for i := range presets {
 		if presets[i].ID != "" {

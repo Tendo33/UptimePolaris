@@ -60,6 +60,7 @@ const EXPECTED_PG_MIGRATIONS = [
   '0049_d1_write_amplification_opt.postgres.sql',
   '0050_direct_results.postgres.sql',
   '0051_qqbot_notification.postgres.sql',
+  '0052_agent_sort_order_latency_expected.postgres.sql',
 ] as const;
 
 export interface MigrateProbeResult {
@@ -103,7 +104,7 @@ export async function probeSchema(
   const required = [
     'runtime_settings.id', 'runtime_settings.json', 'runtime_settings.revision',
     ...['has_ipv4','has_ipv6','billing_amount','billing_currency','billing_cycle','billing_expires_at','billing_auto_renew','billing_alert_days','billing_public','traffic_quota_bytes','traffic_quota_mode','traffic_reset_day','traffic_alert_percent'].map(column => `agents.${column}`),
-    ...['id','name','protocol','host','port','agent_ids','is_public','enabled','interval_seconds','timeout_ms','sort_order','created_at','updated_at'].map(column => `agent_latency_targets.${column}`),
+    ...['id','name','protocol','host','port','agent_ids','is_public','enabled','interval_seconds','timeout_ms','expected_ms','sort_order','created_at','updated_at'].map(column => `agent_latency_targets.${column}`),
     ...['id','target_id','agent_id','latency_ms','success','error','checked_at','target_version'].map(column => `agent_latency_samples.${column}`),
     'agent_probe_jobs.latency_target_id', 'agent_traffic_state.last_observed_at', 'agent_host_alerts.event_key',
     ...['id','title','status','impact','is_public','monitor_ids','created_at','updated_at','resolved_at'].map(column => `incidents.${column}`),
@@ -111,7 +112,7 @@ export async function probeSchema(
     ...['input_price_per_million', 'output_price_per_million'].map(column => `ai_models.${column}`),
     ...['monitor_id', 'node_id', 'scheduled_at', 'source_version', 'observed_at', 'status', 'latency_ms', 'status_code', 'message', 'steps_json', 'days_left', 'records_json', 'addons_json'].map(column => `monitor_probe_samples.${column}`),
     ...['agent_id', 'desired_json', 'desired_revision', 'reported_json', 'applied_revision', 'last_error', 'updated_at'].map((column) => `agent_runtime_configs.${column}`),
-    ...['id', 'name', 'token', 'active', 'is_public', 'group_id', 'options_json', 'created_at', 'updated_at'].map(column => `agents.${column}`),
+    ...['id', 'name', 'token', 'active', 'is_public', 'group_id', 'sort_order', 'options_json', 'created_at', 'updated_at'].map(column => `agents.${column}`),
     ...['agent_id', 'is_public'].map(column => `monitors.${column}`),
     ...['user_id', 'data_url', 'version', 'updated_at'].map((column) => `user_avatars.${column}`),
     ...['monitor_id', 'day', 'total', 'up', 'warn', 'last_minute_ts'].map((column) => `agent_uptime_daily.${column}`),

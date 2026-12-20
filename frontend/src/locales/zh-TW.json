@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "多節點探測結果",
     "layoutBlockAiSpecializedChecks": "專項探測能力",
     "layoutBlockAiCheckHistory": "歷史探測記錄",
-    "layoutPreviewMaintenanceSlot": "有計畫維護視窗時將在此處顯示維護公告。"
+    "layoutPreviewMaintenanceSlot": "有計畫維護視窗時將在此處顯示維護公告。",
+    "latencyJitter": "抖動"
   },
   "ai": {
     "title": "AI 模型",

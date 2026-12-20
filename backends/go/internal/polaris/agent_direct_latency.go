@@ -205,6 +205,9 @@ func (a *App) submitDirectLatencyResults(ctx context.Context, agent, input Objec
 	if err != nil {
 		return nil, err
 	}
+	if accepted > 0 {
+		invalidateLatencySummaryCache(a.store.db)
+	}
 	return Object{"ok": true, "accepted": accepted, "duplicate": int64(len(array(input["samples"]))) - accepted, "rejected": 0}, nil
 }
 

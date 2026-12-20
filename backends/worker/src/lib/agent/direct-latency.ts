@@ -4,7 +4,7 @@ import type { Agent, Env } from '../../types';
 import { parseOptions } from '../../types';
 import { getDB } from '../db/factory';
 import { hostSQL } from './host-monitor';
-import { latencyTarget, loadLatencyTargets } from './latency';
+import { invalidateLatencyTargetsCache, latencyTarget, loadLatencyTargets } from './latency';
 import { findAgentByToken } from './registry';
 
 export class LatencyRequestError extends Error {
@@ -86,6 +86,7 @@ export async function submitDirectLatencyResults(env: Env, agent: Agent, input: 
     throw new LatencyRequestError('latency_target_stale', 409);
   }
   const accepted = counts.reduce((sum, count) => sum + count, 0);
+  if (accepted > 0) invalidateLatencyTargetsCache(env);
   return { ok: true, accepted, duplicate: samples.length - accepted, rejected: 0 };
 }
 

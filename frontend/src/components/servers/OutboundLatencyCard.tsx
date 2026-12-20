@@ -5,6 +5,7 @@ import { MULTI_NODE_COLORS, type MultiNodeSeriesItem } from '@/components/charts
 import { Segmented } from '@/components/ui/Segmented';
 import { useLocale } from '@/i18n/IntlProvider';
 import {
+  jitterTone,
   latencyTone,
   lossTone,
   parsePublicAgentLatencyResponse,
@@ -134,7 +135,9 @@ export function OutboundLatencyCard({
               const swatch = MULTI_NODE_COLORS[idx % MULTI_NODE_COLORS.length];
               const color = dark ? swatch.dark : swatch.light;
               const hidden = hiddenIds.has(target.target_id);
-              const msTone = latencyTone(target.latest_ms);
+              const toneCtx = { expected_ms: target.expected_ms, baseline_ms: target.baseline_ms };
+              const msTone = latencyTone(target.avg_ms, toneCtx);
+              const jTone = jitterTone(target.jitter_ms, toneCtx);
               const lTone = lossTone(target.loss_percent);
               return (
                 <button
@@ -162,7 +165,7 @@ export function OutboundLatencyCard({
                       {target.protocol}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-[11.5px]">
+                  <div className="grid grid-cols-4 gap-2 text-[11.5px]">
                     <div>
                       <span className="block text-[10.5px] text-[var(--polaris-ink-4)]">{t('latencyAvg')}</span>
                       <span
@@ -189,6 +192,23 @@ export function OutboundLatencyCard({
                         )}
                       >
                         {`${target.loss_percent.toFixed(1)}%`}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10.5px] text-[var(--polaris-ink-4)]">{t('latencyJitter')}</span>
+                      <span
+                        className={clsx(
+                          'polaris-num font-semibold',
+                          jTone === 'down'
+                            ? 'text-danger-600'
+                            : jTone === 'warn'
+                              ? 'text-warning-700'
+                              : jTone === 'up'
+                                ? 'text-[var(--polaris-ink)]'
+                                : 'text-[var(--polaris-ink-4)]',
+                        )}
+                      >
+                        {target.jitter_ms != null ? `${Math.round(target.jitter_ms)} ms` : '—'}
                       </span>
                     </div>
                   </div>

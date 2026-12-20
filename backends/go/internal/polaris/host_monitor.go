@@ -11,6 +11,14 @@ import (
 func (a *App) logHostError(phase string, err error) { log.Printf("host_monitor %s: %v", phase, err) }
 
 func (a *App) hostView(ctx context.Context, agent, live Object, public bool) (Object, error) {
+	summaries, err := a.latencySummaries(ctx, str(agent, "id"), public, 0, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	return a.hostViewWithLatency(ctx, agent, live, public, summaries)
+}
+
+func (a *App) hostViewWithLatency(ctx context.Context, agent, live Object, public bool, summaries []Object) (Object, error) {
 	config := hostConfig(agent)
 	state, err := a.store.get(ctx, "agent_traffic", str(agent, "id"))
 	if err != nil {
@@ -32,9 +40,8 @@ func (a *App) hostView(ctx context.Context, agent, live Object, public bool) (Ob
 	for key, value := range trafficView(config, state, time.Now().Unix()) {
 		out[key] = value
 	}
-	summaries, err := a.latencySummaries(ctx, str(agent, "id"), public, 0, time.Now().Unix())
-	if err != nil {
-		return nil, err
+	if summaries == nil {
+		summaries = []Object{}
 	}
 	out["latency_summaries"] = summaries
 	return out, nil

@@ -191,5 +191,9 @@ export const POSTGRES_MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     "name": "0051_qqbot_notification.postgres.sql",
     "sql": "-- Widen the notification provider CHECK constraint to include QQ Official Bot (`qqbot`).\n-- 扩展通知渠道类型约束以支持 QQ 官方机器人（`qqbot`）。\nALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;\nALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN (\n  'telegram','feishu','slack','discord','webhook','apprise','serverchan','qqbot'\n));\n"
+  },
+  {
+    "name": "0052_agent_sort_order_latency_expected.postgres.sql",
+    "sql": "-- Agent manual sort order and latency target expected baseline.\n-- Agent 手动排序字段与延迟目标期望延迟基线。\nALTER TABLE agents\n  ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0\n  CHECK (sort_order BETWEEN -2147483648 AND 2147483647);\n\nALTER TABLE agent_latency_targets\n  ADD COLUMN IF NOT EXISTS expected_ms INTEGER\n  CHECK (expected_ms IS NULL OR (expected_ms BETWEEN 1 AND 15000 AND expected_ms <= timeout_ms));\n\nDROP INDEX IF EXISTS idx_agent_latency_samples_series;\nCREATE INDEX idx_agent_latency_samples_series\n  ON agent_latency_samples(agent_id, target_id, checked_at, success, latency_ms, id);\n"
   }
 ];

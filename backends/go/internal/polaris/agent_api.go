@@ -34,12 +34,57 @@ func (a *App) agentByToken(ctx context.Context, secret string) (Object, error) {
 	}
 	return nil, failure("invalid token", 401)
 }
+func (a *App) agentGroupMap(ctx context.Context) (map[string]Object, error) {
+	list, err := a.store.list(ctx, "agent_group")
+	if err != nil {
+		return nil, err
+	}
+	groups := make(map[string]Object, len(list))
+	for _, g := range list {
+		groups[str(g, "id")] = g
+	}
+	return groups, nil
+}
+
+func sortAgentsWithGroups(agents []Object, groups map[string]Object) {
+	sort.SliceStable(agents, func(i, j int) bool {
+		a, b := agents[i], agents[j]
+		ga, hasA := groups[str(a, "group_id")]
+		gb, hasB := groups[str(b, "group_id")]
+		if hasA != hasB {
+			return hasA
+		}
+		if hasA && hasB {
+			if wa, wb := integer(ga, "weight"), integer(gb, "weight"); wa != wb {
+				return wa < wb
+			}
+			if na, nb := str(ga, "name"), str(gb, "name"); na != nb {
+				return na < nb
+			}
+			if ida, idb := str(ga, "id"), str(gb, "id"); ida != idb {
+				return ida < idb
+			}
+		}
+		if sa, sb := integer(a, "sort_order"), integer(b, "sort_order"); sa != sb {
+			return sa < sb
+		}
+		if na, nb := str(a, "name"), str(b, "name"); na != nb {
+			return na < nb
+		}
+		return str(a, "id") < str(b, "id")
+	})
+}
+
 func (a *App) fleetRow(ctx context.Context, agent Object) (Object, error) {
+	return a.fleetRowWithLatency(ctx, agent, nil, false)
+}
+
+func (a *App) fleetRowWithLatency(ctx context.Context, agent Object, preloaded []Object, hasPreloaded bool) (Object, error) {
 	live, err := a.store.get(ctx, "machine", str(agent, "id"))
 	if err != nil {
 		return nil, err
 	}
-	row := Object{"id": agent["id"], "name": agent["name"], "is_public": agent["is_public"], "active": boolean(agent["active"]), "created_at": agent["created_at"], "group_id": agent["group_id"], "tags": a.tags(ctx, "agent_tag", stringsOf(agent["tag_ids"])), "probe_enabled": boolean(agent["probe_enabled"]), "capabilities": []string{}, "online": agentOnline(live, time.Now().Unix()), "last_reported_at": live["reported_at"], "stale_for_sec": nil, "version_state": "not_reported", "probe_target_count": 0}
+	row := Object{"id": agent["id"], "name": agent["name"], "is_public": agent["is_public"], "sort_order": integer(agent, "sort_order"), "active": boolean(agent["active"]), "created_at": agent["created_at"], "group_id": agent["group_id"], "tags": a.tags(ctx, "agent_tag", stringsOf(agent["tag_ids"])), "probe_enabled": boolean(agent["probe_enabled"]), "capabilities": []string{}, "online": agentOnline(live, time.Now().Unix()), "last_reported_at": live["reported_at"], "stale_for_sec": nil, "version_state": "not_reported", "probe_target_count": 0}
 	for _, field := range []string{"os", "arch", "kernel", "cpu_model", "cpu_cores", "public_ip", "public_ipv6", "isp", "region", "virtualization", "transport", "version", "report_interval_secs", "cpu_usage", "mem_used", "mem_total", "disk_used", "disk_total", "load_1", "process_count", "connections_tcp", "connections_udp"} {
 		row[field] = live[field]
 	}
@@ -67,7 +112,12 @@ func (a *App) fleetRow(ctx context.Context, agent Object) (Object, error) {
 			row["probe_target_count"] = integer(row, "probe_target_count") + 1
 		}
 	}
-	host, err := a.hostView(ctx, agent, live, false)
+	var host Object
+	if hasPreloaded {
+		host, err = a.hostViewWithLatency(ctx, agent, live, false, preloaded)
+	} else {
+		host, err = a.hostView(ctx, agent, live, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -100,18 +150,31 @@ func (a *App) agentRoutes() {
 		if e != nil {
 			return e
 		}
+		groups, err := a.agentGroupMap(r.Context())
+		if err != nil {
+			return err
+		}
+		sortAgentsWithGroups(agents, groups)
 		mirror, err := a.githubMirror(r.Context())
 		if err != nil {
 			return err
 		}
 		refreshAgentReleaseWithMirror(mirror)
+		ids := make([]string, 0, len(agents))
+		for _, agent := range agents {
+			ids = append(ids, str(agent, "id"))
+		}
+		latencyMap, err := a.latencySummariesBatch(r.Context(), ids, false, 0, time.Now().Unix())
+		if err != nil {
+			return err
+		}
 		rows := []Object{}
 		summary := Object{"total": len(agents), "online": 0, "offline": 0, "neverReported": 0, "paused": 0, "behind": 0, "latestVersion": nil}
 		if v := str(cachedAgentManifestWithMirror(mirror), "version"); v != "" {
 			summary["latestVersion"] = v
 		}
 		for _, agent := range agents {
-			row, err := a.fleetRow(r.Context(), agent)
+			row, err := a.fleetRowWithLatency(r.Context(), agent, latencyMap[str(agent, "id")], true)
 			if err != nil {
 				return err
 			}

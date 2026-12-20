@@ -1,4 +1,4 @@
-import { latencySummary, type LatencyTarget, type LatencyPoint, type LatencySummary } from '../../../../../shared/host-monitor';
+import { LATENCY_BASELINE_MIN_SAMPLES, LATENCY_BASELINE_WINDOW_SEC, latencySummary, type LatencyTarget, type LatencyPoint, type LatencySummary } from '../../../../../shared/host-monitor';
 import type { Agent, Env } from '../../types';
 import { parseOptions } from '../../types';
 import { getDB } from '../db/factory';
@@ -9,24 +9,37 @@ import type { ProbeJob } from './probes';
 import { DIRECT_LATENCY_CAPABILITY } from '../../../../../shared/agent-latency';
 
 const LATENCY_TARGETS_CACHE_TTL_MS = 30_000;
+const LATENCY_SUMMARY_CACHE_TTL_MS = 30_000;
 interface LatencyTargetsCacheEntry { at: number; targets: LatencyTarget[] }
+type LatencySummaryItem = LatencySummary & { avg_ms?: number | null; p95_ms?: number | null };
+interface LatencySummaryCacheEntry { at: number; result: Map<string, LatencySummaryItem[]> }
 let d1LatencyTargetsCache = new WeakMap<D1Database, LatencyTargetsCacheEntry>();
 const postgresLatencyTargetsCache = new Map<string, LatencyTargetsCacheEntry>();
+let d1LatencySummaryCache = new WeakMap<D1Database, Map<string, LatencySummaryCacheEntry>>();
+const postgresLatencySummaryCache = new Map<string, Map<string, LatencySummaryCacheEntry>>();
 
 export function invalidateLatencyTargetsCache(env?: Env): void {
   if (!env) {
-    d1LatencyTargetsCache = new WeakMap<D1Database, LatencyTargetsCacheEntry>();
+    d1LatencyTargetsCache = new WeakMap();
     postgresLatencyTargetsCache.clear();
+    d1LatencySummaryCache = new WeakMap();
+    postgresLatencySummaryCache.clear();
     return;
   }
   const target = databaseIdentity(env);
-  if (typeof target === 'string') postgresLatencyTargetsCache.delete(target);
-  else d1LatencyTargetsCache.delete(target);
+  if (typeof target === 'string') {
+    postgresLatencyTargetsCache.delete(target);
+    postgresLatencySummaryCache.delete(target);
+  } else {
+    d1LatencyTargetsCache.delete(target);
+    d1LatencySummaryCache.delete(target);
+  }
 }
 
 export function latencyTarget(row: Record<string, unknown>): LatencyTarget {
   return { id: String(row.id), name: String(row.name), protocol: row.protocol as 'tcp' | 'icmp', host: String(row.host),
     port: row.port == null ? null : Number(row.port), interval_seconds: Number(row.interval_seconds), timeout_ms: Number(row.timeout_ms),
+    expected_ms: row.expected_ms == null ? null : Number(row.expected_ms),
     agent_ids: JSON.parse(String(row.agent_ids)), is_public: Number(row.is_public) === 1, enabled: Number(row.enabled) === 1,
     sort_order: Number(row.sort_order), created_at: String(row.created_at), updated_at: String(row.updated_at) };
 }
@@ -112,28 +125,147 @@ export async function submitLatencyResult(env: Env, agent: Agent, job: Record<st
       FROM agent_probe_jobs WHERE run_id=? AND agent_id=? AND state='completed' AND lease_token=? ON CONFLICT(id) DO NOTHING`),
       params: [new Date(observed * 1000).toISOString(), input.run_id, agent.id, input.lease_token] },
   ]);
-  if (result[0]) return 'accepted';
+  if (result[0]) {
+    invalidateLatencyTargetsCache(env);
+    return 'accepted';
+  }
   const current = await db.queryOne<{ state: string; lease_token: string }>(hostSQL(db, 'SELECT state,lease_token FROM agent_probe_jobs WHERE run_id=?'), [input.run_id]);
   return current?.state === 'completed' && current.lease_token === input.lease_token ? 'duplicate' : 'stale';
 }
 
+function summaryCacheBucket(env: Env): Map<string, LatencySummaryCacheEntry> {
+  const target = databaseIdentity(env);
+  if (typeof target === 'string') {
+    let bucket = postgresLatencySummaryCache.get(target);
+    if (!bucket) { bucket = new Map(); postgresLatencySummaryCache.set(target, bucket); }
+    return bucket;
+  }
+  let bucket = d1LatencySummaryCache.get(target);
+  if (!bucket) { bucket = new Map(); d1LatencySummaryCache.set(target, bucket); }
+  return bucket;
+}
+
+function chunkList<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 export async function latencySummaries(env: Env, ids: string[], publicView: boolean, since?: number, now = Math.floor(Date.now() / 1000)) {
   const db = getDB(env), targets = (await loadLatencyTargets(env)).filter(t => !publicView || t.enabled && t.is_public);
-  const result = new Map<string, (LatencySummary & { avg_ms?: number | null; p95_ms?: number | null })[]>();
+  const result = new Map<string, LatencySummaryItem[]>();
   if (!ids.length) return result;
-  const nowIso = new Date(now * 1000).toISOString();
-  for (const id of ids) {
-    result.set(id, await Promise.all(targets.filter(t => assigned(t, id)).map(async target => {
-      const sql = `SELECT latency_ms,success,checked_at FROM agent_latency_samples WHERE agent_id=? AND target_id=? AND checked_at<=?${since === undefined
-        ? ' ORDER BY checked_at DESC,id DESC LIMIT 20' : ' AND checked_at>=? ORDER BY checked_at,id'}`;
-      const rows = await db.query<Record<string, unknown>>(hostSQL(db, sql), [id, target.id, nowIso, ...(since === undefined ? [] : [new Date(since * 1000).toISOString()])]);
-      if (since === undefined) rows.reverse();
-      const points: LatencyPoint[] = rows.map(r => ({ checked_at: String(r.checked_at), latency_ms: r.latency_ms == null ? null : Number(r.latency_ms), success: Number(r.success) === 1 }));
-      const summary = latencySummary(points);
-      return { target_id: target.id, name: target.name, protocol: target.protocol, latest_ms: summary.latest_ms, loss_percent: summary.loss_percent, points: summary.points,
-        ...(since === undefined ? {} : { avg_ms: summary.avg_ms, p95_ms: summary.p95_ms }) };
-    })));
+  const uniqueIds = [...new Set(ids)];
+  const relevantTargets = targets.filter(t => uniqueIds.some(id => assigned(t, id)));
+  if (!relevantTargets.length) {
+    for (const id of ids) result.set(id, []);
+    return result;
   }
+
+  const cacheKey = `${publicView ? '1' : '0'}|${since ?? 'latest'}|${Math.floor(now / 30)}|${[...uniqueIds].sort().join(',')}`;
+  const bucket = summaryCacheBucket(env);
+  const nowMs = Date.now();
+  const cached = bucket.get(cacheKey);
+  if (cached && nowMs - cached.at < LATENCY_SUMMARY_CACHE_TTL_MS) {
+    const out = new Map<string, LatencySummaryItem[]>();
+    for (const id of ids) out.set(id, structuredClone(cached.result.get(id) ?? []));
+    return out;
+  }
+
+  const nowIso = new Date(now * 1000).toISOString();
+  const baselineSinceIso = new Date((now - LATENCY_BASELINE_WINDOW_SEC) * 1000).toISOString();
+  const sinceIso = since === undefined ? null : new Date(since * 1000).toISOString();
+
+  const pointsByPair = new Map<string, LatencyPoint[]>();
+  const baselineByPair = new Map<string, { baseline_ms: number | null; baseline_sample_count: number; jitter_ms: number | null }>();
+
+  const targetChunks = chunkList(relevantTargets.map(t => t.id), 40);
+  for (const targetChunk of targetChunks) {
+    const agentChunkSize = Math.max(1, Math.min(40, 90 - targetChunk.length - 2));
+    for (const agentChunk of chunkList(uniqueIds, agentChunkSize)) {
+      const aPlace = agentChunk.map(() => '?').join(',');
+      const tPlace = targetChunk.map(() => '?').join(',');
+
+      const pointsSql = sinceIso === null
+        ? `WITH ranked AS (
+             SELECT agent_id,target_id,latency_ms,success,checked_at,id,
+                    ROW_NUMBER() OVER (PARTITION BY agent_id,target_id ORDER BY checked_at DESC,id DESC) AS rn
+             FROM agent_latency_samples
+             WHERE agent_id IN (${aPlace}) AND target_id IN (${tPlace}) AND checked_at>=? AND checked_at<=?
+           )
+           SELECT agent_id,target_id,latency_ms,success,checked_at FROM ranked WHERE rn<=20 ORDER BY agent_id,target_id,checked_at ASC,id ASC`
+        : `SELECT agent_id,target_id,latency_ms,success,checked_at
+           FROM agent_latency_samples
+           WHERE agent_id IN (${aPlace}) AND target_id IN (${tPlace}) AND checked_at<=? AND checked_at>=?
+           ORDER BY agent_id,target_id,checked_at ASC,id ASC`;
+      const pointsParams = sinceIso === null
+        ? [...agentChunk, ...targetChunk, baselineSinceIso, nowIso]
+        : [...agentChunk, ...targetChunk, nowIso, sinceIso];
+      const pointRows = await db.query<Record<string, unknown>>(hostSQL(db, pointsSql), pointsParams);
+      for (const r of pointRows) {
+        const key = `${r.agent_id}\0${r.target_id}`;
+        let list = pointsByPair.get(key);
+        if (!list) { list = []; pointsByPair.set(key, list); }
+        list.push({ checked_at: String(r.checked_at), latency_ms: r.latency_ms == null ? null : Number(r.latency_ms), success: Number(r.success) === 1 });
+      }
+
+      const baselineSql = `WITH ranked AS (
+          SELECT agent_id,target_id,latency_ms,
+                 ROW_NUMBER() OVER (PARTITION BY agent_id,target_id ORDER BY latency_ms ASC,id ASC) AS rn,
+                 COUNT(*) OVER (PARTITION BY agent_id,target_id) AS cnt
+          FROM agent_latency_samples
+          WHERE agent_id IN (${aPlace}) AND target_id IN (${tPlace})
+            AND checked_at>=? AND checked_at<=?
+            AND success=1 AND latency_ms IS NOT NULL
+        )
+        SELECT agent_id,target_id,
+               MAX(cnt) AS sample_count,
+               MAX(CASE WHEN cnt>=${LATENCY_BASELINE_MIN_SAMPLES} AND rn=((cnt+9)/10) THEN latency_ms END) AS p10_ms,
+               MAX(CASE WHEN cnt>=${LATENCY_BASELINE_MIN_SAMPLES} AND rn=((cnt+1)/2) THEN latency_ms END) AS p50_ms,
+               MAX(CASE WHEN cnt>=${LATENCY_BASELINE_MIN_SAMPLES} AND rn=((19*cnt+19)/20) THEN latency_ms END) AS p95_ms
+        FROM ranked
+        WHERE rn IN (1, (cnt+9)/10, (cnt+1)/2, (19*cnt+19)/20)
+        GROUP BY agent_id,target_id`;
+      const baselineRows = await db.query<Record<string, unknown>>(hostSQL(db, baselineSql), [...agentChunk, ...targetChunk, baselineSinceIso, nowIso]);
+      for (const r of baselineRows) {
+        const key = `${r.agent_id}\0${r.target_id}`;
+        const sampleCount = Number(r.sample_count ?? 0);
+        const p10 = r.p10_ms == null ? null : Number(r.p10_ms);
+        const p50 = r.p50_ms == null ? null : Number(r.p50_ms);
+        const p95 = r.p95_ms == null ? null : Number(r.p95_ms);
+        baselineByPair.set(key, {
+          baseline_ms: sampleCount >= LATENCY_BASELINE_MIN_SAMPLES && p10 != null && Number.isFinite(p10) ? p10 : null,
+          baseline_sample_count: sampleCount,
+          jitter_ms: sampleCount >= LATENCY_BASELINE_MIN_SAMPLES && p50 != null && p95 != null && Number.isFinite(p50) && Number.isFinite(p95) ? Math.max(0, p95 - p50) : null,
+        });
+      }
+    }
+  }
+
+  for (const id of ids) {
+    result.set(id, relevantTargets.filter(t => assigned(t, id)).map(target => {
+      const key = `${id}\0${target.id}`;
+      const points = pointsByPair.get(key) ?? [];
+      const summary = latencySummary(points);
+      const baseline = baselineByPair.get(key) ?? { baseline_ms: null, baseline_sample_count: 0, jitter_ms: null };
+      return {
+        target_id: target.id,
+        name: target.name,
+        protocol: target.protocol,
+        expected_ms: target.expected_ms,
+        latest_ms: summary.latest_ms,
+        loss_percent: summary.loss_percent,
+        baseline_ms: baseline.baseline_ms,
+        baseline_sample_count: baseline.baseline_sample_count,
+        jitter_ms: baseline.jitter_ms,
+        points: summary.points,
+        ...(since === undefined ? {} : { avg_ms: summary.avg_ms, p95_ms: summary.p95_ms }),
+      };
+    }));
+  }
+
+  if (bucket.size > 64) bucket.clear();
+  bucket.set(cacheKey, { at: nowMs, result: structuredClone(result) });
   return result;
 }
 

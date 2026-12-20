@@ -32,6 +32,7 @@ function emptyPresetDraft(): PresetDraft {
     port: 443,
     interval_seconds: 60,
     timeout_ms: 5000,
+    expected_ms: null,
     is_public: true,
   };
 }
@@ -105,6 +106,7 @@ export function AgentLatencyPresetsPanel() {
       port: preset.port,
       interval_seconds: preset.interval_seconds,
       timeout_ms: preset.timeout_ms,
+      expected_ms: preset.expected_ms ?? null,
       is_public: preset.is_public,
     });
     setModalOpen(true);
@@ -117,13 +119,24 @@ export function AgentLatencyPresetsPanel() {
       setFormError(t('latencyTargetRequired'));
       return;
     }
+    const timeoutMs = Math.min(60000, Math.max(500, Math.round(draft.timeout_ms || 5000)));
+    let expectedMs: number | null = null;
+    if (draft.expected_ms != null) {
+      const parsed = Math.round(Number(draft.expected_ms));
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 15000 || parsed > timeoutMs) {
+        setFormError(t('latencyExpectedInvalid', { max: Math.min(15000, timeoutMs) }));
+        return;
+      }
+      expectedMs = parsed;
+    }
     const normalized: PresetDraft = {
       name,
       protocol: draft.protocol,
       host,
       port: draft.protocol === 'tcp' ? (draft.port && draft.port > 0 ? Math.min(65535, Math.round(draft.port)) : 443) : null,
       interval_seconds: Math.max(10, Math.round(draft.interval_seconds || 60)),
-      timeout_ms: Math.min(60000, Math.max(500, Math.round(draft.timeout_ms || 5000))),
+      timeout_ms: timeoutMs,
+      expected_ms: expectedMs,
       is_public: Boolean(draft.is_public),
     };
     setSaving(true);
@@ -247,7 +260,7 @@ export function AgentLatencyPresetsPanel() {
                     </div>
                   </td>
                   <td className="polaris-num px-3 py-2.5 font-mono text-[11.5px] text-[var(--polaris-ink-2)]">
-                    {preset.interval_seconds}s · {preset.timeout_ms}ms
+                    {preset.interval_seconds}s · {preset.timeout_ms}ms{preset.expected_ms != null ? ` · ≤${preset.expected_ms}ms` : ''}
                   </td>
                   <td className="px-3 py-2.5">
                     <Switch
@@ -376,6 +389,20 @@ export function AgentLatencyPresetsPanel() {
                 isDisabled={saving}
               />
             </div>
+
+            <Input
+              type="number"
+              size="sm"
+              variant="bordered"
+              min={1}
+              max={Math.min(15000, draft.timeout_ms || 5000)}
+              label={t('latencyFieldExpected')}
+              description={t('latencyFieldExpectedHint')}
+              placeholder={t('latencyFieldExpectedPlaceholder')}
+              value={draft.expected_ms != null ? String(draft.expected_ms) : ''}
+              onValueChange={(val) => setDraft((prev) => ({ ...prev, expected_ms: val.trim() === '' ? null : Number(val) }))}
+              isDisabled={saving}
+            />
 
             <div className="polaris-well flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5">
               <span className="text-[12.5px] text-[var(--polaris-ink)]">{t('latencyColDefaultPublic')}</span>

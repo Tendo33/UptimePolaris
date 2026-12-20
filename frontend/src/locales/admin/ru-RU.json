@@ -1430,7 +1430,13 @@
     "billingLongTerm": "Бессрочно",
     "billingSetLongTerm": "Сделать бессрочным",
     "billingExpiresLongTermPlaceholder": "Бессрочно (или YYYY-MM-DD)",
-    "billingPickDate": "Выбрать дату"
+    "billingPickDate": "Выбрать дату",
+    "sortOrder": "Порядок сортировки",
+    "sortOrderHint": "По возрастанию в группе (меньше — выше)",
+    "latencyFieldExpected": "Ожидаемая задержка (мс, необязательно)",
+    "latencyFieldExpectedHint": "Оставьте пустым для автоматического расчёта по базовой линии за 7 дней.",
+    "latencyFieldExpectedPlaceholder": "Авто (база за 7 дн.)",
+    "latencyExpectedInvalid": "Ожидаемая задержка должна быть целым числом от 1 до {max} мс."
   },
   "quick": {
     "lastPush": "Последний сигнал",

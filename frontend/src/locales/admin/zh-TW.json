@@ -1430,7 +1430,13 @@
     "billingLongTerm": "長期",
     "billingSetLongTerm": "設為長期",
     "billingExpiresLongTermPlaceholder": "長期有效（或 YYYY-MM-DD）",
-    "billingPickDate": "選擇到期日期"
+    "billingPickDate": "選擇到期日期",
+    "sortOrder": "排序權重",
+    "sortOrderHint": "組內升冪，越小越靠前",
+    "latencyFieldExpected": "期望延遲（毫秒，可選）",
+    "latencyFieldExpectedHint": "留空時自動依近 7 天基線判斷；填寫後作為延遲著色參考上限。",
+    "latencyFieldExpectedPlaceholder": "留空使用 7 天基線",
+    "latencyExpectedInvalid": "期望延遲須為 1 至 {max} 之間的整數（毫秒）。"
   },
   "quick": {
     "lastPush": "最近回報",

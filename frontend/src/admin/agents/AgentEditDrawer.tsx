@@ -51,6 +51,7 @@ export function AgentEditDrawer({ agent, onClose, onUpdated }: {
   const [tagIds, setTagIds] = useState<string[]>((agent.tags ?? []).map(tag => tag.id));
   const [savedTaxonomy, setSavedTaxonomy] = useState({ groupId: agent.group_id ?? null, tagIds: (agent.tags ?? []).map(tag => tag.id).sort() });
   const [name, setName] = useState(agent.name);
+  const [sortOrder, setSortOrder] = useState(String(agent.sort_order ?? 0));
   const [active, setActive] = useState(agent.active);
   const [probeEnabled, setProbeEnabled] = useState(agent.probe_enabled !== false);
   const [isPublic, setIsPublic] = useState(agent.is_public === 1);
@@ -77,11 +78,16 @@ export function AgentEditDrawer({ agent, onClose, onUpdated }: {
   const [quotaAlertPct, setQuotaAlertPct] = useState(agent.traffic_alert_percent != null ? String(agent.traffic_alert_percent) : '');
 
   const buildMetaPayload = () => {
+    const parsedSortOrderRaw = sortOrder.trim() === '' ? 0 : Number(sortOrder.trim());
+    const parsedSortOrder = Number.isFinite(parsedSortOrderRaw)
+      ? Math.max(-2147483648, Math.min(2147483647, Math.trunc(parsedSortOrderRaw)))
+      : 0;
     const parsedAmount = billingAmount.trim() === '' ? null : Number(billingAmount);
     const parsedAlertDays = billingAlertDays.trim() === '' ? null : Math.max(0, Math.round(Number(billingAlertDays)));
     const parsedResetDay = Math.min(28, Math.max(1, Math.round(Number(quotaResetDay) || 1)));
     const parsedAlertPct = quotaAlertPct.trim() === '' ? null : Math.min(100, Math.max(1, Math.round(Number(quotaAlertPct))));
     return {
+      sort_order: parsedSortOrder,
       billing_amount: parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : null,
       billing_currency: billingCurrency || 'USD',
       billing_cycle: (billingCycle || null) as BillingCycle | null,
@@ -262,17 +268,31 @@ export function AgentEditDrawer({ agent, onClose, onUpdated }: {
         <DrawerBody className="polaris-scroll-x gap-4 py-4">
           {/* Basic identity & visibility / 基本信息与公开展示 */}
           <section className="polaris-card flex flex-col gap-3.5 p-4" aria-label={t('colName')}>
-            <Input
-              size="sm"
-              variant="bordered"
-              label={t('colName')}
-              value={name}
-              onValueChange={setName}
-              maxLength={200}
-              isRequired
-              isDisabled={busy}
-              autoFocus
-            />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_9.5rem]">
+              <Input
+                size="sm"
+                variant="bordered"
+                label={t('colName')}
+                value={name}
+                onValueChange={setName}
+                maxLength={200}
+                isRequired
+                isDisabled={busy}
+                autoFocus
+              />
+              <Input
+                type="number"
+                size="sm"
+                variant="bordered"
+                step={1}
+                label={t('sortOrder')}
+                description={t('sortOrderHint')}
+                placeholder="0"
+                value={sortOrder}
+                onValueChange={setSortOrder}
+                isDisabled={busy}
+              />
+            </div>
             {taxonomy.enabled ? (
               <TaxonomyFields
                 groups={taxonomy.groups}

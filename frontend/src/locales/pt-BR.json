@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "Sonda multinó",
     "layoutBlockAiSpecializedChecks": "Verificações especializadas",
     "layoutBlockAiCheckHistory": "Histórico de verificações",
-    "layoutPreviewMaintenanceSlot": "Avisos de manutenção programada aparecem aqui quando ativos."
+    "layoutPreviewMaintenanceSlot": "Avisos de manutenção programada aparecem aqui quando ativos.",
+    "latencyJitter": "Jitter"
   },
   "ai": {
     "title": "Modelos de IA",

@@ -225,7 +225,7 @@ func (a *App) databaseMigration(w http.ResponseWriter, r *http.Request) error {
 				}
 				if name == "agent_latency_targets" {
 					expectedType = "text"
-					if contains([]string{"port", "interval_seconds", "timeout_ms", "is_public", "enabled", "sort_order"}, column) {
+					if contains([]string{"port", "interval_seconds", "timeout_ms", "is_public", "enabled", "sort_order", "expected_ms"}, column) {
 						expectedType = "integer"
 					}
 				}

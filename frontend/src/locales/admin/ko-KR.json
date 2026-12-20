@@ -1430,7 +1430,13 @@
     "billingLongTerm": "무기한",
     "billingSetLongTerm": "무기한 설정",
     "billingExpiresLongTermPlaceholder": "무기한 (또는 YYYY-MM-DD)",
-    "billingPickDate": "만료일 선택"
+    "billingPickDate": "만료일 선택",
+    "sortOrder": "정렬 순서",
+    "sortOrderHint": "그룹 내 오름차순 (작을수록 앞)",
+    "latencyFieldExpected": "예상 지연 시간 (ms, 선택)",
+    "latencyFieldExpectedHint": "비워 두면 최근 7일 기준선을 자동으로 사용합니다.",
+    "latencyFieldExpectedPlaceholder": "자동 (7일 기준선)",
+    "latencyExpectedInvalid": "예상 지연 시간은 1~{max} ms 사이의 정수여야 합니다."
   },
   "quick": {
     "lastPush": "마지막 수신",

@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "Sonde multi-nœuds",
     "layoutBlockAiSpecializedChecks": "Contrôles spécialisés",
     "layoutBlockAiCheckHistory": "Historique des contrôles",
-    "layoutPreviewMaintenanceSlot": "Les avis de maintenance planifiée s’afficheront ici."
+    "layoutPreviewMaintenanceSlot": "Les avis de maintenance planifiée s’afficheront ici.",
+    "latencyJitter": "Gigue"
   },
   "ai": {
     "title": "Modèles IA",

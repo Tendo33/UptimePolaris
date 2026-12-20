@@ -42,6 +42,7 @@ export interface FleetAgent extends AgentTelemetryExtension {
   tags: Array<{ id: string; name: string; color: string }>;
   id: string;
   name: string;
+  sort_order?: number;
   is_public: number;
   active: boolean;
   created_at: number;

@@ -529,7 +529,8 @@
     "layoutBlockMultiNodeProbe": "다중 노드 프로브",
     "layoutBlockAiSpecializedChecks": "전용 점검 기능",
     "layoutBlockAiCheckHistory": "점검 기록",
-    "layoutPreviewMaintenanceSlot": "예정된 점검 일정이 있으면 여기에 공지가 표시됩니다."
+    "layoutPreviewMaintenanceSlot": "예정된 점검 일정이 있으면 여기에 공지가 표시됩니다.",
+    "latencyJitter": "지터"
   },
   "ai": {
     "title": "AI 모델",

@@ -721,4 +721,13 @@ export const BOOTSTRAP_FILES: readonly BootstrapFile[] = [
       "ALTER TABLE notifications_new RENAME TO notifications",
     ],
   },
+  {
+    name: "0072_agent_sort_order_latency_expected.sql",
+    statements: [
+      "ALTER TABLE agents\n  ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0\n  CHECK (sort_order BETWEEN -2147483648 AND 2147483647)",
+      "ALTER TABLE agent_latency_targets\n  ADD COLUMN expected_ms INTEGER\n  CHECK (expected_ms IS NULL OR (expected_ms BETWEEN 1 AND 15000 AND expected_ms <= timeout_ms))",
+      "DROP INDEX IF EXISTS idx_agent_latency_samples_series",
+      "CREATE INDEX idx_agent_latency_samples_series\n  ON agent_latency_samples(agent_id, target_id, checked_at, success, latency_ms, id)",
+    ],
+  },
 ];
