@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
+import { workerBundlePlugins } from '../helpers/bundle-worker.mjs';
 import { makeStoredZip } from '../helpers/zip.mjs';
 
 const client = await build({
@@ -253,7 +254,7 @@ const versionWorker = await build({
     import { versionRoutes } from './backends/worker/src/lib/updates/version';
     export default { fetch: (request, env, ctx) => versionRoutes.fetch(request, env, ctx) };
   `, resolveDir: process.cwd() },
-  bundle: true, write: false, format: 'esm', platform: 'neutral', target: 'es2022', logLevel: 'error',
+  bundle: true, write: false, format: 'esm', platform: 'neutral', target: 'es2022', logLevel: 'error', plugins: workerBundlePlugins(),
 });
 let versionMode = 'redirect';
 const versionCalls = [];
@@ -262,6 +263,7 @@ const taggedRelease = 'https://github.com/XingLingQAQ/UptimePolaris/releases/dow
 const releaseAsset = 'https://release-assets.githubusercontent.com/fixture/polaris-update.json';
 const versionFixture = new Miniflare({
   modules: true, script: versionWorker.outputFiles[0].text, compatibilityDate: '2025-01-01',
+  d1Databases: { DB: 'version-check-fixture' },
   outboundService(request) {
     const url = new URL(request.url);
     assert.notEqual(url.hostname, 'api.github.com');
@@ -282,6 +284,7 @@ const versionFixture = new Miniflare({
   },
 });
 try {
+  await applyD1Migrations(await versionFixture.getD1Database('DB'));
   const check = () => versionFixture.dispatchFetch('https://fixture.test/api/admin/version?refresh=1');
   for (const mode of ['redirect', 'wrong_repo', 'prerelease', 'cdn_first', 'invalid', 'mismatch', 'large']) {
     versionMode = mode;

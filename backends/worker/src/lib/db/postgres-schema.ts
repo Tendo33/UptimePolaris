@@ -195,5 +195,9 @@ export const POSTGRES_MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     "name": "0052_agent_sort_order_latency_expected.postgres.sql",
     "sql": "-- Agent manual sort order and latency target expected baseline.\n-- Agent 手动排序字段与延迟目标期望延迟基线。\nALTER TABLE agents\n  ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0\n  CHECK (sort_order BETWEEN -2147483648 AND 2147483647);\n\nALTER TABLE agent_latency_targets\n  ADD COLUMN IF NOT EXISTS expected_ms INTEGER\n  CHECK (expected_ms IS NULL OR (expected_ms BETWEEN 1 AND 15000 AND expected_ms <= timeout_ms));\n\nDROP INDEX IF EXISTS idx_agent_latency_samples_series;\nCREATE INDEX idx_agent_latency_samples_series\n  ON agent_latency_samples(agent_id, target_id, checked_at, success, latency_ms, id);\n"
+  },
+  {
+    "name": "0053_agent_latency_series_order.postgres.sql",
+    "sql": "-- Put the tie-breaker next to the timestamp so the latest-samples read can stop at its limit.\n-- 将并列时间的排序键放在时间戳之后，使最近样本查询达到上限即可停止。\nDROP INDEX idx_agent_latency_samples_series;\nCREATE INDEX idx_agent_latency_samples_series\n  ON agent_latency_samples(agent_id, target_id, checked_at, id, success, latency_ms);\n"
   }
 ];

@@ -178,6 +178,36 @@ export async function latencySummaries(env: Env, ids: string[], publicView: bool
 
   const pointsByPair = new Map<string, LatencyPoint[]>();
   const baselineByPair = new Map<string, { baseline_ms: number | null; baseline_sample_count: number; jitter_ms: number | null }>();
+  const addPoints = (rows: Record<string, unknown>[]) => {
+    for (const r of rows) {
+      const key = `${r.agent_id}\0${r.target_id}`;
+      let list = pointsByPair.get(key);
+      if (!list) { list = []; pointsByPair.set(key, list); }
+      list.push({ checked_at: String(r.checked_at), latency_ms: r.latency_ms == null ? null : Number(r.latency_ms), success: Number(r.success) === 1 });
+    }
+  };
+
+  if (sinceIso === null) {
+    // Each series is limited by its index; the 7-day window is for the baseline only.
+    // 每条序列通过索引只取最近 20 行；7 天窗口仅用于基线。
+    const pairs = relevantTargets.flatMap(t => uniqueIds.filter(id => assigned(t, id)).map(id => [id, t.id]));
+    const latest = `SELECT * FROM (
+      SELECT agent_id,target_id,latency_ms,success,checked_at,id FROM agent_latency_samples
+      WHERE agent_id=? AND target_id=? AND checked_at<=?
+      ORDER BY checked_at DESC,id DESC LIMIT 20
+    ) AS recent`;
+    for (const batch of chunkList(pairs, 30)) {
+      const sql = batch.map(() => latest).join(' UNION ALL ');
+      const rows = await db.query<Record<string, unknown>>(hostSQL(db, sql), batch.flatMap(([id, target]) => [id, target, nowIso]));
+      // Sort the bounded result, not the stored history. Keep timestamp ties stable by ID.
+      rows.sort((a, b) => {
+        const checked = String(a.checked_at).localeCompare(String(b.checked_at));
+        if (checked || a.id === b.id) return checked;
+        return String(a.id) < String(b.id) ? -1 : 1;
+      });
+      addPoints(rows);
+    }
+  }
 
   const targetChunks = chunkList(relevantTargets.map(t => t.id), 40);
   for (const targetChunk of targetChunks) {
@@ -186,27 +216,12 @@ export async function latencySummaries(env: Env, ids: string[], publicView: bool
       const aPlace = agentChunk.map(() => '?').join(',');
       const tPlace = targetChunk.map(() => '?').join(',');
 
-      const pointsSql = sinceIso === null
-        ? `WITH ranked AS (
-             SELECT agent_id,target_id,latency_ms,success,checked_at,id,
-                    ROW_NUMBER() OVER (PARTITION BY agent_id,target_id ORDER BY checked_at DESC,id DESC) AS rn
-             FROM agent_latency_samples
-             WHERE agent_id IN (${aPlace}) AND target_id IN (${tPlace}) AND checked_at>=? AND checked_at<=?
-           )
-           SELECT agent_id,target_id,latency_ms,success,checked_at FROM ranked WHERE rn<=20 ORDER BY agent_id,target_id,checked_at ASC,id ASC`
-        : `SELECT agent_id,target_id,latency_ms,success,checked_at
+      if (sinceIso !== null) {
+        const pointsSql = `SELECT agent_id,target_id,latency_ms,success,checked_at
            FROM agent_latency_samples
            WHERE agent_id IN (${aPlace}) AND target_id IN (${tPlace}) AND checked_at<=? AND checked_at>=?
            ORDER BY agent_id,target_id,checked_at ASC,id ASC`;
-      const pointsParams = sinceIso === null
-        ? [...agentChunk, ...targetChunk, baselineSinceIso, nowIso]
-        : [...agentChunk, ...targetChunk, nowIso, sinceIso];
-      const pointRows = await db.query<Record<string, unknown>>(hostSQL(db, pointsSql), pointsParams);
-      for (const r of pointRows) {
-        const key = `${r.agent_id}\0${r.target_id}`;
-        let list = pointsByPair.get(key);
-        if (!list) { list = []; pointsByPair.set(key, list); }
-        list.push({ checked_at: String(r.checked_at), latency_ms: r.latency_ms == null ? null : Number(r.latency_ms), success: Number(r.success) === 1 });
+        addPoints(await db.query<Record<string, unknown>>(hostSQL(db, pointsSql), [...agentChunk, ...targetChunk, nowIso, sinceIso]));
       }
 
       const baselineSql = `WITH ranked AS (

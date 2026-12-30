@@ -223,15 +223,24 @@ let agentToken = null;
 
   const ws = upgradeRes.webSocket;
   ws.accept();
+  function sendFrame(socket, frame, eventType = 'message') {
+    return new Promise((resolve, reject) => {
+      const finish = (error, value) => {
+        clearTimeout(timer);
+        socket.removeEventListener(eventType, onEvent);
+        if (error) reject(error); else resolve(value);
+      };
+      const onEvent = event => finish(null, eventType === 'message' ? JSON.parse(String(event.data)) : event.code);
+      const timer = setTimeout(() => finish(new Error(`Agent frame ${frame.id} timed out waiting for ${eventType}`)), 5000);
+      socket.addEventListener(eventType, onEvent, { once: true });
+      socket.send(JSON.stringify(frame));
+    });
+  }
   const acknowledgements = [];
   ws.addEventListener('message', (event) => {
     try { acknowledgements.push(JSON.parse(String(event.data))); } catch { /* Ignore non-JSON frames. / 忽略非 JSON 帧。 */ }
   });
 
-  // Give the runtime a tick to route the frame listeners before sending.
-  // Miniflare fires 'message' synchronously once accepted, so a single
-  // microtask is enough.
-  // 发送前让运行时有机会注册帧监听器；Miniflare 接受后同步触发 message，一个微任务即可。
   const basicFrame = {
     jsonrpc: '2.0',
     id: 1,
@@ -249,12 +258,7 @@ let agentToken = null;
       report_interval_secs: 60,
     },
   };
-  ws.send(JSON.stringify(basicFrame));
-
-  // 等待本地 WebSocket 处理器完成写入和发送确认。
-  // Wait for the local WebSocket handler to persist and acknowledge the frame.
-  await new Promise((r) => setTimeout(r, 200));
-  eq('basicReport is acknowledged after its write', acknowledgements[0], {
+  eq('basicReport is acknowledged after its write', await sendFrame(ws, basicFrame), {
     jsonrpc: '2.0', id: 1, result: { ack: true, ignored: false },
   });
 
@@ -272,7 +276,7 @@ let agentToken = null;
   // Now the periodic report frame.
   // 接下来发送周期性 report 帧。
   const observedAt = Math.floor(Date.now() / 1000);
-  ws.send(JSON.stringify({
+  const reportAck = await sendFrame(ws, {
     jsonrpc: '2.0',
     id: 2,
     method: 'report',
@@ -308,9 +312,8 @@ let agentToken = null;
       process: 180,
       message: 'all good',
     },
-  }));
-  await new Promise((r) => setTimeout(r, 200));
-  eq('report is acknowledged after its write', acknowledgements[1], {
+  });
+  eq('report is acknowledged after its write', reportAck, {
     jsonrpc: '2.0', id: 2, result: { ack: true, ignored: false },
   });
 
@@ -332,20 +335,13 @@ let agentToken = null;
   ].every((v) => v !== null), [live?.os, live?.arch, live?.cpu_model]);
 
   await db.exec("CREATE TRIGGER fail_agent_update BEFORE UPDATE ON machine_live BEGIN SELECT RAISE(FAIL, 'fixture write failure'); END");
-  ws.send(JSON.stringify({ ...basicFrame, id: 3 }));
-  await new Promise((r) => setTimeout(r, 200));
+  eq('persistence failure closes the connection', await sendFrame(ws, { ...basicFrame, id: 3 }, 'close'), 1011);
   eq('failed database write receives no acknowledgement', acknowledgements.length, 2);
   await db.exec('DROP TRIGGER fail_agent_update');
   const replayUpgrade = await mf.dispatchFetch(`${origin}/api/public/agent/${agentToken}`, { headers: { Upgrade: 'websocket' } });
   const replaySocket = replayUpgrade.webSocket;
   replaySocket.accept();
-  const replayAcks = [];
-  replaySocket.addEventListener('message', (event) => {
-    try { replayAcks.push(JSON.parse(String(event.data))); } catch { /* Ignore non-JSON frames. / 忽略非 JSON 帧。 */ }
-  });
-  replaySocket.send(JSON.stringify({ ...basicFrame, id: 3 }));
-  await new Promise((r) => setTimeout(r, 200));
-  eq('replayed write is acknowledged once persisted', replayAcks[0], {
+  eq('replayed write is acknowledged once persisted', await sendFrame(replaySocket, { ...basicFrame, id: 3 }), {
     jsonrpc: '2.0', id: 3, result: { ack: true, ignored: false },
   });
 

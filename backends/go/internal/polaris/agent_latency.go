@@ -12,10 +12,15 @@ import (
 	"time"
 )
 
+const (
+	latencySeriesColumns = "agent_id, target_id, checked_at, id, success, latency_ms"
+	latencySeriesIndex   = "CREATE INDEX IF NOT EXISTS idx_agent_latency_samples_series ON agent_latency_samples(" + latencySeriesColumns + ")"
+)
+
 var latencySchema = []string{
 	`CREATE TABLE IF NOT EXISTS agent_latency_targets(id TEXT PRIMARY KEY,name TEXT NOT NULL,protocol TEXT NOT NULL CHECK(protocol IN ('tcp','icmp')),host TEXT NOT NULL,port INTEGER,interval_seconds INTEGER NOT NULL DEFAULT 60 CHECK(interval_seconds BETWEEN 15 AND 3600),timeout_ms INTEGER NOT NULL DEFAULT 3000 CHECK(timeout_ms BETWEEN 500 AND 15000),agent_ids TEXT NOT NULL DEFAULT '[]',is_public INTEGER NOT NULL DEFAULT 1 CHECK(is_public IN (0,1)),enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,expected_ms INTEGER CHECK(expected_ms IS NULL OR (expected_ms BETWEEN 1 AND 15000 AND expected_ms <= timeout_ms)),CHECK((protocol='tcp' AND port BETWEEN 1 AND 65535 AND port IS NOT NULL) OR(protocol='icmp' AND port IS NULL)))`,
 	`CREATE TABLE IF NOT EXISTS agent_latency_samples(id TEXT PRIMARY KEY,target_id TEXT NOT NULL REFERENCES agent_latency_targets(id) ON DELETE CASCADE,agent_id TEXT NOT NULL,latency_ms DOUBLE PRECISION,success INTEGER NOT NULL CHECK(success IN (0,1)),error TEXT,checked_at TEXT NOT NULL,target_version TEXT)`,
-	`CREATE INDEX IF NOT EXISTS idx_agent_latency_samples_series ON agent_latency_samples(agent_id,target_id,checked_at,success,latency_ms,id)`,
+	latencySeriesIndex,
 	`CREATE INDEX IF NOT EXISTS idx_agent_latency_samples_retention ON agent_latency_samples(checked_at)`,
 }
 
@@ -61,11 +66,11 @@ func upgradeLatencySchema(ctx context.Context, db *sql.DB, pg bool, existingTx *
 			if err != nil && err != sql.ErrNoRows {
 				return err
 			}
-			if !strings.Contains(indexDef, "latency_ms") {
+			if !strings.Contains(indexDef, "("+latencySeriesColumns+")") {
 				if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS idx_agent_latency_samples_series`); err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, `CREATE INDEX idx_agent_latency_samples_series ON agent_latency_samples(agent_id,target_id,checked_at,success,latency_ms,id)`); err != nil {
+				if _, err := tx.ExecContext(ctx, latencySeriesIndex); err != nil {
 					return err
 				}
 			}
@@ -93,9 +98,15 @@ func upgradeLatencySchema(ctx context.Context, db *sql.DB, pg bool, existingTx *
 		if err != nil {
 			return err
 		}
-		idxCols := 0
+		var idxCols []string
 		for idxRows.Next() {
-			idxCols++
+			var seq, cid int
+			var name string
+			if err = idxRows.Scan(&seq, &cid, &name); err != nil {
+				idxRows.Close()
+				return err
+			}
+			idxCols = append(idxCols, name)
 		}
 		if err = idxRows.Err(); err != nil {
 			idxRows.Close()
@@ -104,11 +115,11 @@ func upgradeLatencySchema(ctx context.Context, db *sql.DB, pg bool, existingTx *
 		if err = idxRows.Close(); err != nil {
 			return err
 		}
-		if idxCols < 6 {
+		if strings.Join(idxCols, ", ") != latencySeriesColumns {
 			if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS idx_agent_latency_samples_series`); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `CREATE INDEX idx_agent_latency_samples_series ON agent_latency_samples(agent_id,target_id,checked_at,success,latency_ms,id)`); err != nil {
+			if _, err := tx.ExecContext(ctx, latencySeriesIndex); err != nil {
 				return err
 			}
 		}
@@ -561,6 +572,65 @@ func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, publ
 	baselineSinceISO := hostISO(now - latencyBaselineWindowSec)
 	pointsByPair := map[string][]Object{}
 	baselineByPair := map[string]latencyBaselineEntry{}
+	readPoints := func(query string, args []any) error {
+		rows, err := a.store.db.QueryContext(ctx, a.store.query(query), args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var agentID, targetID, checked string
+			var latency *float64
+			var success int
+			if err := rows.Scan(&agentID, &targetID, &latency, &success, &checked); err != nil {
+				return err
+			}
+			var value any
+			if latency != nil {
+				value = *latency
+			}
+			key := agentID + "\x00" + targetID
+			pointsByPair[key] = append(pointsByPair[key], Object{"latency_ms": value, "success": success == 1, "checked_at": checked})
+		}
+		return rows.Err()
+	}
+	if since == 0 {
+		// The baseline window does not limit the latest readings for quiet agents.
+		// 基线窗口不限制低频上报 Agent 的最近样本。
+		const latest = `SELECT * FROM (
+			SELECT agent_id,target_id,latency_ms,success,checked_at,id FROM agent_latency_samples
+			WHERE agent_id=? AND target_id=? AND checked_at<=?
+			ORDER BY checked_at DESC,id DESC LIMIT 20
+		) AS recent`
+		var seeks []string
+		var args []any
+		flush := func() error {
+			if len(seeks) == 0 {
+				return nil
+			}
+			query := "SELECT agent_id,target_id,latency_ms,success,checked_at FROM (" + strings.Join(seeks, " UNION ALL ") + ") AS points ORDER BY agent_id,target_id,checked_at,id"
+			err := readPoints(query, args)
+			seeks, args = seeks[:0], args[:0]
+			return err
+		}
+		for _, target := range relevant {
+			for _, id := range uniqueAgents {
+				if !latencyAssigned(target, id) {
+					continue
+				}
+				seeks = append(seeks, latest)
+				args = append(args, id, str(target, "id"), nowISO)
+				if len(seeks) == latencyBatchChunkSize {
+					if err := flush(); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+		if err := flush(); err != nil {
+			return nil, err
+		}
+	}
 
 	for _, targetChunk := range chunkStrings(targetIDs, latencyBatchChunkSize) {
 		targetPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(targetChunk)), ",")
@@ -575,50 +645,14 @@ func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, publ
 				baseArgs = append(baseArgs, id)
 			}
 
-			var pointsQuery string
-			pointsArgs := append([]any{}, baseArgs...)
-			if since == 0 {
-				pointsQuery = `WITH ranked AS (
-					SELECT agent_id,target_id,latency_ms,success,checked_at,id,
-					       ROW_NUMBER() OVER (PARTITION BY agent_id,target_id ORDER BY checked_at DESC,id DESC) AS rn
-					FROM agent_latency_samples
-					WHERE agent_id IN (` + agentPlaceholders + `) AND target_id IN (` + targetPlaceholders + `) AND checked_at>=? AND checked_at<=?
-				)
-				SELECT agent_id,target_id,latency_ms,success,checked_at FROM ranked WHERE rn<=20 ORDER BY agent_id,target_id,checked_at ASC,id ASC`
-				pointsArgs = append(pointsArgs, baselineSinceISO, nowISO)
-			} else {
-				pointsQuery = `SELECT agent_id,target_id,latency_ms,success,checked_at
+			if since != 0 {
+				pointsQuery := `SELECT agent_id,target_id,latency_ms,success,checked_at
 					FROM agent_latency_samples
 					WHERE agent_id IN (` + agentPlaceholders + `) AND target_id IN (` + targetPlaceholders + `) AND checked_at<=? AND checked_at>=?
 					ORDER BY agent_id,target_id,checked_at ASC,id ASC`
-				pointsArgs = append(pointsArgs, nowISO, hostISO(since))
-			}
-
-			rows, err := a.store.db.QueryContext(ctx, a.store.query(pointsQuery), pointsArgs...)
-			if err != nil {
-				return nil, err
-			}
-			for rows.Next() {
-				var agentID, targetID, checked string
-				var latency *float64
-				var success int
-				if err = rows.Scan(&agentID, &targetID, &latency, &success, &checked); err != nil {
-					rows.Close()
+				if err := readPoints(pointsQuery, append(baseArgs, nowISO, hostISO(since))); err != nil {
 					return nil, err
 				}
-				var value any
-				if latency != nil {
-					value = *latency
-				}
-				key := agentID + "\x00" + targetID
-				pointsByPair[key] = append(pointsByPair[key], Object{"latency_ms": value, "success": success == 1, "checked_at": checked})
-			}
-			if err = rows.Err(); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if err = rows.Close(); err != nil {
-				return nil, err
 			}
 
 			baselineQuery := fmt.Sprintf(`WITH ranked AS (

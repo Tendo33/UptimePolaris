@@ -730,4 +730,11 @@ export const BOOTSTRAP_FILES: readonly BootstrapFile[] = [
       "CREATE INDEX idx_agent_latency_samples_series\n  ON agent_latency_samples(agent_id, target_id, checked_at, success, latency_ms, id)",
     ],
   },
+  {
+    name: "0073_agent_latency_series_order.sql",
+    statements: [
+      "DROP INDEX idx_agent_latency_samples_series",
+      "CREATE INDEX idx_agent_latency_samples_series\n  ON agent_latency_samples(agent_id, target_id, checked_at, id, success, latency_ms)",
+    ],
+  },
 ];

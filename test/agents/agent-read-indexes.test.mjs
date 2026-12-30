@@ -141,10 +141,16 @@ try {
   assert.equal(summary.latest_ms, null);
   assert.equal(summary.loss_percent, 20);
   assert.equal(Object.hasOwn(summary, 'avg_ms'), false);
-  const sampleQueries = calls.slice(beforeSummary).filter(q => q.sql.includes('FROM agent_latency_samples'));
+  assert.equal(summary.baseline_sample_count, 0, 'older samples remain visible without affecting the 7-day baseline');
+  const sampleQueries = calls.slice(beforeSummary).filter(q => q.sql.includes('LIMIT 20'));
+  assert.equal(sampleQueries.length, 1);
   for (const query of sampleQueries) await plan('latest 20 samples', query, 'idx_agent_latency_samples_series');
   const rowsRead = sampleQueries.reduce((total, query) => total + query.rowsRead, 0);
   assert.ok(rowsRead <= 60, `latest 20 read ${rowsRead} rows from a 2000-row series`);
+  const baseline = calls.slice(beforeSummary).find(q => q.sql.includes('AS p10_ms'));
+  assert.ok(baseline);
+  const baselineRead = (await db.prepare(`EXPLAIN QUERY PLAN ${baseline.sql}`).bind(...baseline.params).all()).results.map(r => r.detail).join('\n');
+  assert.match(baselineRead, /SEARCH agent_latency_samples USING COVERING INDEX idx_agent_latency_samples_series .*checked_at[>?=]+.*checked_at[<?=]+/);
   const ranged = await runtime.latencySummaries(env, [agent.id], true, now - 61 * 86400, now);
   assert.equal(ranged.get(agent.id)[0].points.length, 2000);
   assert.equal(ranged.get(agent.id)[0].avg_ms, 1000);

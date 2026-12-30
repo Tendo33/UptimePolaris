@@ -134,7 +134,7 @@ function callback(file, name) {
 
 {
   const draftRef = { current: { 'site.title': 'first', 'security.loginMaxAttempts': 7 } };
-  const draftVersions = { current: new Map() };
+  const draftVersions = { current: new Map([['site.title', 1], ['security.loginMaxAttempts', 1]]) };
   const pendingSaves = { current: new Map() };
   const invalidDrafts = { current: new Set() };
   const GROUP_KEYS = { site: ['site.title'], security: ['security.loginMaxAttempts'] };
@@ -152,6 +152,7 @@ function callback(file, name) {
   const first = save('site');
   await Promise.resolve();
   draftRef.current = { ...draftRef.current, 'site.title': 'second' };
+  draftVersions.current.set('site.title', 2);
   const second = save('site');
   const security = save('security');
   await Promise.resolve();

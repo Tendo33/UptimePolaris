@@ -212,6 +212,18 @@ func TestLatencyExpectedMsAndSevenDayBaseline(t *testing.T) {
 		t.Fatalf("full jitter_ms = %v, want 45", tf["jitter_ms"])
 	}
 
+	// The latest samples and the baseline deliberately use different windows.
+	if _, err := s.app.store.db.ExecContext(ctx, "DELETE FROM agent_latency_samples WHERE target_id=? AND checked_at>=?", targetID, hostISO(now-7*86400)); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.app.latencySummaries(ctx, agentID, true, 0, now)
+	if err != nil || len(latest) != 1 {
+		t.Fatalf("latest quiet-agent samples: %v, %v", latest, err)
+	}
+	if len(array(latest[0]["points"])) != 5 || number(latest[0]["latest_ms"]) != 50 || integer(latest[0], "baseline_sample_count") != 0 {
+		t.Fatalf("expected older samples without a 7-day baseline, got %v", latest[0])
+	}
+
 	// Clear expected_ms to null and confirm persistence.
 	updated := call("PUT", "/api/admin/agent-latency-targets/"+targetID, Object{"expected_ms": nil}, true, 200)
 	if object(updated["target"])["expected_ms"] != nil {
