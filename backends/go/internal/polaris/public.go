@@ -232,7 +232,10 @@ func (a *App) source(ctx context.Context, m, live Object) Object {
 		agent, _ := a.store.get(ctx, "agent", id)
 		machine, _ := a.store.get(ctx, "machine", id)
 		online := agentOnline(machine, time.Now().Unix())
-		available := agent != nil && boolean(agent["active"]) && boolean(agent["probe_enabled"]) && online != nil && *online && contains(stringsOf(machine["capabilities"]), "probe_"+str(m, "type"))
+		capabilities := stringsOf(machine["capabilities"])
+		monitorType := str(m, "type")
+		available := agent != nil && boolean(agent["active"]) && boolean(agent["probe_enabled"]) && online != nil && *online && contains(capabilities, "probe_"+monitorType) &&
+			(monitorType != "udp" || !udpQUICVersionNegotiation(options(m)) || contains(capabilities, quicVNCapability))
 		out["source_available"] = available
 		out["source_id"] = id
 		out["source_name"] = agent["name"]

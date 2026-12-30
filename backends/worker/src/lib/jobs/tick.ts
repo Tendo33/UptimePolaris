@@ -17,7 +17,7 @@ import {
   type RingHeartbeat,
   type Status,
 } from '../../types';
-import { latestAgentProbeObservation, loadProbeAgentStates, monitorProbeSource, monitorProbeSources, probeAgentAvailable, scheduleAgentProbeJobs } from '../agent/probes';
+import { latestAgentProbeObservation, loadProbeAgentStates, monitorProbeCapabilitySelection, monitorProbeSource, monitorProbeSources, probeAgentAvailable, scheduleAgentProbeJobs } from '../agent/probes';
 import { rollupAgentMetrics } from '../agent/rollup';
 import { beginAnalyticsBatch, writeHeartbeat, writeHeartbeatBatch } from '../analytics-engine';
 import { runAiTick } from '../ai/runtime';
@@ -340,7 +340,7 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
   for (const monitor of agentSourceMonitors) {
     const source = monitorProbeSource(monitor);
     if (source.type !== 'agent') continue;
-    const available = probeAgentAvailable(probeAgents, source, monitor.type as ActiveProbeType, now, { ssl: Boolean(monitor.check_ssl), domain: Boolean(monitor.check_domain), dns: Boolean(monitor.check_dns) });
+    const available = probeAgentAvailable(probeAgents, source, monitor.type as ActiveProbeType, now, monitorProbeCapabilitySelection(monitor));
     sourceAvailability.set(monitor.id, available);
     if (available && due.includes(monitor)) {
       agentProbeResults.set(monitor.id, await latestAgentProbeObservation(env, monitor, live[monitor.id]?.source_last_observed_at ?? 0, now, live[monitor.id]?.ssl));

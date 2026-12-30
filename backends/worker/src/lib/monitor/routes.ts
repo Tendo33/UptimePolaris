@@ -1,13 +1,13 @@
 import { isMiddlewareType, middlewareMonitorView, middlewareFieldsError, middlewareOptionsError, normalizeMiddlewareTarget, type MiddlewareOptions } from '../../../../../shared/middleware';
 import { WORKER_MONITOR_TYPES } from '../../../../../shared/backend-capabilities';
-import { udpPacketOptions } from '../../../../../shared/udp-probe';
+import { validUdpProbeOptions } from '../../../../../shared/udp-probe';
 import { HTTP_CHAIN_LIMITS, httpChainOptionsError, httpChainFieldsError, type HttpChainOptions } from '../../../../../shared/http-chain';
 import { isPushCredentials, type PushCredentials } from '../../../../../shared/push-monitor';
 import { dnsExpectedError } from '../../../../../shared/dns-expected';
 import { Hono } from 'hono';
 import { parseOptions, type Env, type Monitor, type MonitorType, type ProbeSource } from '../../types';
 import { findAgent } from '../agent/registry';
-import { isActiveProbeType, requiresAgentProbe, type ProbeAddonSelection } from '../../../../../shared/probe-capabilities';
+import { isActiveProbeType, requiresAgentProbe, type ProbeAddonSelection, type ProbeCapabilitySelection } from '../../../../../shared/probe-capabilities';
 import { agentIsOnline, agentStaleAfterSec } from '../agent/liveness';
 import { agentProbeEnabled, agentProbeSourceAvailable, supportsProbeAgent } from '../agent/probes';
 import { parseExpected } from '../check/http';
@@ -416,9 +416,10 @@ monitorRoutes.post('/api/monitors/check', async (c) => {
   if (err) return c.json({ error: err }, 400);
 
   const testOptions = normalizeOptions(body.type!, body.options_json).json ?? '{}';
+  const sourceOptions = parseOptions<MultiProbeOptions & ProbeCapabilitySelection>(testOptions);
   const parentError = await validateMonitorAlertParent(c.env, body.push_credentials?.id ?? '', testOptions);
   if (parentError) return c.json({ error: parentError }, 400);
-  if (parseOptions<MultiProbeOptions>(testOptions).check_sources) {
+  if (sourceOptions.check_sources) {
     const error = await validateProbeSource(c.env, body.type!, testOptions, { ssl: Boolean(body.check_ssl), domain: Boolean(body.check_domain), dns: Boolean(body.check_dns) });
     return error ? c.json({ error }, 400) : c.json({ error: 'agent_source_not_probeable' }, 409);
   }
@@ -430,7 +431,7 @@ monitorRoutes.post('/api/monitors/check', async (c) => {
   let checkSource: { type?: string; agent_id?: string } | undefined;
   try { checkSource = (JSON.parse(testOptions) as { check_source?: { type?: string; agent_id?: string } }).check_source; } catch { return c.json({ error: 'options_json_invalid' }, 400); }
   if (checkSource?.type === 'agent') {
-    const supported = typeof checkSource.agent_id === 'string' && isActiveProbeType(body.type!) && await supportsProbeAgent(c.env, checkSource.agent_id, body.type!);
+    const supported = typeof checkSource.agent_id === 'string' && isActiveProbeType(body.type!) && await supportsProbeAgent(c.env, checkSource.agent_id, body.type!, { quic_version_negotiation: sourceOptions.quic_version_negotiation });
     return c.json({ status: 2, latencyMs: 0, statusCode: 0, message: supported ? 'agent probe result not available yet' : 'agent source unavailable' });
   }
 
@@ -650,13 +651,14 @@ type OptionsResult = { json: string; error?: undefined } | { json?: undefined; e
 // 来源变更时检查 Agent 能力；调用方决定未改变来源是否可保留。
 // Check Agent capabilities on source changes; callers decide when an unchanged source can be retained.
 async function validateProbeSource(env: Env, type: MonitorType, json: string, addons: ProbeAddonSelection = {}, allowUnavailableAgent = false): Promise<string | null> {
-  const multi = parseOptions<MultiProbeOptions>(json);
+  const multi = parseOptions<MultiProbeOptions & Pick<ProbeCapabilitySelection, 'quic_version_negotiation'>>(json);
+  const selection = { ...addons, quic_version_negotiation: multi.quic_version_negotiation };
   if (multi.check_sources) {
     if (allowUnavailableAgent) return null;
     for (const node of multi.check_sources) {
       if (node.type !== 'agent') continue;
       if (!await agentProbeEnabled(env, node.agent_id)) return 'agent_probe_disabled';
-      if (!isActiveProbeType(type) || !await supportsProbeAgent(env, node.agent_id, type, addons)) return 'agent_probe_capability_required';
+      if (!isActiveProbeType(type) || !await supportsProbeAgent(env, node.agent_id, type, selection)) return 'agent_probe_capability_required';
       if (requiresAgentProbe(type, 'worker') && !await agentProbeSourceAvailable(env, node, type, Math.floor(Date.now() / 1000))) return 'agent_offline';
     }
     return null;
@@ -674,7 +676,7 @@ async function validateProbeSource(env: Env, type: MonitorType, json: string, ad
 
   if (allowUnavailableAgent) return null;
   if (!(await agentProbeEnabled(env, value.agent_id))) return 'agent_probe_disabled';
-  if (!await supportsProbeAgent(env, value.agent_id, type, addons)) return 'agent_probe_capability_required';
+  if (!await supportsProbeAgent(env, value.agent_id, type, selection)) return 'agent_probe_capability_required';
   if (requiresAgentProbe(type, 'worker') && !await agentProbeSourceAvailable(env, { type: 'agent', agent_id: value.agent_id }, type, Math.floor(Date.now()/1000))) return 'agent_offline';
   return null;
 }
@@ -699,6 +701,7 @@ function normalizeOptions(type: MonitorType, input: unknown, checkDns = false): 
   }
 
   const opts = parsed as Record<string, unknown>;
+  if (type !== 'udp' && Object.hasOwn(opts, 'quic_version_negotiation')) return { error: 'options_json_invalid' };
   if (isMiddlewareType(type)) {
     const error = middlewareOptionsError(type, opts);
     if (error) return { error };
@@ -717,9 +720,11 @@ function normalizeOptions(type: MonitorType, input: unknown, checkDns = false): 
   const probeKeys = Object.keys(opts).filter(key => key !== 'notificationChannelIds' && key !== 'notificationEnabled' && key !== 'check_sources' && key !== 'check_consensus' && !MONITOR_ALERT_FIELDS.includes(key));
   if (type === 'push' && probeKeys.length > 0) return { error: 'options_json_invalid' };
   if (type === 'udp') {
-    if (probeKeys.some(key => !['check_source', 'send', 'expect', 'encoding'].includes(key))) return { error: 'udp_options_invalid' };
-    if (!udpPacketOptions(opts)) return { error: 'udp_options_invalid' };
-    Object.assign(opts, { send: opts.send ?? 'ping', expect: opts.expect ?? '', encoding: opts.encoding ?? 'text' });
+    if (probeKeys.some(key => !['check_source', 'send', 'expect', 'encoding', 'quic_version_negotiation'].includes(key))) return { error: 'udp_options_invalid' };
+    if (!validUdpProbeOptions(opts)) return { error: 'udp_options_invalid' };
+    if (opts.quic_version_negotiation !== true) {
+      Object.assign(opts, { send: opts.send ?? 'ping', expect: opts.expect ?? '', encoding: opts.encoding ?? 'text' });
+    }
   }
   if (type === 'icmp' && probeKeys.some(key => key !== 'check_source')) return { error: 'options_json_invalid' };
 

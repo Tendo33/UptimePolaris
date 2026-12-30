@@ -1,5 +1,6 @@
 import { parseOptions, type AgentMachineOptions, type LiveEntry, type Monitor, type ProbeSource } from '../../types';
 import { agentIsOnline, agentStaleAfterSec } from '../agent/liveness';
+import { monitorProbeCapabilitySelection } from '../agent/probes';
 import { isActiveProbeType, requiresAgentProbe, requiredProbeCapabilities } from '../../../../../shared/probe-capabilities';
 import type { MultiProbeOptions } from '../../../../../shared/monitor-consensus';
 
@@ -20,13 +21,15 @@ export function getProbeSourceState(
   agents: Map<string, Record<string, unknown>>,
   now: number,
 ): ProbeSourceState {
-  const nodes = parseOptions<MultiProbeOptions>(monitor.options_json).check_sources;
+  const options = parseOptions<MultiProbeOptions & { check_source?: ProbeSource; quic_version_negotiation?: unknown }>(monitor.options_json);
+  const nodes = options.check_sources;
   if (nodes) {
-    const available = nodes.some(node => getProbeSourceState({ ...monitor, options_json: JSON.stringify({ check_source: node }) }, entry, agents, now).source_available);
+    const { check_sources: _, ...singleOptions } = options;
+    const available = nodes.some(node => getProbeSourceState({ ...monitor, options_json: JSON.stringify({ ...singleOptions, check_source: node }) }, entry, agents, now).source_available);
     return { source: 'multi', source_name: null, source_available: available,
       source_pending: !available, source_last_observed_at: entry?.ts ?? null };
   }
-  const selection = parseOptions<{ check_source?: ProbeSource }>(monitor.options_json).check_source;
+  const selection = options.check_source;
   if (selection?.type !== 'agent') return {
     source: requiresAgentProbe(monitor.type, 'worker') ? 'agent' : 'worker',
     source_name: null,
@@ -40,7 +43,7 @@ export function getProbeSourceState(
   const agent = agents.get(selection.agent_id);
   let capabilities: unknown = [];
   try { capabilities = JSON.parse(String(agent?.probe_capabilities ?? '[]')); } catch {}
-  const required = requiredProbeCapabilities(monitor.type, { ssl: Boolean(monitor.check_ssl), domain: Boolean(monitor.check_domain), dns: Boolean(monitor.check_dns) });
+  const required = requiredProbeCapabilities(monitor.type, monitorProbeCapabilitySelection(monitor));
   const healthy = Boolean(agent && Number(agent.active) === 1 &&
     parseOptions<AgentMachineOptions>(String(agent.options_json)).probe_enabled !== false &&
     Array.isArray(capabilities) && required.every(capability => capabilities.includes(capability)) &&

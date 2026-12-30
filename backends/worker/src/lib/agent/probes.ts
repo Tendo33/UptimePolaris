@@ -1,7 +1,7 @@
 import { parseProbeResultDetails, type ProbeResultDetails } from '../../../../../shared/probe-results';
 import { pollLatencyJobs, submitLatencyResult } from './latency';
 import { findAgentByToken } from './registry';
-import { isActiveProbeType, requiresAgentProbe, requiredProbeCapabilities, type ActiveProbeType, type ProbeAddonSelection } from '../../../../../shared/probe-capabilities';
+import { isActiveProbeType, requiresAgentProbe, requiredProbeCapabilities, type ActiveProbeType, type ProbeCapabilitySelection } from '../../../../../shared/probe-capabilities';
 import { parseProbeAddons, probeAddonRequest, reuseAgentSsl, type ProbeAddonRequest, type ProbeAddonResults } from './probe-addons';
 import { loadLiveFresh } from '../monitor/store';
 import type { Context } from 'hono';
@@ -182,7 +182,14 @@ export function monitorProbeSources(monitor: Pick<Monitor, 'type' | 'options_jso
   return options.check_sources as ProbeSource[] ?? [monitorProbeSource(monitor as Monitor)];
 }
 
-export async function supportsProbeAgent(env: Env, agentId: string, type: ActiveProbeType, addons: ProbeAddonSelection = {}): Promise<boolean> {
+export function monitorProbeCapabilitySelection(monitor: Pick<Monitor, 'type' | 'options_json'> & Partial<Pick<Monitor, 'check_ssl' | 'check_domain' | 'check_dns'>>): ProbeCapabilitySelection {
+  return {
+    ssl: Boolean(monitor.check_ssl), domain: Boolean(monitor.check_domain), dns: Boolean(monitor.check_dns),
+    quic_version_negotiation: monitor.type === 'udp' && parseOptions<ProbeCapabilitySelection>(monitor.options_json).quic_version_negotiation === true,
+  };
+}
+
+export async function supportsProbeAgent(env: Env, agentId: string, type: ActiveProbeType, selection: ProbeCapabilitySelection = {}): Promise<boolean> {
   const db = getDB(env);
   const live = await db.queryOne<{ version: string | null; probe_capabilities: string | null }>(
     db.type === 'postgres'
@@ -193,7 +200,7 @@ export async function supportsProbeAgent(env: Env, agentId: string, type: Active
   if (!live) return false;
   try {
     const capabilities: unknown = JSON.parse(live.probe_capabilities ?? '[]');
-    return Array.isArray(capabilities) && requiredProbeCapabilities(type, addons).every(capability => capabilities.includes(capability));
+    return Array.isArray(capabilities) && requiredProbeCapabilities(type, selection).every(capability => capabilities.includes(capability));
   } catch {
     return false;
   }
@@ -215,13 +222,13 @@ export async function loadProbeAgentStates(env: Env): Promise<Map<string, ProbeA
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-export function probeAgentAvailable(states: Map<string, ProbeAgentState>, source: ProbeSource, type: ActiveProbeType, now: number, addons: ProbeAddonSelection = {}): boolean {
+export function probeAgentAvailable(states: Map<string, ProbeAgentState>, source: ProbeSource, type: ActiveProbeType, now: number, selection: ProbeCapabilitySelection = {}): boolean {
   if (source.type !== 'agent') return false;
   const agent = states.get(source.agent_id);
   if (!agent || parseOptions<AgentMachineOptions>(agent.options_json).probe_enabled === false) return false;
   try {
     const capabilities: unknown = JSON.parse(agent.probe_capabilities ?? '[]');
-    return Array.isArray(capabilities) && requiredProbeCapabilities(type, addons).every(capability => capabilities.includes(capability)) &&
+    return Array.isArray(capabilities) && requiredProbeCapabilities(type, selection).every(capability => capabilities.includes(capability)) &&
       agentIsOnline(agent.reported_at, now, agentStaleAfterSec(agent.report_interval_secs)) === true;
   } catch {
     return false;
@@ -234,8 +241,9 @@ export async function scheduleAgentProbeJobs(env: Env, monitors: Monitor[], now:
   const writes: { sql: string; params: unknown[] }[] = [];
   for (const monitor of monitors) {
     if (!monitor.active || !isActiveProbeType(monitor.type)) continue;
+    const selection = monitorProbeCapabilitySelection(monitor);
     for (const source of monitorProbeSources(monitor)) {
-      if (source.type !== 'agent' || !probeAgentAvailable(agents, source, monitor.type, now, { ssl: Boolean(monitor.check_ssl), domain: Boolean(monitor.check_domain), dns: Boolean(monitor.check_dns) })) continue;
+      if (source.type !== 'agent' || !probeAgentAvailable(agents, source, monitor.type, now, selection)) continue;
       if (JSON.parse(agents.get(source.agent_id)!.probe_capabilities ?? '[]').includes(DIRECT_MONITOR_PROBE_CAPABILITY)) continue;
       // 同一监控和时间槽只调度一次；版本用于识别配置变更后的旧结果。
       // Schedule each monitor and time slot once; the version identifies results from older configurations.
@@ -302,7 +310,7 @@ export async function pollAgentProbeJobs(env: Env, agent: Agent, now: number, li
         : "UPDATE agent_probe_jobs SET state='expired' WHERE run_id=? AND state IN ('pending','leased')", [runId]);
       continue;
     }
-    if (!await supportsProbeAgent(env, agent.id, snapshot.type, { ssl: !!snapshot.check_ssl, domain: !!snapshot.check_domain, dns: !!snapshot.check_dns })) continue;
+    if (!await supportsProbeAgent(env, agent.id, snapshot.type, monitorProbeCapabilitySelection(snapshot))) continue;
     const leaseToken = randomToken();
     const leaseUntil = now + Math.ceil(Number(row.timeout_ms) / 1000) + LEASE_UPLOAD_SEC;
     const addons = probeAddonRequest(snapshot, agent.id, live[snapshot.id]?.ssl, now);

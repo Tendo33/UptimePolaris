@@ -110,7 +110,9 @@ func validateMultiProbeSource(t *transaction, m, stored, o Object) error {
 		if str(node, "type") != "agent" {
 			continue
 		}
-		if err := validateMonitorSource(t, clone(m), nil, Object{"check_source": node}); err != nil {
+		sourceOptions := clone(o)
+		sourceOptions["check_source"] = node
+		if err := validateMonitorSource(t, clone(m), nil, sourceOptions); err != nil {
 			return err
 		}
 	}
@@ -178,17 +180,9 @@ func (a *App) probeNodeState(ctx context.Context, m, node Object, now int64) (Ob
 	case !boolean(agent["probe_enabled"]):
 		state["reason"] = "probe_disabled"
 	default:
-		needed := []string{"probe_" + str(m, "type")}
-		for _, addon := range []string{"ssl", "domain", "dns"} {
-			if boolean(m["check_"+addon]) {
-				needed = append(needed, "probe_"+addon)
-			}
-		}
-		for _, capability := range needed {
-			if !contains(stringsOf(live["capabilities"]), capability) {
-				state["reason"] = "capability_missing"
-				return state, nil
-			}
+		if !supportsMonitorProbe(m, live) {
+			state["reason"] = "capability_missing"
+			return state, nil
 		}
 		online := agentOnline(live, now)
 		if online == nil || !*online {

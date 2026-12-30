@@ -129,6 +129,13 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 		}
 		return nil, failure("options_json_invalid", 400)
 	}
+	if kind == "udp" {
+		if err := validateUDPMonitor(o); err != nil {
+			return nil, err
+		}
+	} else if _, present := o[quicVNOption]; present {
+		return nil, failure("options_json_invalid", 400)
+	}
 	if isMiddleware(str(stored, "type")) && !isMiddleware(kind) {
 		delete(o, "password")
 	}
@@ -271,11 +278,6 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 	}
 	if kind == "agent" {
 		if err := validateAgentMonitor(t, m, o); err != nil {
-			return nil, err
-		}
-	}
-	if kind == "udp" {
-		if err := validateUDPMonitor(o); err != nil {
 			return nil, err
 		}
 	}
@@ -437,13 +439,8 @@ func validateMonitorSource(t *transaction, m, stored, o Object) error {
 	if e != nil {
 		return e
 	}
-	if agent == nil || !boolean(agent["active"]) || !contains(stringsOf(live["capabilities"]), "probe_"+kind) {
+	if agent == nil || !boolean(agent["active"]) || !supportsMonitorProbeOptions(m, o, live) {
 		return failure("agent_probe_capability_required", 400)
-	}
-	for _, addon := range []string{"ssl", "domain", "dns"} {
-		if boolean(m["check_"+addon]) && !contains(stringsOf(live["capabilities"]), "probe_"+addon) {
-			return failure("agent_probe_capability_required", 400)
-		}
 	}
 	if kind == "udp" || kind == "icmp" {
 		online := agentOnline(live, time.Now().Unix())
@@ -477,6 +474,20 @@ func validateAgentMonitor(t *transaction, m, o Object) error {
 }
 
 func validateUDPMonitor(o Object) error {
+	if raw, present := o[quicVNOption]; present {
+		enabled, ok := raw.(bool)
+		if !ok {
+			return failure("udp_options_invalid", 400)
+		}
+		if enabled {
+			for _, key := range []string{"send", "expect", "encoding"} {
+				if _, exists := o[key]; exists {
+					return failure("udp_options_invalid", 400)
+				}
+			}
+			return nil
+		}
+	}
 	encoding := str(o, "encoding")
 	if encoding != "" && encoding != "text" && encoding != "hex" {
 		return failure("options_json_invalid", 400)

@@ -19,11 +19,21 @@ var activeProbeTypes = func() []string {
 func isActiveProbeType(kind string) bool { return contains(activeProbeTypes, kind) }
 
 func supportsMonitorProbe(m, live Object) bool {
-	if !isActiveProbeType(str(m, "type")) || !contains(stringsOf(live["capabilities"]), "probe_"+str(m, "type")) {
+	var o Object
+	if str(m, "type") == "udp" {
+		o = options(m)
+	}
+	return supportsMonitorProbeOptions(m, o, live)
+}
+
+func supportsMonitorProbeOptions(m, o, live Object) bool {
+	kind, capabilities := str(m, "type"), stringsOf(live["capabilities"])
+	if !isActiveProbeType(kind) || !contains(capabilities, "probe_"+kind) ||
+		kind == "udp" && udpQUICVersionNegotiation(o) && !contains(capabilities, quicVNCapability) {
 		return false
 	}
 	for _, addon := range []string{"ssl", "domain", "dns"} {
-		if boolean(m["check_"+addon]) && !contains(stringsOf(live["capabilities"]), "probe_"+addon) {
+		if boolean(m["check_"+addon]) && !contains(capabilities, "probe_"+addon) {
 			return false
 		}
 	}

@@ -17,6 +17,13 @@ export interface ProbeAddonSelection {
   dns?: boolean;
 }
 
-export function requiredProbeCapabilities(type: string, addons: ProbeAddonSelection = {}): string[] {
-  return [`probe_${type}`, ...(addons.ssl ? ['probe_ssl'] : []), ...(addons.domain ? ['probe_domain'] : []), ...(addons.dns ? ['probe_dns'] : [])];
+export const QUIC_VN_CAPABILITY = 'probe_quic_vn';
+
+export interface ProbeCapabilitySelection extends ProbeAddonSelection {
+  quic_version_negotiation?: unknown;
+}
+
+export function requiredProbeCapabilities(type: string, selection: ProbeCapabilitySelection = {}): string[] {
+  return [`probe_${type}`, ...(type === 'udp' && selection.quic_version_negotiation === true ? [QUIC_VN_CAPABILITY] : []),
+    ...(selection.ssl ? ['probe_ssl'] : []), ...(selection.domain ? ['probe_domain'] : []), ...(selection.dns ? ['probe_dns'] : [])];
 }

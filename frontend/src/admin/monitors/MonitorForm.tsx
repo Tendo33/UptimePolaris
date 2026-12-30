@@ -35,7 +35,7 @@ import { useTranslations } from 'use-intl';
 import useSWR from 'swr';
 import { requiredProbeCapabilities } from '../../../../shared/probe-capabilities';
 import { isMiddlewareType } from '../../../../shared/middleware';
-import { udpPacketOptions } from '../../../../shared/udp-probe';
+import { validUdpProbeOptions } from '../../../../shared/udp-probe';
 import { dnsExpectedError } from '../../../../shared/dns-expected';
 import { groupsApi, tagsApi } from '../groups/api';
 import { useFleet } from '../useConsoleData';
@@ -156,7 +156,7 @@ const TYPE_SELECT_ICON: Record<MonitorType, typeof Globe> = {
  * as a selection (`A` fallback), not crash.
  * 表单选项字段的扁平视图；DNS 嵌套在 `dns` 下，存储的 `{}` 必须能回退到 A 而不是崩溃。
  */
-type FormOptions = Partial<HttpOptions> & Partial<TcpOptions> & MonitorAlertOptions & { notificationChannelIds?: string[]; notificationEnabled?: boolean; serverName?: string; check_source?: { type: 'worker' | 'server' } | { type: 'agent'; agent_id: string }; check_sources?: CheckNode[]; check_consensus?: CheckConsensus; dns?: Partial<DnsOptions>; alerts?: Partial<Record<'cpu' | 'memory' | 'disk' | 'load', { enabled: boolean; threshold: number; duration_sec: number; recovery_pct: number }>> };
+type FormOptions = Partial<HttpOptions> & Partial<TcpOptions> & MonitorAlertOptions & { quic_version_negotiation?: boolean; notificationChannelIds?: string[]; notificationEnabled?: boolean; serverName?: string; check_source?: { type: 'worker' | 'server' } | { type: 'agent'; agent_id: string }; check_sources?: CheckNode[]; check_consensus?: CheckConsensus; dns?: Partial<DnsOptions>; alerts?: Partial<Record<'cpu' | 'memory' | 'disk' | 'load', { enabled: boolean; threshold: number; duration_sec: number; recovery_pct: number }>> };
 
 /** The record types the Worker accepts, in the order a zone file lists them. / Worker 接受的记录类型，按区域文件中的顺序排列。 */
 const DNS_RECORD_TYPES: DnsOptions['recordType'][] = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'];
@@ -329,6 +329,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     return () => { testRequest.current?.abort(); };
   }, [form, httpChainDraft, middlewareDraft]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const udpPacketDraft = useRef<Pick<FormOptions, 'send' | 'expect' | 'encoding'>>({});
   const probeSources = useSWR('agent-probe-sources', () => monitorsApi.probeSources(), { refreshInterval: 15000, revalidateOnFocus: true });
   const fleetAgents = useFleet();
   const agentRegions = useMemo<Record<string, string | null>>(() => {
@@ -363,6 +364,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
   useEffect(() => {
     if (!monitor) return;
     setForm(toInput(monitor));
+    udpPacketDraft.current = {};
     setSavedPush(null);
     setHeadersText(headersToText(parseOptions<HttpOptions>(monitor?.options_json).headers));
     setHttpChainDraft(monitor.type === 'http_chain' ? parseHttpChainDraft(monitor.options_json) : createDefaultHttpChainDraft());
@@ -552,7 +554,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
    */
   const isIp = addonHost ? isIpAddress(addonHost) : false;
 
-  const formOptions = parseOptions<FormOptions>(form.options_json);
+  const formOptions = options;
   const isHttpChain = form.type === 'http_chain';
   const isMiddleware = isMiddlewareType(form.type);
   const isSameMiddlewareEdit = Boolean(monitor && isMiddleware && monitor.type === form.type);
@@ -577,7 +579,8 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
   const selectedSource = !isMultiProbe && formOptions.check_source?.type === 'agent' ? formOptions.check_source.agent_id : '';
   const addonsDisabled = !hasAddons || !addonHost || Boolean(targetError) || isIp;
   const agentOnly = isProbeMonitorType(form.type) && !capabilities?.monitoring.nativeTypes.includes(form.type);
-  const invalidUdp = form.type === 'udp' && !udpPacketOptions(formOptions);
+  const quicVn = form.type === 'udp' && formOptions.quic_version_negotiation === true;
+  const invalidUdp = form.type === 'udp' && !validUdpProbeOptions(formOptions);
   const dnsRecordType = formOptions.dns?.recordType ?? 'A';
   const dnsEnabled = form.type === 'dns' || !addonsDisabled && form.check_dns === 1;
   const dnsError = dnsEnabled ? dnsExpectedError(dnsRecordType, formOptions.dns?.expected) : null;
@@ -651,9 +654,10 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
 
   /** Push, Agent, and HTTP Chain do not use the top-level target input. / Push、Agent 与 HTTP 链路不使用顶层目标输入。 */
   const needsTarget = form.type !== 'push' && form.type !== 'agent' && form.type !== 'http_chain';
-  const requiredSourceCapabilities = requiredProbeCapabilities(form.type, { ssl: Boolean(form.check_ssl), domain: Boolean(form.check_domain), dns: Boolean(form.check_dns) });
+  const requiredSourceCapabilities = requiredProbeCapabilities(form.type, { ssl: Boolean(form.check_ssl), domain: Boolean(form.check_domain), dns: Boolean(form.check_dns), quic_version_negotiation: quicVn });
   const sourceAgent = probeAgents.find((agent) => agent.id === selectedSource);
-  const sourceAvailable = Boolean(sourceAgent && (!agentOnly || !probeAgentsError) && probeSourceReadiness(sourceAgent, requiredSourceCapabilities) === 'ready');
+  const sourceReadiness = sourceAgent && probeSourceReadiness(sourceAgent, requiredSourceCapabilities);
+  const sourceAvailable = (!agentOnly || !probeAgentsError) && sourceReadiness === 'ready';
   const multiProbeError = isMultiProbe && backendSource
     ? validateMultiProbeSelection(form.type, form.options_json, backendSource)
     : null;
@@ -662,9 +666,10 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     const found = probeAgents.find((agent) => agent.id === node.agent_id);
     return Boolean(found && !probeAgentsError && probeSourceReadiness(found, requiredSourceCapabilities) === 'ready');
   });
+  const checkSourceReadiness = !monitor || quicVn;
   const canCreateWithSource = isMultiProbe
-    ? multiProbeError === null && (Boolean(monitor) || multiProbeAgentsReady)
-    : Boolean(monitor) || (agentOnly ? Boolean(selectedSource) && sourceAvailable : !selectedSource || sourceAvailable);
+    ? multiProbeError === null && (!checkSourceReadiness || multiProbeAgentsReady)
+    : !checkSourceReadiness || (agentOnly ? Boolean(selectedSource) && sourceAvailable : !selectedSource || sourceAvailable);
   const typeOptions = (capabilities?.monitoring.types ?? []).flatMap(type => {
     const available = type === 'push' || type === 'agent' || capabilities?.monitoring.nativeTypes.includes(type) ||
       supportsAgentProbe(type) && !probeAgentsError && probeAgents.some(agent => probeSourceReadiness(agent, requiredProbeCapabilities(type)) === 'ready');
@@ -812,7 +817,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     <div className="flex min-h-0 flex-1 flex-col">
       {backend.error ? <div role="alert" className="flex items-center gap-2 text-small text-danger"><span>{apiErrorMessage(backend.error)}</span><Button variant="light" onPress={() => void backend.mutate()}>{t('action.retry')}</Button></div> : null}
       <div className="polaris-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain pb-5">
-      {meta.hintKey ? <p className="text-small text-default-500">{t(meta.hintKey)}</p> : null}
+      {meta.hintKey && (form.type !== 'udp' || agentOnly) ? <p className="text-small text-default-500">{t(meta.hintKey)}</p> : null}
 
       <div ref={fields} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Input
@@ -837,7 +842,8 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
           description={monitor ? t('form.typeChangeHint') : undefined}
           onChange={(e) => {
             const type = e.target.value as MonitorType;
-            if (!typeOptions.some(option => option.type === type && !option.disabled)) return;
+            if (type === form.type || !typeOptions.some(option => option.type === type && !option.disabled)) return;
+            udpPacketDraft.current = {};
             if (type === 'http_chain') {
               setHttpChainDraft(
                 monitor && monitor.type === 'http_chain'
@@ -858,7 +864,8 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               const options = parseOptions<FormOptions>(current.options_json);
               const wasMulti = supportsAgentProbe(current.type) && parseMultiProbeOptions(current.options_json).mode === 'multi';
               if (wasMulti && supportsAgentProbe(type)) {
-                const normalized = normalizeMultiProbeForType(current.options_json, type);
+                if (type !== 'udp') delete options.quic_version_negotiation;
+                const normalized = normalizeMultiProbeForType(JSON.stringify(options), type);
                 const nextOptions = parseOptions<FormOptions>(normalized);
                 if (type === 'udp') {
                   return {
@@ -882,6 +889,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               }
               delete options.check_sources;
               delete options.check_consensus;
+              if (type !== 'udp') delete options.quic_version_negotiation;
               if (isProbeMonitorType(type) && !capabilities?.monitoring.nativeTypes.includes(type)) {
                 const ready = probeAgents.filter(agent => probeSourceReadiness(agent, requiredProbeCapabilities(type)) === 'ready');
                 const selected = ready.find(agent => agent.id === selectedSource) ?? ready[0];
@@ -1171,6 +1179,43 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
           />
         ) : null}
 
+        {form.type === 'udp' ? (
+          <Select
+            label={t('form.udpMode')}
+            description={quicVn ? t('form.udpQuicVnHint') : undefined}
+            variant="bordered"
+            className="sm:col-span-2"
+            selectedKeys={[quicVn ? 'quic-vn' : 'packet']}
+            disallowEmptySelection
+            onChange={event => {
+              const mode = event.target.value;
+              if (mode !== 'quic-vn' && mode !== 'packet') return;
+              if ((mode === 'quic-vn') === quicVn) return;
+              if (mode === 'quic-vn') {
+                const { send, expect, encoding } = formOptions;
+                udpPacketDraft.current = { send, expect, encoding };
+              }
+              const packet = udpPacketDraft.current;
+              setForm(current => {
+                const options = parseOptions<FormOptions>(current.options_json);
+                if (mode === 'quic-vn') {
+                  options.quic_version_negotiation = true;
+                  delete options.send;
+                  delete options.expect;
+                  delete options.encoding;
+                } else {
+                  delete options.quic_version_negotiation;
+                  Object.assign(options, packet);
+                }
+                return { ...current, options_json: JSON.stringify(options) };
+              });
+            }}
+          >
+            <SelectItem key="packet">{t('form.udpPacketMode')}</SelectItem>
+            <SelectItem key="quic-vn">{t('form.udpQuicVnMode')}</SelectItem>
+          </Select>
+        ) : null}
+
         {isProbeMonitorType(form.type) ? (
           <div className="flex flex-col gap-3 sm:col-span-2">
             {supportsMultiProbe ? (
@@ -1245,7 +1290,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
                 isRequired={agentOnly}
                 isLoading={!probeAgentsLoaded}
                 description={!probeAgentsLoaded ? t('form.sourcesLoading') : selectedSource && !sourceAvailable
-                  ? t('form.sourceUnavailable', { name: sourceAgent?.name ?? selectedSource })
+                  ? quicVn && sourceReadiness === 'upgrade' ? t('form.agentUpgrade') : t('form.sourceUnavailable', { name: sourceAgent?.name ?? selectedSource })
                   : t(agentOnly ? 'form.agentOnlySourceHint' : backendSource === 'server' ? 'form.serverProbeHint' : 'form.probeSourceHint')}
                 onChange={(event) => {
                   const id = event.target.value;
@@ -1417,7 +1462,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
         ) : null}
       </div>
 
-      {form.type === 'tcp' || form.type === 'udp' || form.type === 'websocket' ? (
+      {form.type === 'tcp' || (form.type === 'udp' && !quicVn) || form.type === 'websocket' ? (
         <>
           <Divider />
           <div ref={fields} className="grid grid-cols-1 gap-4 sm:grid-cols-2">

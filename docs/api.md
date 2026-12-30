@@ -99,6 +99,7 @@ curl --fail-with-body -X POST \
 
 - 常用字段：`name`、`type`、`target`、`method`、`expected_status`、`keyword`、`interval_sec`、`timeout_ms`、`check_ssl`、`check_domain`、`check_dns`、`agent_id`、`is_public`（默认 `true`）、`warn_days`（`1–365`）、`options_json`、`group_id`、`tag_ids`。
 - `options_json` 可配置 `headers`、`auth`、`jsonPath`、`jsonExpected`、`maxLatencyMs`、`check_source`（`worker`、`server` 或 `{ "type": "agent", "agent_id": "UUID" }`）、UDP/TCP `send`/`expect`/`encoding`、`dns`、或 Agent `alerts`（`cpu`/`memory`/`disk`/`load`，`duration_sec` `1–86400`，`recovery_pct` `1–99`）。Go 原生配置示例见 [Go 后端说明](../backends/go/README.md#原生探测与-api)。
+- UDP 的 `options_json.quic_version_negotiation` 为布尔值。设为 `true` 时，省略 `send`、`expect` 和 `encoding`；使用 Go 原生来源，或选择同时上报 `probe_udp` 和 `probe_quic_vn` 的 Agent。Worker 只支持 Agent 来源。省略或设为 `false` 时使用自定义报文。
 - **Push 上报**：`POST /api/public/push/:id`（Header `Authorization: Bearer <push_token>`，`Content-Type: application/json`，体长 ≤4096 字节），Body 为 `{"status":1,"message":"..."}`（`status` 为 `0|1|2`，默认 `1`；`message` ≤200 Unicode 字符）。`GET` 返回 `405`；认证或类型错误返回 `401`。
 
 ## AI 渠道与模型
@@ -221,6 +222,7 @@ Management endpoints accept a session cookie or Bearer token (`ADMIN_TOKEN` on W
 ### Monitors, Push, and AI
 
 - Monitors: `GET / POST /api/monitors`, `GET /api/monitors/:numId/icon`, `POST /api/monitors/push-credentials`, `PUT / DELETE /api/monitors/:id`, `POST /api/monitors/:id/check`, `POST /api/monitors/check`, `POST /api/monitors/visibility` (`1–500` IDs).
+- UDP mode: Set the boolean `options_json.quic_version_negotiation` to `true` and omit `send`, `expect`, and `encoding`. Use a native Go source or an Agent advertising both `probe_udp` and `probe_quic_vn`. Worker requires an Agent source. Omit the option or set it to `false` for custom UDP packets.
 - Push: `POST /api/public/push/:id` with `Authorization: Bearer <push_token>`, `Content-Type: application/json`, ≤4096 bytes, `{"status":1,"message":"..."}` (`GET` → `405`; auth/type errors → `401`).
 - AI (`409 ai_disabled` when off): `GET / POST /api/admin/ai/channels`, `GET / PUT / DELETE /api/admin/ai/channels/:id`, `POST .../test`, `GET .../models`; `GET / POST /api/admin/ai/models`, `GET / PUT / DELETE /api/admin/ai/models/:id`, `POST .../check` (`{ revision, channelRevision, confirmPaid: true }`), `GET .../history?days=7` (`1–90`); public `GET /api/public/ai/models`, `/:id`, `/:id/history`. Use `revision` for writes (never `live.revision`).
 

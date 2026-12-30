@@ -7,7 +7,7 @@ import { getDB } from '../db/factory';
 import type { DBAdapter } from '../db/adapter';
 import { hostSQL } from './host-monitor';
 import { agentLatencyCapabilities, agentLatencyConfig } from './direct-latency';
-import { monitorProbeSources, sourceVersion } from './probes';
+import { monitorProbeCapabilitySelection, monitorProbeSources, sourceVersion } from './probes';
 import { findAgentByToken } from './registry';
 
 export class MonitorProbeRequestError extends Error {
@@ -21,7 +21,7 @@ export async function usesDirectMonitorProbes(env: Env, agentId: string): Promis
 
 function assigned(monitor: Monitor, agentId: string, capabilities: string[]): boolean {
   return !!monitor.active && isActiveProbeType(monitor.type) && monitorProbeSources(monitor).some(source => source.type === 'agent' && source.agent_id === agentId) &&
-    requiredProbeCapabilities(monitor.type, { ssl: !!monitor.check_ssl, domain: !!monitor.check_domain, dns: !!monitor.check_dns }).every(capability => capabilities.includes(capability));
+    requiredProbeCapabilities(monitor.type, monitorProbeCapabilitySelection(monitor)).every(capability => capabilities.includes(capability));
 }
 
 async function monitorTarget(monitor: Monitor, agentId: string): Promise<DirectMonitorProbeTarget> {

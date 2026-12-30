@@ -90,7 +90,11 @@ func (a *App) probe(ctx context.Context, m Object) CheckResult {
 	case "http":
 		result, err = probeHTTP(ctx, m, o)
 	case "tcp", "udp":
-		err = probeSocket(ctx, m, o)
+		if str(m, "type") == "udp" && udpQUICVersionNegotiation(o) {
+			result.LatencyMs, err = probeQUICVersionNegotiation(ctx, str(m, "target"))
+		} else {
+			err = probeSocket(ctx, m, o)
+		}
 	case "icmp":
 		err = probeICMP(ctx, str(m, "target"))
 	case "dns":
@@ -207,18 +211,28 @@ func packetBytes(value, encoding string) ([]byte, error) {
 	}
 	return []byte(value), nil
 }
-func probeSocket(ctx context.Context, m, o Object) error {
-	network := str(m, "type")
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, str(m, "target"))
+func dialProbeSocket(ctx context.Context, network, target string) (net.Conn, func(), error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, target)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	return conn, func() {
+		stop()
+		_ = conn.Close()
+	}, nil
+}
+
+func probeSocket(ctx context.Context, m, o Object) error {
+	network := str(m, "type")
+	conn, closeSocket, err := dialProbeSocket(ctx, network, str(m, "target"))
+	if err != nil {
+		return err
+	}
+	defer closeSocket()
 	send := str(o, "send")
 	if network == "udp" {
 		send, _ = fallback(o, "send", "ping").(string)

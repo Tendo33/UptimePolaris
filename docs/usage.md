@@ -44,7 +44,8 @@
 
 - **Worker**：UDP 与 ICMP 必须选用在线且具备对应能力的 Agent 作为检查来源。
 - **Go**：原生支持 UDP；宿主机具备原始套接字权限时原生支持 ICMP。
-- **UDP**：目标为 `host:port`，支持 UTF-8 文本或十六进制负载（上限 4096 字节），需收到目标返回报文才算正常。
+- **UDP 自定义报文**：目标为 `host:port`，支持 UTF-8 文本或十六进制负载（上限 4096 字节），需收到目标返回报文才算正常。
+- **QUIC 版本协商**：新建或编辑 UDP 监控，填写 QUIC 服务的 `host:port`，在「UDP 探测方式」选择「QUIC 版本协商」。Go 可直接探测；使用 Agent 时，选择支持 QUIC 版本协商的在线 Agent。收到匹配的版本协商响应后记录往返时间。可用来确认从所选节点能否收到 Hysteria 2、TUIC 等 QUIC 服务的响应，不验证登录或流量转发。服务端可能限速或不回复此类报文，路径上的网络设备也可能丢弃它们。
 - **ICMP**：目标为主机名或 IP（Linux Agent 需原始套接字权限，Windows Agent 通常需管理员权限）。
 
 ### DNS、TLS 与 WebSocket
@@ -255,7 +256,8 @@ Target `host:port`. Checks port reachability by default, with optional send/expe
 
 - **Worker**: requires an online Agent advertising `probe_udp` or `probe_icmp`.
 - **Go**: runs UDP natively and supports native ICMP when raw-socket privileges pass at startup.
-- **UDP**: `host:port` target with UTF-8 or hex payload (up to 4096 bytes); requires a reply packet.
+- **UDP custom packet**: `host:port` target with UTF-8 or hex payload (up to 4096 bytes); requires a reply packet.
+- **QUIC Version Negotiation**: Create or edit a UDP monitor, enter the QUIC service's `host:port`, and select **QUIC Version Negotiation** under **UDP probe mode**. Go can probe natively. For an Agent source, choose an online Agent that supports QUIC Version Negotiation. A matching reply records round-trip time. This checks whether a QUIC service such as Hysteria 2 or TUIC responds from the selected source; it does not test login or traffic forwarding. The service may rate-limit or omit replies, and network devices may drop them.
 - **ICMP**: hostname or IP (Linux Agents need raw-socket privileges; Windows Agents typically require Administrator elevation).
 
 #### DNS, TLS, and WebSocket

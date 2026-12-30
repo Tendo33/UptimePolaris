@@ -57,4 +57,71 @@ try{
  const persisted=JSON.parse((await db.prepare("SELECT json FROM live_state WHERE id='all'").first()).json);
  assert.equal(persisted[udp.id].source_available,false);
  console.log('PASS Agent-only UDP/ICMP: required online capable source, Worker rejection, hex validation, job dispatch, persisted readings and no Worker fallback');
+ const at=now+180;
+ const path='/api/public/agent/';
+ const ordinaryCaps=['probe_http','probe_tcp','probe_udp','probe_icmp'];
+ const quicCaps=[...ordinaryCaps,'probe_quic_vn'];
+ const quicAgent=await ok('/api/admin/agents',{name:'QUIC probe node'});
+ await db.prepare('INSERT INTO machine_live(agent_id,version,reported_at,report_interval_secs,updated_at) VALUES(?,?,?,60,?)')
+  .bind(quicAgent.id,'0.1.0',at,at).run();
+ const setCapabilities=(caps)=>db.prepare('UPDATE machine_live SET probe_capabilities=?, reported_at=? WHERE agent_id=?')
+  .bind(JSON.stringify(caps),at,quicAgent.id).run();
+ await setCapabilities(ordinaryCaps);
+ const quicSource={check_source:{type:'agent',agent_id:quicAgent.id}};
+ const vnOptions={...quicSource,quic_version_negotiation:true};
+ const vnBody={name:'QUIC listener',type:'udp',target:'127.0.0.1:443',interval_sec:60,options_json:vnOptions};
+ for(const options_json of [
+  ...[null,'true',1].map(value=>({...quicSource,quic_version_negotiation:value})),
+  ...['send','expect','encoding'].map(key=>({...vnOptions,[key]:''})),
+ ]){
+  const result=await request('/api/monitors',{...vnBody,options_json});
+  assert.equal(result.status,400);assert.equal(result.body.error,'udp_options_invalid');
+ }
+ assert.equal((await request('/api/monitors',{...vnBody,type:'tcp'})).body.error,'options_json_invalid');
+ assert.equal((await request('/api/monitors',{...vnBody,options_json:{quic_version_negotiation:true,check_source:{type:'worker'}}})).body.error,'agent_source_required');
+ assert.equal((await request('/api/monitors',vnBody)).body.error,'agent_probe_capability_required');
+ assert.equal((await request('/api/monitors/check',vnBody)).body.error,'agent_probe_capability_required');
+ assert.equal((await request('/api/monitors/'+udp.id,{options_json:vnOptions},true,'PUT')).body.error,'agent_probe_capability_required');
+ await setCapabilities(['probe_quic_vn']);
+ assert.equal((await request('/api/monitors',vnBody)).body.error,'agent_probe_capability_required');
+ await setCapabilities(quicCaps);
+ const vn=await ok('/api/monitors',vnBody);
+ await ok('/api/monitors/'+udp.id,{options_json:{...source,quic_version_negotiation:false,send:'ping'}},true,'PUT');
+ const packet=await ok('/api/monitors',{...vnBody,name:'Custom packet',options_json:quicSource});
+ await ok('/__tick?now='+at);
+ const readJobs=async()=> (await ok(path+'jobs/'+quicAgent.token,undefined,false)).jobs;
+ const queued=await db.prepare("SELECT state FROM agent_probe_jobs WHERE monitor_id=?").bind(vn.id).first();
+ assert.equal(queued.state,'pending');
+ await setCapabilities(ordinaryCaps);
+ const withoutVN=await readJobs();
+ assert.ok(withoutVN.some(job=>job.monitor_id===packet.id));
+ assert.ok(!withoutVN.some(job=>job.monitor_id===vn.id));
+ await setCapabilities(quicCaps);
+ const vnJob=(await readJobs()).find(job=>job.monitor_id===vn.id);
+ assert.equal(vnJob.type,'udp');
+ assert.deepEqual(vnJob.options,{quic_version_negotiation:true});
+ await ok(path+'results/'+quicAgent.token,{run_id:vnJob.run_id,lease_token:vnJob.lease_token,observed_at:at,status:1,status_code:0,latency_ms:8.5,message:'',addons:{}},false);
+ await ok('/__tick?now='+(at+60));
+ const vnStatus=(await ok('/api/public/status',undefined,false)).monitors.find(m=>m.id===vn.id);
+ assert.equal(vnStatus.st,1);
+ await setCapabilities([...quicCaps,'direct_monitor_probe_v1']);
+ const configPath=path+'config/'+quicAgent.token;
+ const target=(await ok(configPath,undefined,false)).monitor_targets.find(target=>target.monitor_id===vn.id);
+ assert.equal(target.type,'udp');
+ assert.deepEqual(target.options,{quic_version_negotiation:true});
+ const sample={monitor_id:vn.id,source_version:target.source_version,scheduled_at:at+60,observed_at:at+60,status:1,status_code:0,latency_ms:6,message:''};
+ await setCapabilities([...ordinaryCaps,'direct_monitor_probe_v1']);
+ const reducedConfig=await ok(configPath,undefined,false);
+ assert.ok(!reducedConfig.monitor_targets.some(target=>target.monitor_id===vn.id));
+ assert.ok(reducedConfig.monitor_targets.some(target=>target.monitor_id===packet.id));
+ const wrongCapabilities=await request(path+'probe-results/'+quicAgent.token,{samples:[sample]},false);
+ assert.equal(wrongCapabilities.status,403);
+ assert.equal(wrongCapabilities.body.error,'monitor_target_forbidden');
+ await setCapabilities([...quicCaps,'direct_monitor_probe_v1']);
+ assert.equal((await ok(path+'probe-results/'+quicAgent.token,{samples:[sample]},false)).accepted,1);
+ await setCapabilities(ordinaryCaps);
+ await ok('/__tick?now='+(at+120));
+ const unavailable=JSON.parse((await db.prepare("SELECT json FROM live_state WHERE id='all'").first()).json);
+ assert.equal(unavailable[vn.id].source_available,false);
+ console.log('PASS QUIC VN: mode validation, Agent upgrade and downgrade, job leases, direct targets and results, and public availability');
 }finally{await mf.dispose();}

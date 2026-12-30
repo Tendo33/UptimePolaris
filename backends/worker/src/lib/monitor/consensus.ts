@@ -3,7 +3,7 @@ import { checkNodeId, probeConsensus, probeSampleMaxAge, type CheckNode, type Mo
 import { requiredProbeCapabilities } from '../../../../../shared/probe-capabilities';
 import { parseOptions, type Env, type LiveEntry, type Monitor, type ProbeSource } from '../../types';
 import { agentIsOnline, agentStaleAfterSec } from '../agent/liveness';
-import { sourceVersion } from '../agent/probes';
+import { monitorProbeCapabilitySelection, sourceVersion } from '../agent/probes';
 import { usesDirectMonitorProbes } from '../agent/direct-monitor-probes';
 import { runAddons, runCheck } from '../check/run';
 import { getDB } from '../db/factory';
@@ -28,7 +28,7 @@ async function nodeState(env: Env, monitor: Monitor, node: CheckNode, now: numbe
   else {
     let capabilities: unknown = [];
     try { capabilities = JSON.parse(String(row.probe_capabilities ?? '[]')); } catch {}
-    if (!Array.isArray(capabilities) || !requiredProbeCapabilities(monitor.type, { ssl: !!monitor.check_ssl, domain: !!monitor.check_domain, dns: !!monitor.check_dns }).every(c => (capabilities as unknown[]).includes(c))) reason = 'capability_missing';
+    if (!Array.isArray(capabilities) || !requiredProbeCapabilities(monitor.type, monitorProbeCapabilitySelection(monitor)).every(c => (capabilities as unknown[]).includes(c))) reason = 'capability_missing';
     else if (agentIsOnline(row.reported_at as number | null, now, agentStaleAfterSec(row.report_interval_secs as number | null)) !== true) reason = 'agent_offline';
   }
   return { name: String(row?.name ?? 'Agent'), country: publicCountryCode(row?.region), reason };
