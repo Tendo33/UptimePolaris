@@ -220,7 +220,8 @@ func TestLatencyExpectedMsAndSevenDayBaseline(t *testing.T) {
 	if err != nil || len(latest) != 1 {
 		t.Fatalf("latest quiet-agent samples: %v, %v", latest, err)
 	}
-	if len(array(latest[0]["points"])) != 5 || number(latest[0]["latest_ms"]) != 50 || integer(latest[0], "baseline_sample_count") != 0 {
+	points, _ := latest[0]["points"].([]Object)
+	if len(points) != 5 || number(latest[0]["latest_ms"]) != 50 || integer(latest[0], "baseline_sample_count") != 0 {
 		t.Fatalf("expected older samples without a 7-day baseline, got %v", latest[0])
 	}
 

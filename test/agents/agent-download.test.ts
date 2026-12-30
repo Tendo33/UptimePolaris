@@ -43,9 +43,15 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     : mode === 'duplicate' ? { ...manifest, platforms: [entry, entry] }
     : manifest);
 }) as typeof fetch;
+const settingsDB = {
+  prepare(sql: string) {
+    assert.match(sql, /SELECT json,revision FROM runtime_settings/);
+    return { bind: () => ({ all: async () => ({ results: [{ json: '{}', revision: 'fixture' }], meta: {} }) }) };
+  },
+};
 function context(file = '') {
   return {
-    env: {}, req: { url: 'https://site.test/api/public/agent/download', param: () => file },
+    env: { DB: settingsDB }, req: { url: 'https://site.test/api/public/agent/download', param: () => file },
     json: (body: unknown, status = 200) => ({ body, status }), header: () => undefined,
     body: (body: BodyInit | null) => new Response(body),
   };
