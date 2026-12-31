@@ -137,7 +137,7 @@ console.log('\nvalidation');
 {
   const cases = [
     ['missing name', { type: 'http', target: 'https://example.com' }],
-    ['bad type', { name: 'x', type: 'ftp', target: 'example.com' }],
+    ['bad type', { name: 'x', type: 'unknown_probe', target: 'example.com' }],
     ['missing target', { name: 'x', type: 'http' }],
     ['tcp without port', { name: 'x', type: 'tcp', target: 'example.com' }],
     /** `!!!` parses as a URL host but is not a hostname; kept as an http case. / `!!!` 能按 URL 主机解析但不是合法主机名；保留为 http 用例。 */
