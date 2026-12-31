@@ -5,6 +5,7 @@
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 
 const uiRequire = createRequire(new URL('../../frontend/package.json', import.meta.url));
 const messages = JSON.parse(readFileSync('frontend/src/locales/en-US.json', 'utf8'));
@@ -41,13 +42,27 @@ const rendered = children(tree);
 assert.ok(rendered.some((node) => node === messages.error.invalidRequest), 'failed command renders the root error translation');
 assert.ok(rendered.some((node) => node?.type === 'button' && node.props.isDisabled), 'failed command disables copying');
 
-const localeBundle = await build({ entryPoints: ['frontend/src/i18n/resolve-locale.ts'], bundle: true, write: false, platform: 'node', format: 'esm' });
-const { resolveLocaleFromCandidates: resolve } = await import(`data:text/javascript;base64,${Buffer.from(localeBundle.outputFiles[0].text).toString('base64')}`);
+// A fixed language can trigger translation before the UI locale is known.
+// 在确定界面语言之前，固定的语言声明可能导致浏览器误触发翻译。
+assert.doesNotMatch(readFileSync('frontend/index.html', 'utf8'), /<html\b[^>]*\slang\s*=/i);
+const localeBundle = await build({
+  stdin: {
+    contents: "export { locales } from './config'; export { resolveLocaleFromCandidates } from './resolve-locale';",
+    resolveDir: resolvePath('frontend/src/i18n'),
+  },
+  bundle: true, write: false, platform: 'node', format: 'esm',
+});
+const { locales, resolveLocaleFromCandidates: resolve } = await import(`data:text/javascript;base64,${Buffer.from(localeBundle.outputFiles[0].text).toString('base64')}`);
 for (const [input, expected] of [['zh-hk', 'zh-HK'], ['zh-Hant-TW', 'zh-TW'], ['zh-Hant', 'zh-TW'], ['zh-MO', 'zh-HK'], ['zh-Hans-HK', 'zh-CN'], ['FR-fr', 'fr-FR']]) {
   assert.equal(resolve([input]), expected, input);
 }
 assert.equal(resolve(['not_a_locale', 'zh-hk']), 'zh-HK');
 assert.equal(resolve(['zz-ZZ']), 'en-US');
+for (const { key } of locales) {
+  for (const { key: alternative } of locales) {
+    if (key !== alternative) assert.equal(resolve([key, alternative]), key, `${key} before ${alternative}`);
+  }
+}
 const IntlMessageFormat = uiRequire('intl-messageformat').default;
 for (const [key, args, expected] of [
   ['groups.summary', { groups: 1, monitors: 2 }, '1 group · 2 monitors filed'],

@@ -2,7 +2,7 @@ import { defaultLocale, type Locale } from '@/i18n/config';
 import { resolveLocaleFromCandidates } from '@/i18n/resolve-locale';
 import { RouteLoading } from '@/routes/RouteStates';
 import { readLocalPreference, writeLocalPreference } from '@/lib/browser-preferences';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { IntlProvider as UseIntlProvider } from 'use-intl';
 import enUS from '../locales/en-US.json';
@@ -110,7 +110,9 @@ export function IntlProvider({ children }: { children: ReactNode }) {
     [changeLocale],
   );
 
-  useEffect(() => {
+  // Set the resolved language before the first paint so browsers can identify the UI language.
+  // 在 React 首次绘制前设置解析出的语言，便于浏览器识别界面语言。
+  useLayoutEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
 
