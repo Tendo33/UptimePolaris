@@ -530,7 +530,11 @@
     "layoutBlockAiSpecializedChecks": "Specialized Checks",
     "layoutBlockAiCheckHistory": "Check History",
     "layoutPreviewMaintenanceSlot": "Scheduled maintenance notices appear here when active.",
-    "latencyJitter": "Jitter"
+    "latencyJitter": "Jitter",
+    "latencyLossWindow": "Loss over the {count, plural, one {last # probe} other {last # probes}}",
+    "latencyStatusWindow": "Status of the {count, plural, one {last # probe} other {last # probes}}",
+    "latencyNoProbes": "No probes yet",
+    "latencyProbesPaused": "Latency probing is paused"
   },
   "ai": {
     "title": "AI models",

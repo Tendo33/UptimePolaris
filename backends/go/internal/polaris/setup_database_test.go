@@ -92,6 +92,30 @@ func TestSetupDatabasePostgres(t *testing.T) {
 		code, result = restarted.request(t, "POST", "/api/auth/login", Object{"username": "owner", "password": "fixture-password"}, false)
 		expectStatus(t, code, 200, result)
 	})
+	t.Run("previous empty latency schema", func(t *testing.T) {
+		target := setupPostgresFixture(t)
+		ctx := context.Background()
+		previous, err := OpenStore(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range []string{"agent_latency_targets", "agent_latency_samples"} {
+			if _, err := previous.db.Exec("ALTER TABLE " + table + " DROP COLUMN endpoint_epoch"); err != nil {
+				previous.Close()
+				t.Fatal(err)
+			}
+		}
+		previous.Close()
+		upgraded, err := openStore(ctx, target, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer upgraded.Close()
+		var index string
+		if err := upgraded.db.QueryRow("SELECT indexname FROM pg_indexes WHERE schemaname=current_schema() AND indexname='idx_agent_latency_samples_endpoint'").Scan(&index); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("configured target nullable mismatch", func(t *testing.T) {
 		target := setupPostgresFixture(t)
 		config := DefaultConfig()

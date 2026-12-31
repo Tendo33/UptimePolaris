@@ -1,4 +1,4 @@
-import { isMiddlewareType } from '../../../../../shared/middleware';
+import { isServiceType } from '../../../../../shared/middleware';
 import type { MonitorType } from '../../types';
 import { isMonitorHostname } from '../../../../../shared/monitor-hostname';
 
@@ -60,7 +60,7 @@ function originOf(url: URL): string {
 export function publicMessage(type: MonitorType, status: number | undefined, message: string): string {
   if (!message) return '';
   if (status === 0) {
-    if (isMiddlewareType(type)) return `${type.toUpperCase()} check failed`;
+    if (isServiceType(type)) return `${type.toUpperCase()} check failed`;
     if (type === 'http_chain') return 'HTTP chain check failed';
     if (type === 'http') return 'HTTP check failed';
     if (type === 'tcp') return 'TCP check failed';

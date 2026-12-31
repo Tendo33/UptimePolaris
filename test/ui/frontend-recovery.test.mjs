@@ -81,12 +81,16 @@ function compile(part, name, env) {
 {
   const src=source('frontend/src/admin/monitors/MonitorForm.tsx');
   const part=extractFunction(src,'function normalizeForSubmit(');
-  const normalize=compile(part,'normalizeForSubmit',{addonsDisabled:false,selectedSource:'',backendSource:'server',isProbeMonitorType:()=>false,isMiddlewareType:()=>false,parseOptions:JSON.parse});
+  const policy = extractFunction(source('frontend/src/admin/monitors/alert-policy.ts'), 'function pickMonitorAlertOptions(');
+  const normalize = compile(policy + '\n' + part, 'normalizeForSubmit', {
+    service: undefined, addonsDisabled: false, selectedSource: '', backendSource: 'server',
+    isProbeMonitorType: () => false, isMiddlewareType: () => false, parseOptions: JSON.parse,
+  });
   const tcp={type:'tcp',target:'example:1',options_json:'{"send":"PING"}'};
   const push=normalize({...tcp,type:'push'});
   assert.equal(push.target,'');assert.deepEqual(JSON.parse(push.options_json),{notificationChannelIds:[],notificationEnabled:true});assert.equal(tcp.options_json,'{"send":"PING"}');
-  const configured=normalize({...tcp,type:'push',options_json:JSON.stringify({send:'PING',notificationEnabled:false,notificationChannelIds:['mail']})});
-  assert.deepEqual(JSON.parse(configured.options_json),{notificationChannelIds:['mail'],notificationEnabled:false});
+  const configured=normalize({...tcp,type:'push',options_json:JSON.stringify({send:'PING',alert_fail_threshold:3,notificationEnabled:false,notificationChannelIds:['mail']})});
+  assert.deepEqual(JSON.parse(configured.options_json),{notificationChannelIds:['mail'],notificationEnabled:false,alert_fail_threshold:3});
 }
 {
   const src=source('frontend/src/admin/themes/ThemesPage.tsx');

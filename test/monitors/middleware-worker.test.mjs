@@ -33,22 +33,44 @@ try {
   };
   const caps = await request('/api/capabilities');
   assert.ok(['dns', 'tls', 'websocket', ...types].every(type => caps.monitoring.types.includes(type)));
-  assert.deepEqual(caps.monitoring.nativeTypes, ['http', 'http_chain', 'tcp']);
+  assert.deepEqual(caps.monitoring.nativeTypes, ['http', 'http_chain', 'tcp', 'ssh', 'rdap', 'dns', 'websocket', 'redis', 'smtp', 'imap', 'mqtt', 'socks5', 'http_proxy', 'ftp', 'ftps', 'sftp', 'pop3', 'amqp', 'ldap', 'memcached', 'mongodb']);
   const secret = 'orchid/probe+value';
+  const agent = { type: 'agent', agent_id: '77777777-7777-4777-8777-777777777777' };
+  const worker = { type: 'worker' };
+  for (const path of ['/api/monitors', '/api/monitors/check']) {
+    for (const type of ['udp', 'icmp', 'tls', 'postgres', 'mysql', 'grpc', 'quic', 'ntp', 'stun', 'snmp']) {
+      const options = type === 'snmp' ? { password: secret } : {};
+      for (const choice of [{}, { check_source: worker }, { check_sources: [worker, agent], check_consensus: 'majority' }]) {
+        const target = ['udp', 'tls'].includes(type) ? 'example.com:443' : 'example.com';
+        const input = { name: type, type, target, options_json: { ...options, ...choice } };
+        const expected = ['udp', 'icmp', 'tls'].includes(type) ? 'agent_source_required' : 'monitor_type_unsupported';
+        assert.equal((await request(path, 'POST', input, 400)).error, expected, type);
+      }
+    }
+    for (const type of ['tcp', 'ssh', 'smtp', 'ftp']) {
+      for (const choice of [{ check_source: worker }, { check_sources: [worker, agent], check_consensus: 'majority' }]) {
+        const input = { name: type, type, target: '[2001:db8::1]:025', options_json: choice };
+        assert.equal((await request(path, 'POST', input, 400)).error, 'middleware_source_unsupported');
+      }
+    }
+  }
+  const ipv6 = await request('/api/monitors', 'POST', { name: 'IPv6', type: 'ssh', target: '[2001:db8::25]' }, 201);
+  assert.equal((await request('/api/monitors/' + ipv6.id, 'PUT', { target: 'example.com:25' }, 400)).error, 'middleware_source_unsupported');
+  await request('/api/monitors/' + ipv6.id, 'DELETE');
   for (const options_json of ['not json', 'null', '[]', 'true']) {
     for (const path of ['/api/monitors', '/api/monitors/check']) {
       assert.equal((await request(path, 'POST', { name: 'Invalid options', type: 'redis', target: 'example.com:6379', options_json }, 400)).error, 'options_json_invalid');
     }
   }
   for (const [index, type] of types.entries()) {
-    assert.ok(caps.monitoring.types.includes(type)); assert.ok(!caps.monitoring.nativeTypes.includes(type));
+    assert.ok(caps.monitoring.types.includes(type)); const native = caps.monitoring.nativeTypes.includes(type);
     const input = { name: 'Middleware', type, target: 'example.com', options_json: { password: secret } };
-    for (const path of ['/api/monitors', '/api/monitors/check']) assert.equal((await request(path, 'POST', input, 400)).error, 'monitor_type_unsupported');
-    assert.equal((await request('/api/monitors/preserved', 'PUT', input, 400)).error, 'monitor_type_unsupported');
+    if (!native) for (const path of ['/api/monitors', '/api/monitors/check']) assert.equal((await request(path, 'POST', input, 400)).error, 'monitor_type_unsupported');
+    if (!native) assert.equal((await request('/api/monitors/preserved', 'PUT', input, 400)).error, 'monitor_type_unsupported');
     const id = `middleware-${type}`;
     await db.prepare('INSERT INTO monitors(id,num_id,name,type,target,options_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').bind(id, index + 2, 'Middleware', type, 'example.com:1234', JSON.stringify(input.options_json), 1, 1).run();
-    assert.equal((await request(`/api/monitors/${id}`, 'PUT', { name: 'Renamed' }, 400)).error, 'monitor_type_unsupported');
-    assert.equal((await request(`/api/monitors/${id}/check`, 'POST', undefined, 400)).error, 'monitor_type_unsupported');
+    if (!native) assert.equal((await request(`/api/monitors/${id}`, 'PUT', { name: 'Renamed' }, 400)).error, 'monitor_type_unsupported');
+    if (!native) assert.equal((await request(`/api/monitors/${id}/check`, 'POST', undefined, 400)).error, 'monitor_type_unsupported');
     const detail = await request(`/api/monitors/${id}`);
     assert.equal(detail.monitor.hasPassword, true); assert.ok(!JSON.stringify(detail).includes(secret));
   }

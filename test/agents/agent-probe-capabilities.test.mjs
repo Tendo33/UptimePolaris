@@ -16,6 +16,9 @@ for (const value of [NaN, Infinity, -Infinity]) assert.equal(parseProbeResultDet
 assert.deepEqual(parseProbeResultDetails('tls', { days_left: 0 }, 0), { daysLeft: 0 });
 assert.deepEqual(parseProbeResultDetails('dns', { records: [] }, 0), { records: [] });
 assert.deepEqual(parseProbeResultDetails('http_chain', { steps: [] }, 2), { steps: [] });
+// Keep every sample in the same polling interval, even on slow runners.
+// 在较慢的测试环境中也让所有样本落在同一个拨测周期内。
+const observedAt = Math.floor(Date.now() / 60000) * 60;
 const bundle = await build({ stdin: { resolveDir: process.cwd(), loader: 'ts', contents: `
 import { api } from './backends/worker/src/api';
 import { scheduleAgentProbeJobs, latestAgentProbeObservation } from './backends/worker/src/lib/agent/probes';
@@ -23,6 +26,7 @@ import { getDB } from './backends/worker/src/lib/db/factory';
 import { buildReading } from './backends/worker/src/lib/jobs/tick';
 import { runTick } from './backends/worker/src/lib/jobs/tick';
 import { invalidateLive } from './backends/worker/src/lib/monitor/store';
+Date.now = () => ${observedAt} * 1000;
 export default { async fetch(request, env, ctx) {
   const url = new URL(request.url), db = getDB(env), now = Math.floor(Date.now()/1000);
   if (url.pathname === '/__schedule') {
@@ -50,7 +54,7 @@ try {
   const agents = [];
   for (let i = 0; i < 2; i++) agents.push(await request('/api/admin/agents', 'POST', { name: `Contract ${i}` }, 201));
   const report = async (agent, capabilities) => { await request(`/api/public/agent/push/${agent.token}`, 'POST', { jsonrpc: '2.0', id: 1, method: 'basicReport', params: { kernel: 'fixture', mem_total: 1024, name: 'probe', os: 'linux', arch: 'x86_64', cpu_model: 'fixture', cpu_cores: 1, transport: 'http', version: '1.0.0', report_interval_secs: 60, capabilities } });
-    await db.prepare('UPDATE machine_live SET reported_at=? WHERE agent_id=?').bind(Math.floor(Date.now()/1000),agent.id).run();
+    await db.prepare('UPDATE machine_live SET reported_at=? WHERE agent_id=?').bind(observedAt, agent.id).run();
   };
   const savedIds = [];
   for (const fixture of fixtures) {
@@ -66,6 +70,22 @@ try {
     assert.equal((await request('/api/monitors', 'POST', multiBody, 400)).error, 'agent_probe_capability_required');
     await report(agents[1], [`probe_${type}`]);
     const multi = await request('/api/monitors', 'POST', multiBody, 201);
+    if (['redis', 'mqtt', 'sftp', 'snmp'].includes(type)) {
+      const { password: secret, ...visible } = options;
+      const path = '/api/monitors/' + id;
+      const detail = await request(path);
+      assert.equal(detail.monitor.hasPassword, true);
+      assert.ok(!JSON.stringify(detail).includes(secret));
+      await request(path, 'PUT', { options_json: { ...visible, check_source } });
+      const { check_sources, check_consensus } = multiBody.options_json;
+      for (const change of [{ check_source: check_sources[1] }, { check_sources, check_consensus }]) {
+        const result = await request(path, 'PUT', { options_json: { ...visible, ...change } }, 400);
+        assert.equal(result.error, 'middleware_credentials_invalid', type);
+      }
+      await request('/api/monitors/' + multi.id, 'PUT', {
+        options_json: { ...visible, check_sources: [...check_sources].reverse(), check_consensus },
+      });
+    }
     await report(agents[0], []);
     assert.equal((await request(`/api/monitors/${id}`, 'PUT', { options_json: body.options_json }, 400)).error, 'agent_probe_capability_required');
     assert.equal((await request(`/api/monitors/${multi.id}`, 'PUT', { options_json: multiBody.options_json }, 400)).error, 'agent_probe_capability_required');
@@ -78,8 +98,8 @@ try {
     await report(agents[0], [`probe_${type}`]);
     const [job] = (await request(`/api/public/agent/jobs/${agents[0].token}`)).jobs;
     assert.ok(job, JSON.stringify({type, jobs: (await db.prepare('SELECT * FROM agent_probe_jobs WHERE monitor_id=?').bind(id).all()).results})); assert.equal(job.type, type); assert.deepEqual(job.options, options);
-    if (type === 'tls') assert.equal(job.warn_days, 30);
-    const response = { run_id: job.run_id, lease_token: job.lease_token, observed_at: Math.floor(Date.now()/1000), status: 1, status_code: 200, latency_ms: 25, message: 'ok', addons: {}, ...result };
+    if (type === 'tls' || type === 'rdap') assert.equal(job.warn_days, 30);
+    const response = { run_id: job.run_id, lease_token: job.lease_token, observed_at: observedAt, status: 1, status_code: 200, latency_ms: 25, message: 'ok', addons: {}, ...result };
     const resultPath = `/api/public/agent/results/${agents[0].token}`;
     for (const bad of [{ records: [1] }, { days_left: null }, { steps: {} }]) await request(resultPath, 'POST', { ...response, ...bad }, 400);
     await request(resultPath, 'POST', response);
@@ -106,6 +126,7 @@ try {
   await request('/__tick');
   for (const [id, result] of savedIds) {
     const detail = await request(`/api/monitors/${id}`);
+    assert.equal(detail.live.source_last_observed_at, observedAt, detail.monitor.type);
     for (const [key, value] of Object.entries(result)) assert.deepEqual(detail.live[key === 'days_left' ? 'daysLeft' : key], value);
   }
   for (const type of ['redis','mqtt']) {
@@ -116,9 +137,9 @@ try {
     assert.equal(JSON.parse(stored.options_json).password, fixtures[index].options.password);
   }
   const before = (await db.prepare('SELECT * FROM agent_probe_jobs ORDER BY run_id').all()).results;
-  const migration = migrationPlan().find(file => file.name === '0062_agent_probe_capabilities.sql');
+  const migration = migrationPlan().find(file => file.name === '0074_ssh_monitors.sql');
   for (let i = 0; i < 2; i++) await db.batch(migration.statements.map(sql => db.prepare(sql)));
   assert.deepEqual((await db.prepare('SELECT * FROM agent_probe_jobs ORDER BY run_id').all()).results, before);
   assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results, []);
-  console.log('PASS Agent 15 capability routes, single/multi rejection, dispatch recheck, options, result persistence/readback, D1 repeat migration');
+  console.log(`PASS Agent ${fixtures.length} capability routes, single/multi rejection, dispatch recheck, options, result persistence/readback, D1 repeat migration`);
 } finally { await mf.dispose(); }

@@ -5,6 +5,7 @@ import { useMotionList } from '@/lib/useMotionList';
 import { ApiError } from '@/api/errors';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
 import { useBackendCapabilities } from '@/api/backend';
+import serverProbes from '../../../../shared/server-probes.json';
 import { isProbeMonitorType } from '../../../../shared/backend-capabilities';
 import { AutocompleteItem, Button, Chip, Divider, Input, SelectItem, Switch, Textarea, Tooltip } from '@heroui/react';
 import clsx from 'clsx';
@@ -21,6 +22,7 @@ import {
   Loader2,
   Mail,
   Network,
+  KeyRound,
   Plus,
   Radio,
   RadioTower,
@@ -33,10 +35,11 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import useSWR from 'swr';
-import { requiredProbeCapabilities } from '../../../../shared/probe-capabilities';
-import { isMiddlewareType } from '../../../../shared/middleware';
+import { requiredProbeCapabilities, requiresAgentProbe } from '../../../../shared/probe-capabilities';
+import { canReuseCredential, isMiddlewareType, isServiceType, workerPortBlocked, type MiddlewareOptions } from '../../../../shared/middleware';
 import { validUdpProbeOptions } from '../../../../shared/udp-probe';
 import { dnsExpectedError } from '../../../../shared/dns-expected';
+import { isHttpsDnsResolver } from '../../../../shared/dns-options';
 import { groupsApi, tagsApi } from '../groups/api';
 import { useFleet } from '../useConsoleData';
 import type { MonitorGroup, Tag } from '../groups/types';
@@ -74,10 +77,12 @@ import {
 import { patchMonitorAlertOptions, pickMonitorAlertOptions, type MonitorAlertOptions } from './alert-policy';
 import { MonitorCheckFeedback } from './MonitorCheckFeedback';
 import { PushReportDetails } from './PushReportDetails';
-import { probeSourceReadiness } from './presentation';
+import { canUseProbeType, probeSourceReadiness } from './presentation';
 import { DEFAULT_DOH_RESOLVER, parseOptions, tagKey } from './options';
 import type { CheckResult, DnsOptions, HttpOptions, Monitor, MonitorInput, MonitorType, TcpOptions } from './types';
 import { hostOfTarget, isIpAddress, validateAgentOptions, validateTarget } from './validation';
+import { isSshFingerprint } from '../../../../shared/ssh';
+import { isMonitorHostname } from '../../../../shared/monitor-hostname';
 
 /** Per-type labels and targets; Push and Agent have no target input. / 各类型的标签与目标字段；Push 和 Agent 无目标输入。 */
 const TYPE_META: Record<
@@ -106,6 +111,22 @@ const TYPE_META: Record<
     placeholderKey: 'target.addrPlaceholder',
     hintKey: 'target.addrHint',
   },
+  quic: { labelKey: 'type.quic', targetLabelKey: 'target.addr', hintKey: 'target.quicHint' },
+  ntp: { labelKey: 'type.ntp', targetLabelKey: 'target.addr', hintKey: 'target.ntpHint' },
+  stun: { labelKey: 'type.stun', targetLabelKey: 'target.addr', hintKey: 'target.stunHint' },
+  socks5: { labelKey: 'type.socks5', targetLabelKey: 'target.addr', hintKey: 'target.socks5Hint' },
+  http_proxy: { labelKey: 'type.http_proxy', targetLabelKey: 'target.addr', hintKey: 'target.http_proxyHint' },
+  ftp: { labelKey: 'type.ftp', targetLabelKey: 'target.addr', hintKey: 'target.ftpHint' },
+  ftps: { labelKey: 'type.ftps', targetLabelKey: 'target.addr', hintKey: 'target.ftpsHint' },
+  sftp: { labelKey: 'type.sftp', targetLabelKey: 'target.addr', hintKey: 'target.sftpHint' },
+  pop3: { labelKey: 'type.pop3', targetLabelKey: 'target.addr', hintKey: 'target.pop3Hint' },
+  amqp: { labelKey: 'type.amqp', targetLabelKey: 'target.addr', hintKey: 'target.amqpHint' },
+  ldap: { labelKey: 'type.ldap', targetLabelKey: 'target.addr', hintKey: 'target.ldapHint' },
+  memcached: { labelKey: 'type.memcached', targetLabelKey: 'target.addr', hintKey: 'target.memcachedHint' },
+  mongodb: { labelKey: 'type.mongodb', targetLabelKey: 'target.addr', hintKey: 'target.mongodbHint' },
+  snmp: { labelKey: 'type.snmp', targetLabelKey: 'target.addr', hintKey: 'target.snmpHint' },
+  rdap: { labelKey: 'type.rdap', targetLabelKey: 'target.rdap', placeholderKey: 'target.hostPlaceholder', hintKey: 'target.rdapHint' },
+  ssh: { labelKey: 'type.ssh', targetLabelKey: 'target.ssh', placeholderKey: 'target.sshPlaceholder', hintKey: 'target.sshHint' },
   udp: { labelKey: 'type.udp', targetLabelKey: 'target.addr', placeholderKey: 'target.udpPlaceholder', hintKey: 'target.udpHint' },
   icmp: { labelKey: 'type.icmp', targetLabelKey: 'target.host', placeholderKey: 'target.hostPlaceholder', hintKey: 'target.icmpHint' },
   dns: { labelKey: 'type.dns', targetLabelKey: 'target.host', placeholderKey: 'target.hostPlaceholder', hintKey: 'target.dnsHint' },
@@ -130,6 +151,22 @@ const TYPE_SELECT_ICON: Record<MonitorType, typeof Globe> = {
   http: Globe,
   http_chain: Workflow,
   tcp: Network,
+  rdap: Globe,
+  quic: RadioTower,
+  ntp: Activity,
+  stun: Network,
+  socks5: Network,
+  http_proxy: Globe,
+  ftp: HardDrive,
+  ftps: HardDrive,
+  sftp: KeyRound,
+  pop3: Inbox,
+  amqp: Boxes,
+  ldap: Network,
+  memcached: Zap,
+  mongodb: Database,
+  snmp: Radio,
+  ssh: KeyRound,
   udp: RadioTower,
   icmp: Activity,
   dns: Globe,
@@ -146,20 +183,45 @@ const TYPE_SELECT_ICON: Record<MonitorType, typeof Globe> = {
   mqtt: Radio,
 };
 
-/**
- * Every option field the form can edit, flattened.
- *
- * The three option interfaces are disjoint, so intersecting their partials
- * avoids narrowing a discriminated union at every access. DNS nests under
- * `dns` so an HTTP monitor carrying DNS settings cannot collide with a
- * same-named HTTP knob. `Partial` on `dns` matters: a stored `{}` must render
- * as a selection (`A` fallback), not crash.
- * 表单选项字段的扁平视图；DNS 嵌套在 `dns` 下，存储的 `{}` 必须能回退到 A 而不是崩溃。
- */
-type FormOptions = Partial<HttpOptions> & Partial<TcpOptions> & MonitorAlertOptions & { quic_version_negotiation?: boolean; notificationChannelIds?: string[]; notificationEnabled?: boolean; serverName?: string; check_source?: { type: 'worker' | 'server' } | { type: 'agent'; agent_id: string }; check_sources?: CheckNode[]; check_consensus?: CheckConsensus; dns?: Partial<DnsOptions>; alerts?: Partial<Record<'cpu' | 'memory' | 'disk' | 'load', { enabled: boolean; threshold: number; duration_sec: number; recovery_pct: number }>> };
+/** The form shares policy and source fields; protocol options belong to the selected type.
+ * 表单共用策略和来源，协议选项只属于当前类型。 */
+type FormOptions = import('../../../../shared/expiry').ExpiryOptions & Partial<HttpOptions> & Partial<TcpOptions> & MonitorAlertOptions & {
+  maxOffsetMs?: number;
+  proxyHealth?: boolean;
+  username?: string;
+  password?: string;
+  tls?: boolean;
+  httpVersion?: '1.1' | '2' | '3';
+  tlsVersion?: '1.2' | '1.3';
+  alpn?: string;
+  tlsFingerprint?: string;
+  quic_version_negotiation?: boolean;
+  notificationChannelIds?: string[];
+  notificationEnabled?: boolean;
+  serverName?: string;
+  host_key_fingerprint?: string;
+  check_source?: { type: 'worker' | 'server' } | { type: 'agent'; agent_id: string };
+  check_sources?: CheckNode[];
+  check_consensus?: CheckConsensus;
+  dns?: Partial<DnsOptions>;
+  alerts?: Partial<Record<'cpu' | 'memory' | 'disk' | 'load', { enabled: boolean; threshold: number; duration_sec: number; recovery_pct: number }>>;
+};
+
+function supportsAddons(type: MonitorType, runtime?: 'go' | 'worker'): boolean {
+  return type === 'http' || type === 'tcp' || runtime === 'go' && ['udp', 'tls', 'websocket'].includes(type);
+}
 
 /** The record types the Worker accepts, in the order a zone file lists them. / Worker 接受的记录类型，按区域文件中的顺序排列。 */
 const DNS_RECORD_TYPES: DnsOptions['recordType'][] = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'];
+
+function validDnsResolver(raw?: string, transport?: DnsOptions['transport']): boolean {
+  const address = raw?.trim() ?? '';
+  if (!address) return !transport;
+  if (address.startsWith('https://')) return (!transport || transport === 'doh') && isHttpsDnsResolver(address);
+  if (transport === 'doh') return false;
+  const m = /^(?:([^:\[\]\s]+)|\[([^\]]+)\]):(\d{1,5})$/.exec(address);
+  return Boolean(m && (m[1] || m[2].includes(':')) && isMonitorHostname(m[1] ?? m[2]) && Number(m[3]) > 0 && Number(m[3]) <= 65535);
+}
 
 interface ProbeSourceOption {
   key: string;
@@ -271,7 +333,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
   const apiErrorMessage = useApiErrorMessage();
   const [form, setForm] = useState<MonitorInput>(() => {
     const base = toInput(monitor, defaults);
-    return monitor || !initialType ? base : { ...base, type: initialType };
+    return monitor || !initialType ? base : { ...base, type: initialType, ...(initialType === 'rdap' ? { interval_sec: 86400, warn_days: 30 } : {}) };
   });
   const [saving, setSaving] = useState(false);
   const [notificationValid, setNotificationValid] = useState(true);
@@ -317,7 +379,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
   const [middlewareDraft, setMiddlewareDraft] = useState<MiddlewareDraft>(() =>
     monitor && isMiddlewareType(monitor.type)
       ? parseMiddlewareDraft(monitor.type, monitor.options_json)
-      : createDefaultMiddlewareDraft(),
+      : { ...createDefaultMiddlewareDraft(), ...(initialType === 'smtp' && backendSource === 'worker' ? { transport: 'starttls' as const } : {}) },
   );
   const [middlewareTouched, setMiddlewareTouched] = useState(false);
   useEffect(() => {
@@ -530,8 +592,9 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
    * 类型始终可编辑；Worker 会按新类型校验目标，避免静默改写。
    */
   const targetError = useMemo(
-    () => (form.target ? validateTarget(form.type, form.target) : null),
-    [form.type, form.target],
+    () => backendSource === 'worker' && form.type === 'dns' && options.dns?.transport === 'doh' && form.target.includes(':') ? 'hostname_invalid'
+      : form.target ? validateTarget(form.type, form.target) : null,
+    [backendSource, form.type, form.target, options.dns?.transport],
   );
 
   /** Looked up per render so it follows locale switches; `validateTarget` returns codes. / 每次渲染时查询以跟随语言切换；`validateTarget` 返回错误码。 */
@@ -543,8 +606,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     [form.type, form.target],
   );
 
-  const hasAddons = form.type === 'http' || form.type === 'tcp' ||
-    capabilities?.runtime === 'go' && ['udp', 'tls', 'websocket'].includes(form.type);
+  const hasAddons = supportsAddons(form.type, capabilities?.runtime);
 
   /**
    * IP literals make every add-on a name lookup that cannot succeed, so the
@@ -554,7 +616,22 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
    */
   const isIp = addonHost ? isIpAddress(addonHost) : false;
 
-  const formOptions = options;
+  const service = serverProbes.find(spec => spec.type === form.type);
+  const serviceTLS = Boolean(options.tls || form.type === 'quic' || form.type === 'ftps');
+  const hasSavedSecret = Boolean(monitor?.hasPassword && monitor.type === form.type);
+  const canKeepSecret = (next: MiddlewareOptions) => Boolean(hasSavedSecret && monitor && isServiceType(form.type) &&
+    canReuseCredential(form.type, monitor.target, form.target, parseOptions(monitor.options_json), next));
+  const keepSecret = Boolean(service && canKeepSecret(options));
+  const localHealth = service?.fields.includes('proxyHealth') && options.proxyHealth;
+  const invalidHealth = localHealth && (!capabilities?.monitoring.proxyHealth || options.tls || !/^(?:127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/.test(form.target.trim()));
+  const invalidServiceLatency = options.maxLatencyMs !== undefined && !(options.maxLatencyMs > 0 && options.maxLatencyMs <= 120000);
+  const invalidService = service && (
+    invalidHealth || invalidServiceLatency ||
+    (service.fields.includes('password') && !(keepSecret || options.password)) ||
+    (form.type === 'sftp' && (!options.username?.trim() || !isSshFingerprint(options.host_key_fingerprint))) ||
+    (form.type === 'snmp' && new TextEncoder().encode(options.password).length > 255) ||
+    (form.type === 'ntp' && options.maxOffsetMs !== undefined && !(options.maxOffsetMs > 0 && options.maxOffsetMs <= 86400000)) ||
+    Boolean(options.serverName && !isMonitorHostname(options.serverName)));
   const isHttpChain = form.type === 'http_chain';
   const isMiddleware = isMiddlewareType(form.type);
   const isSameMiddlewareEdit = Boolean(monitor && isMiddleware && monitor.type === form.type);
@@ -573,17 +650,67 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
         : null,
     [isMiddleware, form.type, middlewareDraft, form.options_json, isSameMiddlewareEdit, monitor?.hasPassword, backendSource],
   );
+  const needsReentry = hasSavedSecret && (service ? !keepSecret && !options.password :
+    middlewareSerialized && middlewareSerialized.options.password === undefined && !canKeepSecret(middlewareSerialized.options));
+  const testNeedsCredential = hasSavedSecret && !needsReentry && (service ? !options.password : middlewareSerialized?.options.password === undefined);
   const multiProbe = useMemo(() => parseMultiProbeOptions(form.options_json), [form.options_json]);
   const supportsMultiProbe = supportsAgentProbe(form.type);
   const isMultiProbe = supportsMultiProbe && multiProbe.mode === 'multi';
-  const selectedSource = !isMultiProbe && formOptions.check_source?.type === 'agent' ? formOptions.check_source.agent_id : '';
+  const selectedSource = !isMultiProbe && options.check_source?.type === 'agent' ? options.check_source.agent_id : '';
   const addonsDisabled = !hasAddons || !addonHost || Boolean(targetError) || isIp;
-  const agentOnly = isProbeMonitorType(form.type) && !capabilities?.monitoring.nativeTypes.includes(form.type);
-  const quicVn = form.type === 'udp' && formOptions.quic_version_negotiation === true;
-  const invalidUdp = form.type === 'udp' && !validUdpProbeOptions(formOptions);
-  const dnsRecordType = formOptions.dns?.recordType ?? 'A';
+  const nativeType = (type: MonitorType) => Boolean(backendSource && capabilities?.monitoring.nativeTypes.includes(type) &&
+    (backendSource !== 'worker' || !requiresAgentProbe(type, 'worker')));
+  const portBlocked = backendSource === 'worker' && workerPortBlocked(form.type, form.target, middlewareSerialized?.options);
+  const quicVn = form.type === 'udp' && options.quic_version_negotiation === true;
+  const invalidUdp = form.type === 'udp' && !validUdpProbeOptions(options);
+  const goNative = backendSource === 'server' && !selectedSource && !isMultiProbe;
+  const workerNativeDns = backendSource === 'worker' && !selectedSource && !isMultiProbe && form.type === 'dns';
+  const dns = options.dns;
+  const workerDoh = dns?.transport === 'doh' && form.type === 'dns';
+  const goExtraChecks = !service && Boolean(options.httpVersion || options.tlsVersion || options.alpn || options.tlsFingerprint ||
+    dns?.exact || dns?.compareResolver || dns?.expectedSet || (!workerDoh && (dns?.transport || dns?.requireAD)));
+  const unsupportedProtocolOptions = (goExtraChecks && !goNative) || (workerDoh && !goNative && !workerNativeDns);
+  const showDnsTransport = form.type === 'dns' && (goNative || workerNativeDns || Boolean(dns?.transport));
+  const dnsTransports = [
+    { key: 'auto', label: t('form.autoProtocol') },
+    { key: 'udp', label: 'UDP' },
+    { key: 'tcp', label: 'TCP' },
+    { key: 'doh', label: 'DNS over HTTPS' },
+    { key: 'dot', label: 'DNS over TLS' },
+    { key: 'doq', label: 'DNS over QUIC' },
+  ].filter(({ key }) => key === 'auto' || goNative || key === dns?.transport || (key === 'doh' && workerNativeDns));
+  const needsHttps = (options.httpVersion === '2' || options.httpVersion === '3') && /^http:\/\//i.test(form.target.trim());
+  const invalidPin = Boolean(options.tlsFingerprint && !/^[a-f0-9]{64}$/i.test(options.tlsFingerprint));
+  const invalidAlpn = Boolean(options.alpn && !/^[!-~]{1,255}$/.test(options.alpn));
+  const encryptedResolver = dns?.transport === 'dot' || dns?.transport === 'doq' || dns?.transport === 'doh';
+  const includesWorker = backendSource === 'worker' && !selectedSource && (!isMultiProbe || multiProbe.sources.some(node => node.type === 'worker'));
   const dnsEnabled = form.type === 'dns' || !addonsDisabled && form.check_dns === 1;
-  const dnsError = dnsEnabled ? dnsExpectedError(dnsRecordType, formOptions.dns?.expected) : null;
+  const agentOnly = isProbeMonitorType(form.type) && (!nativeType(form.type) || portBlocked ||
+    backendSource === 'worker' && (goExtraChecks || dnsEnabled && Boolean(dns?.resolver?.trim() && !dns.resolver.trim().startsWith('https://'))));
+  const localSource = agentOnly ? undefined : backendSource;
+  const singleSourceKey = selectedSource || localSource;
+  const localMultiBlocked = agentOnly || requiresAgentProbe(form.type, backendSource);
+  const localOnly = Boolean(localHealth || goExtraChecks || workerDoh);
+  // A port or resolver change can invalidate the local node without changing the protocol.
+  // 端口或解析器变化时，即使协议不变，本地节点也可能不再可用。
+  useEffect(() => {
+    if (!backendSource || !isMultiProbe || !localMultiBlocked || !multiProbe.sources.some(node => node.type === backendSource)) return;
+    setForm(current => ({
+      ...current,
+      options_json: updateMultiProbeOptions(current.options_json, {
+        check_sources: multiProbe.sources.filter(node => node.type !== backendSource),
+      }),
+    }));
+  }, [backendSource, isMultiProbe, localMultiBlocked, multiProbe.sources]);
+  const invalidResolver = dnsEnabled && (Boolean(includesWorker && dns?.resolver?.trim() && !dns.resolver.trim().startsWith('https://')) || !validDnsResolver(dns?.resolver, dns?.transport) || Boolean(dns?.requireAD && !encryptedResolver));
+  const invalidCompareResolver = form.type === 'dns' && Boolean(dns?.compareResolver?.trim() &&
+    (dns.compareResolver.trim() === dns.resolver?.trim() || !validDnsResolver(dns.compareResolver, dns.transport)));
+  const baseline = dns?.expectedSet?.map(value => value.trim()).filter(Boolean) ?? [];
+  const invalidDnsSet = form.type === 'dns' && (baseline.length > 64 || baseline.some(value =>
+    new TextEncoder().encode(value).length > 4096 || Boolean(dnsExpectedError(dns?.recordType ?? 'A', value))));
+  const invalidSshPin = form.type === 'ssh' && options.host_key_fingerprint !== undefined && !isSshFingerprint(options.host_key_fingerprint);
+  const dnsRecordType = options.dns?.recordType ?? 'A';
+  const dnsError = dnsEnabled ? dnsExpectedError(dnsRecordType, options.dns?.expected) : null;
   const dnsErrorMessage = dnsError ? t(`form.dnsExpectedError.${dnsError}`) : undefined;
   const dnsExpectedHint = t(dnsRecordType === 'A' ? 'form.dnsExpectedIpv4Hint' : dnsRecordType === 'AAAA' ? 'form.dnsExpectedIpv6Hint' :
     dnsRecordType === 'CNAME' || dnsRecordType === 'NS' ? 'form.dnsExpectedDomainHint' : 'form.dnsExpectedHint');
@@ -592,6 +719,15 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     const out = addonsDisabled
       ? { ...input, check_ssl: 0, check_domain: 0, check_dns: 0 }
       : { ...input };
+    if (service) {
+      const policy = parseOptions<FormOptions>(out.options_json);
+      const protocol = Object.fromEntries([...service.fields, 'maxLatencyMs'].filter(key => Object.hasOwn(policy, key)).map(key => [key, policy[key as keyof FormOptions]]));
+      return { ...out, method: 'GET', keyword: null, expected_status: '200-299', agent_id: null,
+        options_json: JSON.stringify({ ...protocol, ...(policy.check_sources
+          ? { check_sources: policy.check_sources, check_consensus: policy.check_consensus }
+          : { check_source: selectedSource ? { type: 'agent', agent_id: selectedSource } : { type: localSource } }), notificationEnabled: policy.notificationEnabled,
+          notificationChannelIds: policy.notificationChannelIds, ...pickMonitorAlertOptions(policy) }) };
+    }
     if (out.type === 'http_chain') {
       const serialized = serializeHttpChainOptions(httpChainDraft, out.options_json, backendSource);
       out.target = serialized.firstUrl;
@@ -624,29 +760,37 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     if (out.type === 'push') {
       out.target = '';
       const options = parseOptions<FormOptions>(out.options_json);
-      const next: FormOptions = { notificationChannelIds: options.notificationChannelIds ?? [], notificationEnabled: options.notificationEnabled !== false };
-      if (typeof options.alert_fail_threshold === 'number') next.alert_fail_threshold = options.alert_fail_threshold;
-      if (typeof options.alert_recovery_threshold === 'number') next.alert_recovery_threshold = options.alert_recovery_threshold;
-      if (typeof options.alert_repeat_interval_sec === 'number') next.alert_repeat_interval_sec = options.alert_repeat_interval_sec;
-      if (typeof options.alert_parent_monitor_id === 'string' && options.alert_parent_monitor_id.trim()) next.alert_parent_monitor_id = options.alert_parent_monitor_id;
-      out.options_json = JSON.stringify(next);
+      out.options_json = JSON.stringify({
+        notificationChannelIds: options.notificationChannelIds ?? [],
+        notificationEnabled: options.notificationEnabled !== false,
+        ...pickMonitorAlertOptions(options),
+      });
     }
     if (isProbeMonitorType(out.type)) {
       const options = { ...parseOptions<FormOptions>(out.options_json) };
+      if (!out.check_ssl) delete options.sslWarnDays;
+      if (!out.check_domain) delete options.domainWarnDays;
+      if (!out.check_dns && out.type !== 'dns' && options.dns && !validDnsResolver(options.dns.resolver, options.dns.transport)) delete options.dns;
       if (Array.isArray(options.check_sources)) {
         delete options.check_source;
         out.options_json = JSON.stringify(options);
       } else {
         delete options.check_sources;
         delete options.check_consensus;
-        if (!selectedSource && backendSource) {
-          options.check_source = { type: backendSource };
+        if (!selectedSource && localSource) {
+          options.check_source = { type: localSource };
         }
         out.options_json = JSON.stringify(options);
       }
     }
     if (out.type === 'dns' || out.check_dns === 1) {
       const options = parseOptions<FormOptions>(out.options_json);
+      if (options.dns?.resolver) options.dns.resolver = options.dns.resolver.trim();
+      if (options.dns?.compareResolver) options.dns.compareResolver = options.dns.compareResolver.trim() || undefined;
+      if (options.dns?.expectedSet) {
+        const records = options.dns.expectedSet.map(s => s.trim()).filter(Boolean);
+        options.dns.expectedSet = records.length ? records : undefined;
+      }
       out.options_json = JSON.stringify({ ...options, dns: { ...options.dns, recordType: options.dns?.recordType ?? 'A' } });
     }
     return out;
@@ -657,39 +801,52 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
   const requiredSourceCapabilities = requiredProbeCapabilities(form.type, { ssl: Boolean(form.check_ssl), domain: Boolean(form.check_domain), dns: Boolean(form.check_dns), quic_version_negotiation: quicVn });
   const sourceAgent = probeAgents.find((agent) => agent.id === selectedSource);
   const sourceReadiness = sourceAgent && probeSourceReadiness(sourceAgent, requiredSourceCapabilities);
-  const sourceAvailable = (!agentOnly || !probeAgentsError) && sourceReadiness === 'ready';
+  const sourceAvailable = !probeAgentsError && sourceReadiness === 'ready';
   const multiProbeError = isMultiProbe && backendSource
     ? validateMultiProbeSelection(form.type, form.options_json, backendSource)
     : null;
-  const multiProbeAgentsReady = !isMultiProbe || multiProbe.sources.every((node) => {
-    if (node.type !== 'agent') return !agentOnly;
-    const found = probeAgents.find((agent) => agent.id === node.agent_id);
-    return Boolean(found && !probeAgentsError && probeSourceReadiness(found, requiredSourceCapabilities) === 'ready');
-  });
-  const checkSourceReadiness = !monitor || quicVn;
   const canCreateWithSource = isMultiProbe
-    ? multiProbeError === null && (!checkSourceReadiness || multiProbeAgentsReady)
-    : !checkSourceReadiness || (agentOnly ? Boolean(selectedSource) && sourceAvailable : !selectedSource || sourceAvailable);
-  const typeOptions = (capabilities?.monitoring.types ?? []).flatMap(type => {
-    const available = type === 'push' || type === 'agent' || capabilities?.monitoring.nativeTypes.includes(type) ||
-      supportsAgentProbe(type) && !probeAgentsError && probeAgents.some(agent => probeSourceReadiness(agent, requiredProbeCapabilities(type)) === 'ready');
-    return available || monitor?.type === type ? [{ type, label: t(TYPE_META[type].labelKey), disabled: !available }] : [];
+    ? !localOnly && multiProbeError === null && multiProbe.sources.every(node => {
+        if (node.type !== 'agent') return !localMultiBlocked && node.type === backendSource;
+        const found = probeAgents.find(agent => agent.id === node.agent_id);
+        return found && !probeAgentsError && probeSourceReadiness(found, requiredSourceCapabilities) === 'ready';
+      })
+    : !isProbeMonitorType(form.type) || (selectedSource ? !localOnly && sourceAvailable : Boolean(localSource));
+  const typeOptions = (capabilities?.monitoring.types ?? []).map(type => {
+    const available = canUseProbeType(type, nativeType(type), probeAgentsError ? [] : probeAgents);
+    const label = t(TYPE_META[type].labelKey);
+    return { type, label: available ? label : label + ' · ' + t('form.needsAgent'), disabled: !available };
   });
 
   const probeSourceOptions: ProbeSourceOption[] = [
-    ...(!agentOnly && backendSource ? [{ key: backendSource, label: t(backendSource === 'server' ? 'form.serverSource' : 'form.workerSource'), disabled: false }] : []),
+    ...(backendSource ? [{
+      key: backendSource,
+      label: t(backendSource === 'server' ? 'form.serverSource' : 'form.workerSource') + (agentOnly ? ' · ' + t('form.sourceUnavailableBadge') : ''),
+      disabled: agentOnly,
+    }] : []),
     ...(selectedSource && !sourceAgent ? [{ key: selectedSource, label: probeAgentsLoaded && !probeAgentsError ? t('form.removedAgent', { id: selectedSource }) : selectedSource, disabled: true }] : []),
     ...(supportsAgentProbe(form.type) ? probeAgents : []).map((agent) => {
       const readiness = probeSourceReadiness(agent, requiredSourceCapabilities);
       const ready = readiness === 'ready';
       const state = t(readiness === 'ready' ? 'form.agentReady' : readiness === 'waiting' ? 'form.agentWaiting' : readiness === 'disabled' ? 'form.agentProbeDisabled' : readiness === 'upgrade' ? 'form.agentUpgrade' : 'form.agentOffline');
-      return { key: agent.id, label: `${agent.name} · ${state}`, disabled: !ready };
+      return { key: agent.id, label: `${agent.name} · ${state}`, disabled: localOnly || probeAgentsError || !ready };
     }),
   ];
+  const noAvailableSource = !probeSourceOptions.some(option => !option.disabled);
+  const validDays = (days: number) => Number.isInteger(days) && days >= 1 && days <= 365;
+  const expiryInput = (key: 'sslWarnDays' | 'domainWarnDays') => {
+    const days = options[key] ?? form.warn_days ?? 14;
+    return <Input size="sm" className="max-w-xs" label={t(`form.${key}`)} type="number" variant="bordered"
+      min={1} max={365} isInvalid={!validDays(days)} value={days === 0 ? '' : String(days)}
+      onValueChange={value => patchOptions({ [key]: Number(value) })} />;
+  };
   const canSubmit =
-    notificationValid &&
+    (addonsDisabled || !form.check_ssl || validDays(options.sslWarnDays ?? form.warn_days ?? 14)) &&
+    (addonsDisabled || !form.check_domain || validDays(options.domainWarnDays ?? form.warn_days ?? 14)) &&
+    (!['tls', 'rdap'].includes(form.type) || validDays(form.warn_days ?? 14)) &&
+    !invalidService && notificationValid &&
     alertPolicyValid &&
-    Boolean(capabilities?.monitoring.types.includes(form.type)) && Boolean(form.name.trim()) && (!needsTarget || Boolean(form.target.trim())) && !targetError && !invalidUdp && !dnsError && canCreateWithSource &&
+    Boolean(capabilities?.monitoring.types.includes(form.type)) && Boolean(form.name.trim()) && (!needsTarget || Boolean(form.target.trim())) && !targetError && !invalidUdp && !invalidSshPin && !invalidPin && !invalidAlpn && !needsHttps && !invalidResolver && !invalidCompareResolver && !invalidDnsSet && !unsupportedProtocolOptions && !needsReentry && !dnsError && canCreateWithSource &&
     (!isHttpChain || httpChainSerialized?.error === null) &&
     (!isMiddleware || middlewareSerialized?.error === null) &&
     (form.type !== 'agent' || Boolean(form.agent_id) && validateAgentOptions(form.options_json ?? '{}')) &&
@@ -722,13 +879,35 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     });
   }
 
+  const dnsInputs = <>
+    <Select label={t('form.dnsRecordType')} variant="bordered" selectedKeys={[dnsRecordType]} disallowEmptySelection
+      onChange={event => patchDns({ recordType: event.target.value as DnsOptions['recordType'] })}>
+      {DNS_RECORD_TYPES.map(type => <SelectItem key={type}>{type}</SelectItem>)}
+    </Select>
+    <Input label={t('form.dnsExpected')} variant="bordered" value={dns?.expected ?? ''}
+      isInvalid={Boolean(dnsError)} errorMessage={dnsErrorMessage} description={dnsExpectedHint}
+      onValueChange={expected => patchDns({ expected })} />
+    {showDnsTransport && (
+      <Select label={t('form.dnsTransport')} variant="bordered" selectedKeys={[dns?.transport ?? 'auto']} disallowEmptySelection
+        onChange={event => patchDns({ transport: event.target.value === 'auto' ? undefined : event.target.value as DnsOptions['transport'], requireAD: undefined })}>
+        {dnsTransports.map(({ key, label }) => <SelectItem key={key}>{label}</SelectItem>)}
+      </Select>
+    )}
+    <Input className={showDnsTransport ? undefined : 'sm:col-span-2'}
+      label={t('form.dnsResolver')} isRequired={Boolean(dns?.transport)} isInvalid={invalidResolver}
+      variant="bordered" errorMessage={t('form.dnsResolverInvalid')}
+      placeholder={dns?.transport === 'doh' || (!dns?.transport && !goNative) ? DEFAULT_DOH_RESOLVER : dns?.transport ? (encryptedResolver ? 'dns.example.com:853' : 'dns.example.com:53') : t('form.dnsSystemPlaceholder')}
+      description={dns?.transport ? undefined : t(goNative ? 'form.dnsSystemHint' : 'form.dnsResolverHint')}
+      value={dns?.resolver ?? ''} onValueChange={resolver => patchDns({ resolver })} />
+  </>;
+
   function patchHeaders(text: string) {
     setHeadersText(text);
     patchOptions({ headers: textToHeaders(text) });
   }
 
   async function handleTest() {
-    if (!canSubmit || testRequest.current) return;
+    if (!canSubmit || testNeedsCredential || testRequest.current) return;
     const controller = new AbortController();
     testRequest.current = controller;
     setTesting(true);
@@ -817,7 +996,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     <div className="flex min-h-0 flex-1 flex-col">
       {backend.error ? <div role="alert" className="flex items-center gap-2 text-small text-danger"><span>{apiErrorMessage(backend.error)}</span><Button variant="light" onPress={() => void backend.mutate()}>{t('action.retry')}</Button></div> : null}
       <div className="polaris-scrollbar flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain pb-5">
-      {meta.hintKey && (form.type !== 'udp' || agentOnly) ? <p className="text-small text-default-500">{t(meta.hintKey)}</p> : null}
+      {localHealth ? <p className="text-small text-default-500">{t('form.proxyHealthHint')}</p> : meta.hintKey && (form.type !== 'udp' || agentOnly) ? <p className="text-small text-default-500">{t(meta.hintKey)}</p> : null}
 
       <div ref={fields} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Input
@@ -831,6 +1010,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
 
         <Select
           items={typeOptions}
+          disabledKeys={typeOptions.filter(option => option.disabled).map(option => option.type)}
           label={t('form.type')}
           variant="bordered"
           selectedKeys={typeOptions.some(option => option.type === form.type) ? [form.type] : []}
@@ -844,6 +1024,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
             const type = e.target.value as MonitorType;
             if (type === form.type || !typeOptions.some(option => option.type === type && !option.disabled)) return;
             udpPacketDraft.current = {};
+            setHeadersText('');
             if (type === 'http_chain') {
               setHttpChainDraft(
                 monitor && monitor.type === 'http_chain'
@@ -856,87 +1037,49 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               setMiddlewareDraft(
                 monitor && monitor.type === type
                   ? parseMiddlewareDraft(type, monitor.options_json)
-                  : createDefaultMiddlewareDraft(),
+                  : { ...createDefaultMiddlewareDraft(), ...(type === 'smtp' && backendSource === 'worker' ? { transport: 'starttls' as const } : {}) },
               );
               setMiddlewareTouched(false);
             }
             setForm(current => {
-              const options = parseOptions<FormOptions>(current.options_json);
-              const wasMulti = supportsAgentProbe(current.type) && parseMultiProbeOptions(current.options_json).mode === 'multi';
-              if (wasMulti && supportsAgentProbe(type)) {
-                if (type !== 'udp') delete options.quic_version_negotiation;
-                const normalized = normalizeMultiProbeForType(JSON.stringify(options), type);
-                const nextOptions = parseOptions<FormOptions>(normalized);
-                if (type === 'udp') {
-                  return {
-                    ...current,
-                    type,
-                    check_ssl: 0,
-                    check_domain: 0,
-                    check_dns: 0,
-                    options_json: JSON.stringify({
-                      ...nextOptions,
-                      send: nextOptions.send || 'ping',
-                      expect: nextOptions.expect ?? '',
-                      encoding: nextOptions.encoding ?? 'text',
-                    }),
-                  };
+              const previous = parseOptions<FormOptions>(current.options_json);
+              // Carry only shared settings across protocols, never payloads, headers or credentials.
+              // 切换协议只保留通用设置，不沿用报文、请求头或凭据。
+              const next: FormOptions = {
+                notificationEnabled: previous.notificationEnabled,
+                notificationChannelIds: previous.notificationChannelIds,
+                ...pickMonitorAlertOptions(previous),
+              };
+              const addons = supportsAddons(type, capabilities?.runtime);
+              const check_ssl = addons && type !== 'tls' ? current.check_ssl : 0;
+              const check_domain = addons ? current.check_domain : 0;
+              const check_dns = addons ? current.check_dns : 0;
+              if (check_ssl) next.sslWarnDays = previous.sslWarnDays;
+              if (check_domain) next.domainWarnDays = previous.domainWarnDays;
+              if (check_dns) next.dns = previous.dns;
+              if (type === 'udp') Object.assign(next, { send: 'ping', expect: '', encoding: 'text' });
+
+              if (supportsAgentProbe(type)) {
+                const required = requiredProbeCapabilities(type, { ssl: Boolean(check_ssl), domain: Boolean(check_domain), dns: Boolean(check_dns) });
+                const ready = probeAgents.filter(agent => probeSourceReadiness(agent, required) === 'ready');
+                if (previous.check_sources) {
+                  next.check_sources = previous.check_sources.filter(node => node.type === 'agent'
+                    ? ready.some(agent => agent.id === node.agent_id)
+                    : nativeType(type) && node.type === backendSource);
+                  next.check_consensus = previous.check_consensus;
+                } else {
+                  const prior = previous.check_source;
+                  if (prior?.type === 'agent' && ready.some(agent => agent.id === prior.agent_id)) next.check_source = prior;
                 }
-                if (type === 'icmp' || type === 'http_chain' || isMiddlewareType(type)) {
-                  return { ...current, type, check_ssl: 0, check_domain: 0, check_dns: 0, options_json: normalized };
-                }
-                return { ...current, type, options_json: normalized };
               }
-              delete options.check_sources;
-              delete options.check_consensus;
-              if (type !== 'udp') delete options.quic_version_negotiation;
-              if (isProbeMonitorType(type) && !capabilities?.monitoring.nativeTypes.includes(type)) {
-                const ready = probeAgents.filter(agent => probeSourceReadiness(agent, requiredProbeCapabilities(type)) === 'ready');
-                const selected = ready.find(agent => agent.id === selectedSource) ?? ready[0];
-                const check_source = selected ? { type: 'agent' as const, agent_id: selected.id } : undefined;
-                return { ...current, type, check_ssl: 0, check_domain: 0, check_dns: 0,
-                  options_json: JSON.stringify(type === 'udp' ? { notificationChannelIds: options.notificationChannelIds, notificationEnabled: options.notificationEnabled, ...pickMonitorAlertOptions(options), check_source, send: options.send || 'ping', expect: options.expect ?? '', encoding: options.encoding ?? 'text' } : { notificationChannelIds: options.notificationChannelIds, notificationEnabled: options.notificationEnabled, ...pickMonitorAlertOptions(options), check_source }) };
-              }
-              if (type === 'http_chain') {
-                return {
-                  ...current,
-                  type,
-                  method: 'GET',
-                  expected_status: '200-299',
-                  keyword: '',
-                  agent_id: null,
-                  check_ssl: 0,
-                  check_domain: 0,
-                  check_dns: 0,
-                  options_json: JSON.stringify({
-                    notificationChannelIds: options.notificationChannelIds,
-                    notificationEnabled: options.notificationEnabled,
-                    ...pickMonitorAlertOptions(options),
-                    ...(options.check_source ? { check_source: options.check_source } : {}),
-                  }),
-                };
-              }
-              if (isMiddlewareType(type)) {
-                return {
-                  ...current,
-                  type,
-                  method: 'GET',
-                  expected_status: '200-299',
-                  keyword: '',
-                  agent_id: null,
-                  check_ssl: 0,
-                  check_domain: 0,
-                  check_dns: 0,
-                  options_json: JSON.stringify({
-                    notificationChannelIds: options.notificationChannelIds,
-                    notificationEnabled: options.notificationEnabled,
-                    ...pickMonitorAlertOptions(options),
-                    ...(options.check_source ? { check_source: options.check_source } : {}),
-                  }),
-                };
-              }
-              if (!isProbeMonitorType(type)) delete options.check_source;
-              return { ...current, type, options_json: JSON.stringify(type === 'agent' ? { notificationChannelIds: options.notificationChannelIds, notificationEnabled: options.notificationEnabled, ...pickMonitorAlertOptions(options), ...(options.alerts ? { alerts: options.alerts } : {}) } : options) };
+              const json = JSON.stringify(next);
+              return {
+                ...current, type, method: 'GET', expected_status: '200-299', keyword: null, agent_id: null,
+                check_ssl, check_domain, check_dns,
+                ...(type === 'rdap' ? { interval_sec: 86400, warn_days: 30 } :
+                  current.type === 'rdap' ? { interval_sec: defaults?.interval_sec ?? 60, warn_days: 14 } : {}),
+                options_json: next.check_sources ? normalizeMultiProbeForType(json, type, backendSource) : json,
+              };
             });
           }}
         >
@@ -947,6 +1090,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
                 key={item.type}
                 textValue={item.label}
                 isDisabled={item.disabled}
+                className={item.disabled ? 'text-default-400 cursor-not-allowed' : undefined}
                 startContent={<Icon size={15} className="shrink-0 text-[var(--polaris-ink-3)]" aria-hidden="true" />}
               >
                 {item.label}
@@ -1144,7 +1288,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
             <Input
               label={t(meta.targetLabelKey)}
               placeholder={
-                isMiddlewareType(form.type)
+                service ? (localHealth ? '127.0.0.1:' : 'example.com:') + (options.tls && service.tlsPort ? service.tlsPort : service.port) : isMiddlewareType(form.type)
                   ? middlewareTargetPlaceholder(form.type, middlewareDraft.transport)
                   : meta.placeholderKey
                     ? t(meta.placeholderKey)
@@ -1153,22 +1297,54 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               variant="bordered"
               value={form.target}
               onValueChange={(v) => patch('target', v)}
-              isInvalid={Boolean(targetError)}
+              isInvalid={Boolean(targetError || invalidHealth)}
               errorMessage={targetErrorMessage}
               isRequired
             />
           </div>
         ) : null}
 
+        {portBlocked && includesWorker && <p role="alert" className="sm:col-span-2 text-small text-danger">{t('form.workerPort25')}</p>}
+        {service && <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+          {service.fields.includes('proxyHealth') && (goNative && capabilities?.monitoring.proxyHealth || localHealth) && (
+            <Switch isSelected={Boolean(localHealth)} onValueChange={on => patchOptions({
+              proxyHealth: on || undefined, ...(on ? { tls: undefined, serverName: undefined } : {}),
+            })}>{t('form.proxyHealth')}</Switch>
+          )}
+          {!localHealth && service.fields.includes('tls') && <Switch isSelected={Boolean(options.tls)}
+            onValueChange={on => patchOptions({ tls: on || undefined, serverName: on ? options.serverName : undefined })}>{t('form.middleware.enableTls')}</Switch>}
+          {serviceTLS && <Input label={t('form.serverName')} variant="bordered" value={options.serverName ?? ''}
+            isInvalid={Boolean(options.serverName && !isMonitorHostname(options.serverName))}
+            onValueChange={v => patchOptions({ serverName: v.trim() || undefined })} />}
+          {form.type === 'quic' && <Input label={t('form.alpn')} placeholder="h3" isInvalid={invalidAlpn}
+            value={options.alpn ?? ''} onValueChange={v => patchOptions({ alpn: v || undefined })} />}
+          {form.type === 'ntp' && <Input label={t('form.maxOffsetMs')} type="number" min={0.001} max={86400000}
+            isInvalid={Boolean(invalidService)} value={String(options.maxOffsetMs ?? '')} onValueChange={v => patchOptions({ maxOffsetMs: v ? Number(v) : undefined })} />}
+          {form.type === 'sftp' && <>
+            <Input isRequired label={t('form.middleware.username')} value={options.username ?? ''} onValueChange={v => patchOptions({ username: v })} />
+            <Input isRequired label={t('form.sftpFingerprint')} placeholder="SHA256:…" value={options.host_key_fingerprint ?? ''}
+              isInvalid={Boolean(options.host_key_fingerprint && !isSshFingerprint(options.host_key_fingerprint))}
+              onValueChange={v => patchOptions({ host_key_fingerprint: v.trim() })} />
+          </>}
+          {service.fields.includes('password') && <Input label={t(form.type === 'snmp' ? 'form.snmpCommunity' : 'form.middleware.password')}
+            description={needsReentry ? t('form.reenterCredential') : testNeedsCredential ? t('form.testCredential') : undefined}
+            type="password" autoComplete="new-password" isRequired={!keepSecret} placeholder={keepSecret ? t('form.middleware.passwordKeepPlaceholder') : undefined}
+            value={options.password ?? ''} onValueChange={v => patchOptions({ password: v || undefined })} />}
+          <Input label={t('form.middleware.maxLatencyMs')} placeholder={t('form.middleware.maxLatencyPlaceholder')}
+            description={t('form.middleware.maxLatencyHint')} variant="bordered" type="number" min={1} max={120000}
+            value={String(options.maxLatencyMs ?? '')} isInvalid={invalidServiceLatency}
+            onValueChange={v => patchOptions({ maxLatencyMs: v ? Number(v) : undefined })} />
+        </div>}
         {isMiddlewareType(form.type) ? (
           <MiddlewareOptionsSection
             type={form.type}
             draft={middlewareDraft}
             isEdit={isSameMiddlewareEdit}
             hasPassword={Boolean(monitor?.hasPassword)}
+            credentialHint={testNeedsCredential ? t('form.testCredential') : undefined}
             disabled={saving}
             errorMessage={
-              middlewareTouched && middlewareSerialized?.error
+              needsReentry ? t('form.reenterCredential') : middlewareTouched && middlewareSerialized?.error
                 ? apiErrorMessage(new ApiError(middlewareSerialized.error, 400))
                 : null
             }
@@ -1192,7 +1368,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               if (mode !== 'quic-vn' && mode !== 'packet') return;
               if ((mode === 'quic-vn') === quicVn) return;
               if (mode === 'quic-vn') {
-                const { send, expect, encoding } = formOptions;
+                const { send, expect, encoding } = options;
                 udpPacketDraft.current = { send, expect, encoding };
               }
               const packet = udpPacketDraft.current;
@@ -1218,7 +1394,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
 
         {isProbeMonitorType(form.type) ? (
           <div className="flex flex-col gap-3 sm:col-span-2">
-            {supportsMultiProbe ? (
+            {supportsMultiProbe && (!localOnly || isMultiProbe) ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-small font-medium text-[var(--polaris-ink)]">{t('form.probeMode')}</span>
                 <Segmented<ProbeMode>
@@ -1229,13 +1405,12 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
                   ]}
                   onChange={(mode) => {
                     if (mode === 'multi') {
-                      const readyAgents = probeAgents.filter((agent) => probeSourceReadiness(agent, requiredSourceCapabilities) === 'ready');
                       const initial: CheckNode[] = [];
-                      if (!agentOnly && backendSource) initial.push({ type: backendSource });
+                      if (!localMultiBlocked && backendSource) initial.push({ type: backendSource });
                       if (selectedSource) initial.push({ type: 'agent', agent_id: selectedSource });
-                      for (const agent of readyAgents) {
-                        if (initial.length >= 2) break;
-                        initial.push({ type: 'agent', agent_id: agent.id });
+                      if (!localMultiBlocked && !selectedSource && !probeAgentsError) {
+                        const ready = probeAgents.find(agent => probeSourceReadiness(agent, requiredSourceCapabilities) === 'ready');
+                        if (ready) initial.push({ type: 'agent', agent_id: ready.id });
                       }
                       setForm((current) => ({
                         ...current,
@@ -1262,7 +1437,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
                 sources={multiProbe.sources}
                 consensus={multiProbe.consensus}
                 backendSource={backendSource}
-                agentOnly={agentOnly}
+                agentOnly={localMultiBlocked}
                 agents={probeAgents}
                 agentRegions={agentRegions}
                 requiredCapabilities={requiredSourceCapabilities}
@@ -1284,23 +1459,30 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
             ) : (
               <Select
                 items={probeSourceOptions}
+                disabledKeys={probeSourceOptions.filter(option => option.disabled).map(option => option.key)}
                 label={t('form.probeSource')}
                 variant="bordered"
-                selectedKeys={selectedSource ? [selectedSource] : agentOnly || !backendSource ? [] : [backendSource]}
-                isRequired={agentOnly}
+                selectedKeys={singleSourceKey ? [singleSourceKey] : []}
+                placeholder={noAvailableSource ? t('form.sourceUnavailableBadge') : t('form.selectProbeAgent')}
+                isDisabled={noAvailableSource}
+                disallowEmptySelection
+                isRequired={Boolean(agentOnly)}
                 isLoading={!probeAgentsLoaded}
-                description={!probeAgentsLoaded ? t('form.sourcesLoading') : selectedSource && !sourceAvailable
+                description={localOnly ? t(localHealth ? 'form.proxyHealthHint' : goExtraChecks ? 'form.nativeRequired' : 'form.dohNativeRequired') : !probeAgentsLoaded ? t('form.sourcesLoading') : selectedSource && !sourceAvailable
                   ? quicVn && sourceReadiness === 'upgrade' ? t('form.agentUpgrade') : t('form.sourceUnavailable', { name: sourceAgent?.name ?? selectedSource })
                   : t(agentOnly ? 'form.agentOnlySourceHint' : backendSource === 'server' ? 'form.serverProbeHint' : 'form.probeSourceHint')}
                 onChange={(event) => {
                   const id = event.target.value;
-                  if (agentOnly && id === backendSource) return;
                   if (!probeSourceOptions.some(option => option.key === id && !option.disabled)) return;
                   patchOptions({ check_source: id === backendSource && backendSource ? { type: backendSource } : { type: 'agent', agent_id: id } });
                 }}
               >
-                {(option) => <SelectItem key={option.key} isDisabled={option.disabled}>{option.label}</SelectItem>}
+                {(option) => <SelectItem key={option.key} isDisabled={option.disabled}
+                  className={option.disabled ? 'text-default-400 cursor-not-allowed' : undefined}>{option.label}</SelectItem>}
               </Select>
+            )}
+            {(service || isMiddleware) && (selectedSource || multiProbe.sources.some(node => node.type === 'agent')) && (
+              <p className="text-small text-default-500">{t('form.agentPublicOnly')}</p>
             )}
             {probeAgentsError ? <div className="flex items-center gap-2 text-tiny text-danger"><span>{t('form.sourcesFailed')}</span><Button size="sm" variant="light" onPress={reloadProbeSources}>{t('form.retrySources')}</Button></div> : null}
           </div>
@@ -1443,18 +1625,14 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
           </>
         ) : null}
 
-        {/* The expiry threshold only means something while an expiry add-on is
-            on, so it appears with them rather than permanently. DNS warn is
-            binary and has no day count to threshold, so enabling `check_dns`
-            alone does not bring the field back.
-            到期阈值只在启用证书或域名到期附加项时有意义，因此随其显示；
-            DNS 警告是二元状态，没有可设置阈值的天数，单独启用 check_dns 不显示此字段。 */}
-        {form.check_ssl || form.check_domain || form.type === 'tls' ? (
+        {form.type === 'tls' || form.type === 'rdap' ? (
           <Input
             label={t('form.warnDays')}
             type="number"
             variant="bordered"
             min={1}
+            max={365}
+            isInvalid={!validDays(form.warn_days ?? 14)}
             value={String(form.warn_days ?? 14)}
             onValueChange={(v) => patch('warn_days', Number(v) || 14)}
             description={t('form.warnHint')}
@@ -1462,6 +1640,20 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
         ) : null}
       </div>
 
+      {form.type === 'ssh' ? (
+        <Input
+          label={t('form.sshFingerprint')}
+          placeholder="SHA256:…"
+          variant="bordered"
+          value={options.host_key_fingerprint ?? ''}
+          onValueChange={value => patchOptions({ host_key_fingerprint: value.trim() || undefined })}
+          description={t('form.sshFingerprintHint')}
+          isInvalid={invalidSshPin}
+          errorMessage={t('form.sshFingerprintInvalid')}
+          autoCapitalize="none"
+          spellCheck="false"
+        />
+      ) : null}
       {form.type === 'tcp' || (form.type === 'udp' && !quicVn) || form.type === 'websocket' ? (
         <>
           <Divider />
@@ -1492,27 +1684,45 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
         </>
       ) : null}
 
-      {form.type === 'dns' ? <div ref={fields} className="grid gap-4 sm:grid-cols-2">
-        <Select label={t('form.dnsRecordType')} selectedKeys={[formOptions.dns?.recordType ?? 'A']} disallowEmptySelection
-          onChange={event => patchOptions({ dns: { ...formOptions.dns, recordType: event.target.value as DnsOptions['recordType'] } })}>
-          {(['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'] as const).map(type => <SelectItem key={type}>{type}</SelectItem>)}
+      {unsupportedProtocolOptions && <p role="alert" className="text-small text-danger">{t(goExtraChecks ? 'form.nativeRequired' : 'form.dohNativeRequired')}</p>}
+      {form.type === 'http' && (goNative || options.httpVersion) && (
+        <Select label={t('form.httpVersion')} variant="bordered" selectedKeys={[options.httpVersion ?? 'auto']} disallowEmptySelection
+          isInvalid={needsHttps} errorMessage={t('form.httpsRequired')}
+          onChange={event => patchOptions({ httpVersion: event.target.value === 'auto' ? undefined : event.target.value as FormOptions['httpVersion'] })}>
+          <SelectItem key="auto">{t('form.defaultHttpVersion')}</SelectItem>
+          <SelectItem key="1.1">HTTP/1.1</SelectItem><SelectItem key="2">HTTP/2</SelectItem><SelectItem key="3">HTTP/3</SelectItem>
         </Select>
-        <Input label={t('form.dnsExpected')} value={formOptions.dns?.expected ?? ''}
-          isInvalid={Boolean(dnsError)} errorMessage={dnsErrorMessage} description={dnsExpectedHint}
-          onValueChange={expected => patchOptions({ dns: { ...formOptions.dns, recordType: dnsRecordType, expected } })} />
-        <Input label={t('form.dnsResolver')} placeholder={t('form.dnsSystemPlaceholder')} description={t('form.dnsSystemHint')} value={formOptions.dns?.resolver ?? ''}
-          onValueChange={resolver => patchOptions({ dns: { ...formOptions.dns, recordType: formOptions.dns?.recordType ?? 'A', resolver } })} />
-      </div> : null}
-      {form.type === 'tls' ? <Input label={t('form.serverName')} placeholder="example.com" value={formOptions.serverName ?? ''}
+      )}
+      {form.type === 'dns' && <div ref={fields} className="grid gap-4 sm:grid-cols-2">{dnsInputs}</div>}
+      {form.type === 'tls' ? <Input label={t('form.serverName')} placeholder="example.com" value={options.serverName ?? ''}
         onValueChange={serverName => patchOptions({ serverName })} /> : null}
+      {form.type === 'dns' && (goNative || dns?.exact || dns?.compareResolver || dns?.expectedSet) && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label={t('form.compareResolver')} placeholder={dns?.resolver} value={dns?.compareResolver ?? ''}
+            variant="bordered" isInvalid={invalidCompareResolver} errorMessage={t('form.dnsCompareInvalid')}
+            onValueChange={v => patchDns({ compareResolver: v || undefined })} />
+          <Textarea minRows={2} label={t('form.dnsSet')} variant="bordered" isInvalid={invalidDnsSet}
+            errorMessage={t('form.dnsSetInvalid')} description={t('form.dnsSetHint')} value={dns?.expectedSet?.join('\n') ?? ''}
+            onValueChange={v => patchDns({ expectedSet: v ? v.split('\n') : undefined })} />
+          <Switch isSelected={Boolean(dns?.exact)} onValueChange={on => patchDns({ exact: on || undefined })}>{t('form.dnsExact')}</Switch>
+        </div>
+      )}
+      {form.type === 'dns' && (goNative || (workerNativeDns && workerDoh) || dns?.requireAD) && (
+        <Switch isDisabled={!encryptedResolver && !dns?.requireAD} isSelected={Boolean(dns?.requireAD)} onValueChange={on => patchDns({ requireAD: on || undefined })}>{t('form.requireAD')}</Switch>
+      )}
+      {form.type === 'tls' && (goNative || goExtraChecks) && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Select label={t('form.tlsVersion')} selectedKeys={[options.tlsVersion ?? 'auto']} disallowEmptySelection
+            onChange={event => patchOptions({ tlsVersion: event.target.value === 'auto' ? undefined : event.target.value as FormOptions['tlsVersion'] })}>
+            <SelectItem key="auto">{t('form.autoProtocol')}</SelectItem>
+            <SelectItem key="1.2">TLS 1.2</SelectItem><SelectItem key="1.3">TLS 1.3</SelectItem>
+          </Select>
+          <Input label={t('form.alpn')} placeholder="h2" isInvalid={invalidAlpn} value={options.alpn ?? ''} onValueChange={v => patchOptions({ alpn: v || undefined })} />
+          <Input className="sm:col-span-2" label={t('form.tlsPin')} isInvalid={invalidPin} description={t('form.tlsPinHint')}
+            value={options.tlsFingerprint ?? ''} onValueChange={v => patchOptions({ tlsFingerprint: v.replace(/:/g, '').trim() || undefined })} />
+        </div>
+      )}
       {form.type === 'websocket' ? <Textarea label={t('form.httpHeaders')} minRows={3} value={headersText} onValueChange={patchHeaders} /> : null}
-
-      {/* DNS options live in the add-on section below, not in a per-type block:
-          `check_dns` is a flag on an http/tcp monitor, so the record-type /
-          expected / resolver triple is the *consequence* of the switch, not a
-          type of its own. The section below renders them beside the switch.
-          DNS 是 HTTP/TCP 监控项的 check_dns 标志，记录类型、预期值和解析器
-          是开关的后续选项而非独立监控类型，因此在下方附加项区与开关并列显示。 */}
 
       {form.type === 'http' ? (
         <>
@@ -1682,17 +1892,20 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               </p>
             ) : (
               <div className="flex flex-col gap-2.5 rounded-medium border border-divider bg-default-50 px-3 py-2.5">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <Switch
-                    size="sm"
-                    isSelected={form.check_ssl === 1}
-                    isDisabled={addonsDisabled}
-                    onValueChange={(on) => patch('check_ssl', on ? 1 : 0)}
-                  >
-                    {t('form.checkSsl')}
-                  </Switch>
-                  <span className="text-tiny text-default-500">{t(selectedSource ? 'form.agentSslHint' : capabilities?.monitoring.sslMode === 'tls-handshake' ? 'form.directSslHint' : 'form.checkSslHint')}</span>
-                </div>
+                {form.type !== 'tls' && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Switch
+                      size="sm"
+                      isSelected={form.check_ssl === 1}
+                      isDisabled={addonsDisabled}
+                      onValueChange={(on) => patch('check_ssl', on ? 1 : 0)}
+                    >
+                      {t('form.checkSsl')}
+                    </Switch>
+                    <span className="text-tiny text-default-500">{t(selectedSource ? 'form.agentSslHint' : capabilities?.monitoring.sslMode === 'tls-handshake' ? 'form.directSslHint' : 'form.checkSslHint')}</span>
+                    {form.check_ssl === 1 && !addonsDisabled && expiryInput('sslWarnDays')}
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <Switch
@@ -1704,6 +1917,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
                     {t('form.checkDomain')}
                   </Switch>
                   <span className="text-tiny text-default-500">{t('form.checkDomainHint')}</span>
+                  {form.check_domain === 1 && !addonsDisabled && expiryInput('domainWarnDays')}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1718,65 +1932,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
                   <span className="text-tiny text-default-500">{t('form.checkDnsHint')}</span>
                 </div>
 
-                {/* The DNS knobs appear only while the switch is on - hiding
-                    them keeps the block from growing three rows for a feature
-                    the operator did not ask about. The sub-object is created
-                    lazily by `patchDns`, so an untouched options_json has no
-                    `dns` key at all rather than an empty one.
-                    DNS 选项仅在开关开启时显示，避免未使用功能占据三行；
-                    `patchDns` 按需创建嵌套块，未触及的 options_json 没有 dns 键，
-                    而不是包含空对象。 */}
-                {form.check_dns === 1 ? (
-                  <div className="grid grid-cols-1 gap-3 border-t border-divider pt-3 sm:grid-cols-2">
-                    <Select
-                      items={DNS_RECORD_TYPES.map((recordType) => ({ recordType }))}
-                      label={t('form.dnsRecordType')}
-                      variant="bordered"
-                      size="sm"
-                      selectedKeys={[options.dns?.recordType ?? 'A']}
-                      disallowEmptySelection
-                      description={t('form.dnsRecordTypeHint')}
-                      onChange={(e) =>
-                        patchDns({
-                          recordType: e.target.value as DnsOptions['recordType'],
-                        })
-                      }
-                    >
-                      {(item) => (
-                        // Not a message key: a record type is a protocol token,
-                        // the same one-to-five characters in every locale.
-                        // 记录类型是各语言均相同的 1–5 字符协议标记，不是翻译键。
-                        <SelectItem key={item.recordType} textValue={item.recordType}>{item.recordType}</SelectItem>
-                      )}
-                    </Select>
-
-                    <Input
-                      label={t('form.dnsExpected')}
-                      variant="bordered"
-                      size="sm"
-                      value={options.dns?.expected ?? ''}
-                      onValueChange={(v) => patchDns({ expected: v })}
-                      isInvalid={Boolean(dnsError)}
-                      errorMessage={dnsErrorMessage}
-                      description={dnsExpectedHint}
-                    />
-
-                    <div className="sm:col-span-2">
-                      <Input
-                        label={t('form.dnsResolver')}
-                        variant="bordered"
-                        size="sm"
-                        value={options.dns?.resolver ?? ''}
-                        onValueChange={(v) => patchDns({ resolver: v })}
-                        // The placeholder is the exact default the Worker
-                        // applies, so a blank field is never a guess about
-                        // which resolver answers.
-                        placeholder={!selectedSource && backendSource === 'server' ? t('form.dnsSystemPlaceholder') : DEFAULT_DOH_RESOLVER}
-                        description={t(!selectedSource && backendSource === 'server' ? 'form.dnsSystemHint' : 'form.dnsResolverHint')}
-                      />
-                    </div>
-                  </div>
-                ) : null}
+                {form.check_dns === 1 && <div className="grid gap-3 border-t border-divider pt-3 sm:grid-cols-2">{dnsInputs}</div>}
 
                 {/* Say which host would be inspected, so enabling a check is never
                     a guess about what it will look at.
@@ -1886,7 +2042,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               testing ? <Loader2 className="animate-spin" size={15} /> : <FlaskConical size={15} />
             }
             onPress={handleTest}
-            isDisabled={!canSubmit || testing}
+            isDisabled={!canSubmit || Boolean(testNeedsCredential) || testing}
           >
             {testing ? t('action.testing') : t('action.test')}
           </Button>

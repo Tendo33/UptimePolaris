@@ -39,7 +39,7 @@ A demonstração roda inteiramente no navegador, com todos os dados salvos local
 
 ## Recursos
 
-- **Verificações e heartbeats**: HTTP, TCP e heartbeats Push, com verificação opcional de certificado SSL, expiração de domínio e registros DNS. O backend Go também sonda UDP, ICMP, DNS, TLS e WebSocket nativamente, e serviços internos podem ser verificados por um agente.
+- **Verificações e heartbeats** — HTTP / TCP / SSH / RDAP / DNS / WebSocket / Push
 - **Monitoramento por assinatura**: assine status públicos de sites e modelos publicados por outros sites e reúna tudo na sua página. O [repositório oficial de assinaturas](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions) traz modelos para Uptime Kuma, Polaris, Statuspage e JSON; repositórios de terceiros e descritores JSON próprios também são aceitos.
 - **Agente de host**: [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent) é um agente leve em Rust para Linux, macOS, Windows e Docker. Ele reporta CPU, memória, disco, carga e rede, com alertas por limite de recurso e comparação entre máquinas.
 - **Monitoramento de modelos de IA**: protocolos OpenAI Chat Completions, OpenAI Responses, Anthropic Messages e Gemini, incluindo gateways e modelos locais. Importe modelos de um canal, envie parâmetros personalizados e publique uma página dedicada.
@@ -54,7 +54,7 @@ Os dois backends compartilham a mesma interface e o console `/admin`; escolha co
 | --- | --- | --- |
 | Execução | Cloudflare Workers | Servidor próprio / Docker |
 | Banco de dados | D1 ou PostgreSQL | SQLite ou PostgreSQL |
-| Protocolos sondados diretamente | HTTP, TCP (UDP e ICMP via agente) | HTTP, TCP, UDP, ICMP, DNS, TLS, WebSocket |
+| Protocolos sondados diretamente | HTTP, cadeia HTTP, TCP, SSH, RDAP, DNS (DoH), WebSocket, Redis, SMTP, IMAP, MQTT, SOCKS5, HTTP Proxy, FTP, FTPS, SFTP, POP3, AMQP, LDAP, Memcached, MongoDB | Worker + UDP, ICMP, TLS, PostgreSQL, MySQL, gRPC, [QUIC, NTP, STUN, SNMP](docs/backends.md) |
 | Intervalo mínimo | 60 segundos | 5 segundos |
 | Distribuição em lote | Cloudflare Queue opcional | Agendador no processo |
 | Armazenamento de temas | R2 (opcional) | Diretório de dados local |

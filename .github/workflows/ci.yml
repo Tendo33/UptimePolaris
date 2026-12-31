@@ -111,6 +111,13 @@ jobs:
       - run: npm ci
       - run: npm --prefix frontend ci
       - run: npm run ci:${{ matrix.suite }}
+      - uses: actions/setup-go@v7
+        if: matrix.suite == 'worker'
+        with:
+          go-version-file: backends/go/go.mod
+          cache-dependency-path: backends/go/go.sum
+      - run: npm run test:worker-sftp
+        if: matrix.suite == 'worker'
       - name: Required and optional deployment bindings
         if: matrix.suite == 'db-deploy'
         run: |

@@ -40,6 +40,14 @@
 
 目标格式为 `host:port`。默认检测端口连通性；填写发送内容与期望响应后可校验业务应答。
 
+### SSH
+
+新建 **SSH** 监控，填写主机名、`host:port` 或带方括号的 IPv6（如 `[2001:db8::1]:2222`）。省略端口时使用 22。公网目标可选 Worker 原生来源；内网目标请选择能访问它的 Go 后端或上报 `probe_ssh` 的在线 Agent。
+
+探测验证服务器在密钥交换中使用的 Ed25519 主机签名，验证后立即断开，不需要 SSH 帐号、密码或用户私钥。建议从可信渠道取得服务器的公钥：例如在服务器上运行 `ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub`，把输出中的 `SHA256:…` 填入「SSH 主机密钥指纹」。留空只验证对方持有其出示的主机密钥，不确认它是预期服务器。轮换主机密钥后，核对新指纹再更新监控。
+
+服务器需提供 `curve25519-sha256`、`ssh-ed25519`、`aes128-ctr` 或 `aes256-ctr`、`hmac-sha2-256` 或 `hmac-sha2-512`，以及无压缩。
+
 ### UDP 与 ICMP Ping
 
 - **Worker**：UDP 与 ICMP 必须选用在线且具备对应能力的 Agent 作为检查来源。
@@ -48,12 +56,54 @@
 - **QUIC 版本协商**：新建或编辑 UDP 监控，填写 QUIC 服务的 `host:port`，在「UDP 探测方式」选择「QUIC 版本协商」。Go 可直接探测；使用 Agent 时，选择支持 QUIC 版本协商的在线 Agent。收到匹配的版本协商响应后记录往返时间。可用来确认从所选节点能否收到 Hysteria 2、TUIC 等 QUIC 服务的响应，不验证登录或流量转发。服务端可能限速或不回复此类报文，路径上的网络设备也可能丢弃它们。
 - **ICMP**：目标为主机名或 IP（Linux Agent 需原始套接字权限，Windows Agent 通常需管理员权限）。
 
+### 域名到期（RDAP）
+
+要监控尚未建站的域名，直接填注册名，例如 `example.com`。Worker、Go 和支持 `probe_rdap` 的 Agent 都会查询填写的完整名称，不会把子域名自动替换为父域名。默认每天查询一次，提前 30 天预警。注册局返回 404 或已过期时判定为故障；临期、暂停解析、赎回期、待删除、注册局限流或没有有效到期日期时判定为警告。详情会显示注册局提供的注册商与状态。
+
+首次取得注册商、状态列表和有效到期日期时建立基线。之后注册商更换或注册状态增加、移除时，即使监控仍显示正常，也会记录事件；开启告警时会通知。查询失败或资料不完整不覆盖基线。多节点须在同一轮全部返回一致的完整登记资料，才会更新基线。维护期间、父级故障抑制期间或关闭告警时，只记录事件，不补发通知。
+
 ### DNS、TLS 与 WebSocket
 
-Go 后端原生支持以下三种独立类型；Cloudflare Workers 部署下可通过具备对应能力的在线 Agent 代理执行：
+如果只想在网站监控中看到证书或解析异常，使用附加检查即可。需要独立间隔、告警策略，或检查非 HTTP 端口时，选择独立类型。Worker 原生支持 DNS 和 WebSocket；独立 TLS 需使用 Agent。Go 与支持对应能力的 Agent 可执行以下三种检查：
 - **DNS**：目标为主机名，使用系统解析器或指定 `host:port` / DoH 地址，支持 `A`、`AAAA`、`CNAME`、`MX`、`TXT`、`NS` 及子串匹配。
 - **TLS**：目标为 `host:port`，可配置 SNI 与证书到期预警天数。
 - **WebSocket**：目标为 `ws://` 或 `wss://` URL，可配置请求头、发送消息与预期回复。
+
+**Worker 独立 DNS**：默认使用 HTTPS JSON 接口。要检测标准 DoH 端点，选择「DNS over HTTPS」并填写完整的 HTTPS 解析器地址，如 `https://cloudflare-dns.com/dns-query`。此模式使用二进制 POST，不跟随重定向，也不会回退到 JSON。可要求解析器返回 AD 标志。UDP、TCP、DoT、DoQ 与记录集比对需要 Go。
+
+**Go 单节点高级选项**：HTTP 可指定 HTTP/1.1、HTTP/2 或 HTTP/3；后两种要求 HTTPS，不允许降级。TLS 可限定 1.2 或 1.3、协商的 ALPN 和叶证书 SHA-256 指纹。指纹不能替代证书信任验证，换证后需更新。DNS 可指定 UDP、TCP、DoH、DoT 或 DoQ，按完整值或记录集合断言，也可以比较两个解析器。显式 DoH 不跟随重定向。要求 AD 时请使用可信的加密解析器；检查的是解析器报告的 DNSSEC 结果。
+
+### 服务协议与探测来源
+
+填写主机名、IP 或 `host:port`。IPv6 带端口时使用方括号。这些检查支持单节点和多节点，不支持附加检查。
+
+- **Worker 原生**：SOCKS5、HTTP Proxy、FTP、FTPS、SFTP、POP3、AMQP、LDAP、Memcached、MongoDB。Worker 不能连接 TCP 25 端口。 不支持当前配置时，Worker 来源会置灰。请手动选择已开启拨测、在线且支持该协议的 Agent；没有可用来源时不能测试或保存。
+- **Go 原生和 Agent**：支持下表全部类型。部署在 Worker 上时，QUIC、NTP、STUN、SNMP 需要在线且已启用拨测的 Agent。若类型不可选，请先升级 Agent，并等待它上报对应能力。Agent 对下表服务只访问公网地址。
+- **凭据**：仅选择受信任的节点。新增接收凭据的 Agent、变更目标或 SFTP 身份时需重新输入凭据。SFTP 请使用受限的专用账号；Worker 要求服务器支持 `curve25519-sha256`、`ssh-ed25519`、`aes128-gcm@openssh.com` 和 SFTP v3。
+
+| 类型 | 默认端口 | 成功条件 |
+| --- | --- | --- |
+| QUIC | 443/UDP | 完成 TLS 1.3 握手、证书校验和 ALPN 协商（默认 `h3`）；区别于 UDP 版本协商 |
+| NTP | 123/UDP | 服务端已同步，且时钟偏差未超过设置值；请先校准监控机时钟 |
+| STUN | 3478/UDP | Binding 成功，事务和映射地址有效 |
+| SOCKS5 | 1080 | 服务端选定认证方式，不建立转发隧道 |
+| HTTP Proxy | 8080 | 本地 `OPTIONS *` 返回带 Via 的 2xx，或 407 和代理认证质询；不转发流量 |
+| FTP / FTPS | 21 / 990 | 欢迎语和 QUIT 回复正确；FTPS 使用隐式 TLS |
+| SFTP | 22 | 校验指定主机指纹后用专用账号登录，使用 REALPATH 获取工作目录，不写文件 |
+| POP3 | 110 / TLS 995 | 欢迎语和 QUIT 回复正确 |
+| AMQP | 5672 / TLS 5671 | 收到 AMQP 0-9-1 connection.start |
+| LDAP | 389 / TLS 636 | LDAPv3 匿名绑定成功，不查询目录 |
+| Memcached | 11211 | 正确响应 version 命令 |
+| MongoDB | 27017 | OP_MSG 的 hello 命令成功 |
+| SNMP | 161/UDP | 使用只读团体字通过 SNMPv2c 读取 sysUpTime.0；仅用于可信网络 |
+
+#### 检查本机代理的端到端可用性
+
+如果 Hysteria2、TUIC 或其他客户端已经在 Go 后端所在的机器上运行，可通过它的本机 SOCKS5 或 HTTP 代理测试转发路径。认证由该客户端完成，不在 Uptime Polaris 中填写代理账号。
+
+1. 将专用客户端监听在 `127.0.0.1` 或 `::1`，与 Go 后端共享网络命名空间。让健康请求经预期上游转发，并关闭直连回退。
+2. 给 Go 后端设置 `POLARIS_PROXY_HEALTH_URL`，例如 `https://health.example.com/polaris`。使用运维控制的域名和默认 HTTPS 端口，不带凭据、查询参数或片段。端点应直接返回 HTTP 200 和正文 `polaris-ok`。
+3. 新建 **SOCKS5** 或 **HTTP Proxy** 单节点监控，填写客户端的回环地址和端口，开启 **通过本机客户端检查 HTTPS**。探测会校验证书，不跟随重定向。关闭选项时仍只做协议检查，不转发请求。
 
 ### HTTP 多步骤链路（`http_chain`）
 
@@ -66,7 +116,7 @@ Worker 与 Go 后端均原生支持，也支持交由具备 `probe_http_chain` �
 
 ### 中间件协议（Redis / PostgreSQL / MySQL / gRPC / SMTP / IMAP / MQTT）
 
-**Go 后端**原生支持以下 7 种协议探针；**Cloudflare Workers** 部署下可通过具备对应 `probe_*` 能力的在线 Agent 代理执行（支持单节点与多节点共识；不支持挂载 SSL/域名/DNS 附加检查）。目标可直接填写主机名（自动使用对应默认端口）或 `host:port`：
+**Go 后端**原生支持下表全部协议。**Worker** 可直接执行 Redis、SMTP、IMAP、MQTT，但无法连接 25 端口，SMTP 请使用 STARTTLS 587 或 TLS 465。其余协议请选择具备相应能力的在线 Agent（支持单节点与多节点共识；不支持挂载 SSL/域名/DNS 附加检查）。目标可直接填写主机名（自动使用对应默认端口）或 `host:port`：
 
 | 协议 | 默认端口（明文） | 默认端口（TLS / STARTTLS） | 可选配置 |
 | --- | --- | --- | --- |
@@ -86,9 +136,9 @@ AI 渠道与模型在独立的 **AI 监控** 页面管理，详见 [AI 模型监
 
 ## 多节点联合拨测与共识判定
 
-全部 15 种主动探测监控（HTTP、HTTP 链路、TCP、UDP、ICMP、DNS、TLS、WebSocket 及 7 种中间件协议）均支持从单一检查来源切换为**多节点联合拨测**：
+HTTP、HTTP 链路、TCP、SSH、RDAP、UDP、ICMP、DNS、TLS、WebSocket、上述服务协议和中间件检查支持从单一检查来源切换为**多节点联合拨测**：
 
-- **节点范围**：可绑定 **2–8 个**探测节点，支持将后端主节点与多台具备对应能力的在线 Agent 混合编排（Worker 下非原生协议及 UDP/ICMP 需选择具备对应能力的 Agent）。
+- **节点范围**：可绑定 **2–8 个**探测节点，支持将后端主节点与多台具备对应能力的在线 Agent 混合编排。非原生协议以及多节点 UDP/ICMP 只能选择 Agent。代理转发测试和指定传输方式的高级检查仅支持原生单节点。
 - **共识策略**：
   - **多数派**：超过半数有效节点判定失败时标记故障；
   - **全挂**：全部有效节点均失败才标记故障；
@@ -107,7 +157,7 @@ AI 渠道与模型在独立的 **AI 监控** 页面管理，详见 [AI 模型监
 
 ## 附加检查（SSL、域名到期、DNS）
 
-Worker 可在 HTTP/TCP 监控下挂载附加检查；Go 还支持挂载在 UDP、TLS 和 WebSocket 下。附加检查与主检查并行，耗时不计入主检查延迟。
+Worker 可在 HTTP/TCP 监控下挂载附加检查；Go 还支持挂载在 UDP、TLS 和 WebSocket 下。附加检查与主检查并行，耗时不计入主检查延迟。证书和域名可以分别设置提前预警天数（1–365）。例如证书设为 7 天、域名设为 30 天，两者都剩 20 天时，只有域名预警。独立 TLS 不会再运行证书附加检查。
 
 | 检查项 | 说明 |
 | --- | --- |
@@ -135,7 +185,7 @@ curl --fail-with-body -X POST \
 在 **Agent 管理** 添加机器仅做登记，安装并启动 `polaris-agent`（见 [Agent 手册](agents.md)）后：
 - 新增 **Agent 主机** 监控并关联该机器，即可监控在线状态与 CPU、内存、磁盘（百分比）及 1 分钟负载（原值，不按核数折算），支持配置持续时间与恢复比例以减少阈值抖动。
 - 可为每台主机配置账单与到期提醒、月流量配额以及出向延迟探测目标，详见 [Agent 手册](agents.md#主机扩展指标账单配额与出向延迟)。
-- 在其他主动监控（覆盖全部 15 种主动协议）的“检查来源”中选择该机器，即可由它代为探测内网服务或参与多节点共识。
+- 在支持 Agent 的主动监控的“检查来源”中选择该机器，即可由它代为探测内网服务或参与多节点共识。
 
 ## 分组、标签与通知范围
 
@@ -252,6 +302,14 @@ Cross-origin redirects strip auth and custom headers (keeping only `Accept` and 
 
 Target `host:port`. Checks port reachability by default, with optional send/expect payload matching.
 
+#### SSH
+
+Create an **SSH** monitor and enter a hostname, `host:port`, or a bracketed IPv6 address such as `[2001:db8::1]:2222`. The default port is 22. Use the Worker for public targets. For a private target, choose a Go backend that can reach it or an online Agent advertising `probe_ssh`.
+
+The probe verifies the server's Ed25519 host signature during key exchange, then disconnects without logging in. No SSH username, password, or user private key is needed. Get the fingerprint from a trusted source: for example, run `ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub` on the server and paste the `SHA256:…` value into **SSH host key fingerprint**. Leaving it blank proves only that the peer holds the host key it presented, not that it is the expected server. When rotating the host key, verify the new fingerprint before updating the monitor.
+
+The server must offer `curve25519-sha256`, `ssh-ed25519`, either `aes128-ctr` or `aes256-ctr`, either `hmac-sha2-256` or `hmac-sha2-512`, and no compression.
+
 #### UDP and ICMP Ping
 
 - **Worker**: requires an online Agent advertising `probe_udp` or `probe_icmp`.
@@ -260,12 +318,54 @@ Target `host:port`. Checks port reachability by default, with optional send/expe
 - **QUIC Version Negotiation**: Create or edit a UDP monitor, enter the QUIC service's `host:port`, and select **QUIC Version Negotiation** under **UDP probe mode**. Go can probe natively. For an Agent source, choose an online Agent that supports QUIC Version Negotiation. A matching reply records round-trip time. This checks whether a QUIC service such as Hysteria 2 or TUIC responds from the selected source; it does not test login or traffic forwarding. The service may rate-limit or omit replies, and network devices may drop them.
 - **ICMP**: hostname or IP (Linux Agents need raw-socket privileges; Windows Agents typically require Administrator elevation).
 
+#### Domain expiry (RDAP)
+
+Enter the registered name, such as `example.com`. Worker, Go and Agents advertising `probe_rdap` query the exact name, even without a website. The default is once a day with a 30-day warning. Expiration and registry 404 responses mean DOWN. Near expiry, hold, inactive, redemption, pending deletion, missing dates or an unavailable registry mean WARN. The details include the registrar and status when provided.
+
+The first response with a registrar, status list, and valid expiry date establishes a baseline. Changing registrar or adding or removing a registration status records an event and sends a notification if alerts are enabled, even when the monitor stays UP. Failed or incomplete lookups leave the baseline intact. For multiple nodes, all configured nodes must return matching, complete registration details in the same round. Maintenance, parent suppression, and disabled alerts still allow an event to be recorded; no notification is sent later for that change.
+
 #### DNS, TLS, and WebSocket
 
-Supported natively on Go, and available on Cloudflare Workers through an online Agent advertising the matching capability:
+Use add-ons to flag issues on a website. Use a standalone check for a separate schedule or alert policy, or for a non-HTTP service. Worker runs DNS and WebSocket natively; standalone TLS on Worker needs an Agent. Go and capable Agents support all three:
 - **DNS**: hostname target with system or custom `host:port`/DoH resolver (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, substring match).
 - **TLS**: `host:port` target with optional SNI and expiry threshold.
 - **WebSocket**: `ws://` or `wss://` URL with optional headers, send payload, and expected reply.
+
+**Standalone DNS on Worker:** The default uses the JSON API over HTTPS. Choose **DNS over HTTPS** and enter the full HTTPS resolver URL, such as `https://cloudflare-dns.com/dns-query`, to test a standard DoH endpoint. This uses binary POST without redirects or JSON fallback. You can require the resolver to set the AD flag. UDP, TCP, DoT, DoQ and record-set comparisons require Go.
+
+**Advanced options on a single Go source:** Select HTTP/1.1, HTTP/2 or HTTP/3. The latter two require HTTPS and do not fall back. TLS can require version 1.2 or 1.3, an ALPN value and the SHA-256 fingerprint of the leaf certificate. Pinning does not bypass trust checks; update the pin after renewal. DNS supports UDP, TCP, DoH, DoT and DoQ, exact values, record sets and comparison with another resolver. Explicit DoH does not follow redirects. Requiring AD trusts the encrypted resolver's DNSSEC validation.
+
+#### Service protocols and probe sources
+
+Enter a host or `host:port` (bracket IPv6 literals with ports). Choose a single source or a multi-node check. These protocols do not support add-ons.
+
+- **Native Worker**: SOCKS5, HTTP Proxy, FTP, FTPS, SFTP, POP3, AMQP, LDAP, Memcached, MongoDB. Workers cannot connect to TCP port 25. If the configuration is unsupported, Worker is disabled. Select an online, probe-enabled Agent that supports the protocol. Test and Save stay disabled until a valid source is selected.
+- **Native Go and Agents**: all protocols below. On Workers, QUIC, NTP, STUN and SNMP require an online Agent with probing enabled. If a type is unavailable, upgrade the Agent and wait for it to report its capabilities. Agents only connect to public addresses for these checks.
+- **Credentials**: select only trusted nodes. Re-enter credentials when adding an Agent that will receive them or changing the destination or SFTP identity. Use a dedicated, restricted SFTP account. Native Worker checks require `curve25519-sha256`, `ssh-ed25519`, `aes128-gcm@openssh.com` and SFTP v3.
+
+| Type | Default port | Success condition |
+| --- | --- | --- |
+| QUIC | 443/UDP | TLS 1.3 handshake, certificate and ALPN (default `h3`), beyond UDP version negotiation |
+| NTP | 123/UDP | Synchronized server within the optional offset limit. Synchronize the probe clock first. |
+| STUN | 3478/UDP | Binding success with matching transaction and valid mapped address |
+| SOCKS5 | 1080 | Method selected, no tunnel established |
+| HTTP Proxy | 8080 | Local `OPTIONS *` returns 2xx with Via or 407 with a proxy challenge; no forwarding |
+| FTP / FTPS | 21 / 990 | Greeting and QUIT succeed; FTPS uses implicit TLS |
+| SFTP | 22 | Pinned host key, dedicated account and read-only REALPATH of the working directory |
+| POP3 | 110 / TLS 995 | Greeting and QUIT succeed |
+| AMQP | 5672 / TLS 5671 | AMQP 0-9-1 connection.start |
+| LDAP | 389 / TLS 636 | Anonymous LDAPv3 bind; no directory search |
+| Memcached | 11211 | Valid version response |
+| MongoDB | 27017 | Successful OP_MSG hello |
+| SNMP | 161/UDP | Read sysUpTime.0 with a read-only SNMPv2c community on trusted networks only |
+
+##### Verify a local proxy end to end
+
+If Hysteria2, TUIC, or another client already runs alongside the Go backend, use its local SOCKS5 or HTTP proxy to check the forwarding path. The local client handles authentication; Uptime Polaris does not take its credentials.
+
+1. Bind the dedicated client to `127.0.0.1` or `::1` in the same network namespace as the Go backend. Route the health request through the intended upstream and disable direct fallback.
+2. Set `POLARIS_PROXY_HEALTH_URL` on the Go backend, such as `https://health.example.com/polaris`. Use an operator-controlled hostname on the default HTTPS port, without credentials, a query string, or a fragment. The endpoint should return HTTP 200 and the body `polaris-ok` directly.
+3. Create a single-node **SOCKS5** or **HTTP Proxy** monitor with the client’s loopback address and port. Enable **Check HTTPS through a local client**. The probe verifies the HTTPS certificate and does not follow redirects. With the option off, the monitor checks the proxy protocol only and does not forward traffic.
 
 #### HTTP multi-step chain (`http_chain`)
 
@@ -278,7 +378,7 @@ Supported natively on both Worker and Go, as well as via online Agents advertisi
 
 #### Middleware protocols (Redis, PostgreSQL, MySQL, gRPC, SMTP, IMAP, MQTT)
 
-Supported natively on the **Go backend**, and available on **Cloudflare Workers** through online Agents advertising the corresponding `probe_*` capability (single-node or multi-node consensus; SSL/domain/DNS add-ons are not supported). Enter a hostname (using the default port) or `host:port`:
+Go runs every protocol below. Worker runs Redis, SMTP, IMAP and MQTT natively. Worker cannot connect to port 25; choose STARTTLS on 587 or TLS on 465. For the other protocols on Worker, select a capable Agent (single-node or multi-node consensus; SSL/domain/DNS add-ons are not supported). Enter a hostname (using the default port) or `host:port`:
 
 | Protocol | Default plain port | Default TLS / STARTTLS port | Optional settings |
 | --- | --- | --- | --- |
@@ -298,7 +398,7 @@ Managed on the dedicated **AI monitoring** page; see [AI monitoring](ai-monitori
 
 ### Multi-node probing and consensus
 
-All 15 active network monitor types (HTTP, HTTP chain, TCP, UDP, ICMP, DNS, TLS, WebSocket, and the 7 middleware protocols) can bind **2–8 probe nodes** (mixing the primary backend node and capable online Agents; non-native protocols on Worker and UDP/ICMP require capable Agents):
+HTTP, HTTP chain, TCP, SSH, RDAP, UDP, ICMP, DNS, TLS, WebSocket, service checks and middleware checks can bind **2–8 probe nodes** (mixing the primary backend node and capable online Agents; non-native protocols and multi-node UDP/ICMP require capable Agents). Proxy forwarding tests and advanced transport settings require a single native node:
 
 - **Consensus strategies**: **Majority** (over half of valid nodes fail), **All down** (every valid node fails), or **Any down** (at least one valid node fails).
 - **Agent-offline isolation**: offline, disabled, or expired Agents are excluded from voting. If all nodes are unavailable, the monitor stays `PENDING` instead of firing a false outage alert.
@@ -315,7 +415,7 @@ Each monitor can override alert behavior under **Alert rules** in the editor (le
 
 ### Add-on checks (SSL, domain expiry, DNS)
 
-Attachable to HTTP/TCP on Worker (and also UDP/TLS/WebSocket on Go). Add-ons run alongside the primary check without adding to primary latency.
+Attachable to HTTP/TCP on Worker (and also UDP/TLS/WebSocket on Go). Add-ons run alongside the primary check without adding to primary latency. Set certificate and domain warnings independently (1–365 days). With thresholds of 7 and 30 days and 20 days remaining on both, only the domain warns. Standalone TLS does not repeat the certificate check as an add-on.
 
 - **SSL**: default 14-day warning (`1–365`). Worker queries public CT logs without verifying trust chains or live handshakes; Go and Agents perform a daily TLS handshake verifying chain, expiry, and hostname.
 - **Domain expiry**: queries public registration expiration dates.
@@ -340,7 +440,7 @@ curl --fail-with-body -X POST \
 After installing `polaris-agent` ([Agent guide](agents.md#english)):
 - Add an **Agent** monitor for uptime and resource rules (CPU/memory/disk % and unnormalized 1-minute load with duration and recovery hysteresis).
 - Configure per-host billing & expiry reminders, monthly traffic quotas, and outbound latency checks; see [Agent guide](agents.md#host-overview-billing-quotas-and-outbound-latency).
-- Pick the Agent as **Check source** on any of the 15 active probe monitor types to probe internal networks or join multi-node consensus checks.
+- Pick the Agent as **Check source** on a supported active monitor to probe internal networks or join multi-node consensus checks.
 
 ### Groups, tags, and alert scope
 

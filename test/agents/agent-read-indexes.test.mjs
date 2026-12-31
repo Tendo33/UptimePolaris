@@ -32,9 +32,16 @@ try {
   const adapter = {
     type: 'd1',
     async query(sql, params = []) {
-      const response = await db.prepare(sql).bind(...params).all();
+      const response = await db.prepare(sql).bind(...params).all().catch(error => {
+        throw new Error(`D1 query (${params.length} bindings): ${sql.slice(0, 150)}: ${error.message}`);
+      });
       calls.push({ sql, params, rowsRead: response.meta.rows_read });
       return response.results;
+    },
+    async queryBatch(statements) {
+      const responses = await db.batch(statements.map(({ sql, params }) => db.prepare(sql).bind(...params)));
+      responses.forEach((response, i) => calls.push({ ...statements[i], batch: statements, rowsRead: response.meta.rows_read }));
+      return responses.map(response => response.results);
     },
     async queryOne(sql, params = []) { return (await this.query(sql, params))[0] ?? null; },
     async execute(sql, params = []) {
@@ -144,13 +151,13 @@ try {
   assert.equal(summary.baseline_sample_count, 0, 'older samples remain visible without affecting the 7-day baseline');
   const sampleQueries = calls.slice(beforeSummary).filter(q => q.sql.includes('LIMIT 20'));
   assert.equal(sampleQueries.length, 1);
-  for (const query of sampleQueries) await plan('latest 20 samples', query, 'idx_agent_latency_samples_series');
+  for (const query of sampleQueries) await plan('latest 20 samples', query, 'idx_agent_latency_samples_endpoint');
   const rowsRead = sampleQueries.reduce((total, query) => total + query.rowsRead, 0);
   assert.ok(rowsRead <= 60, `latest 20 read ${rowsRead} rows from a 2000-row series`);
   const baseline = calls.slice(beforeSummary).find(q => q.sql.includes('AS p10_ms'));
   assert.ok(baseline);
   const baselineRead = (await db.prepare(`EXPLAIN QUERY PLAN ${baseline.sql}`).bind(...baseline.params).all()).results.map(r => r.detail).join('\n');
-  assert.match(baselineRead, /SEARCH agent_latency_samples USING COVERING INDEX idx_agent_latency_samples_series .*checked_at[>?=]+.*checked_at[<?=]+/);
+  assert.match(baselineRead, /SEARCH agent_latency_samples USING COVERING INDEX idx_agent_latency_samples_endpoint .*endpoint_epoch=\?.*checked_at[>?=]+.*checked_at[<?=]+/);
   const ranged = await runtime.latencySummaries(env, [agent.id], true, now - 61 * 86400, now);
   assert.equal(ranged.get(agent.id)[0].points.length, 2000);
   assert.equal(ranged.get(agent.id)[0].avg_ms, 1000);
@@ -171,6 +178,18 @@ try {
   assert.equal((await runtime.pollLatencyJobs(env, agent, pollNow)).length, 1, 'explicit scheduling makes latency jobs pollable');
   console.log(`PASS quiet-agent history, timestamp ties, future exclusion and range semantics; latest 20 read ${rowsRead} rows`);
   await plan('latency poll', calls.find(q => q.sql.startsWith('SELECT * FROM agent_probe_jobs')), 'idx_agent_probe_jobs_active', true);
+  await db.prepare(`WITH RECURSIVE targets(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM targets WHERE n<31)
+    INSERT INTO agent_latency_targets(id,name,protocol,host,port,created_at,updated_at)
+    SELECT 'chunk-' || n,'Chunk ' || n,'tcp','example.com',22,?,? FROM targets`).bind(oldStamp, oldStamp).run();
+  const beforeChunks = calls.length;
+  assert.equal((await runtime.latencySummaries(env, [agent.id], true, undefined, now)).get(agent.id).length, 32);
+  const chunks = calls.slice(beforeChunks).filter(q => q.sql.includes('LIMIT 20'));
+  assert.equal(chunks.length, 32);
+  assert.equal(new Set(chunks.map(q => q.batch)).size, 2);
+  assert.ok(chunks.every(q => q.params.length === 4 && q.rowsRead <= 20));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
 } finally {
   await mf.dispose();
 }

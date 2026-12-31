@@ -31,7 +31,7 @@
     "typecheck": "tsc --noEmit && npm --prefix frontend run typecheck",
     "ci:preflight": "node backends/go/tools/sync-contracts.mjs --check && npm run typecheck && npm run schema:check && npm run build",
     "ci:core": "npm run test:unit && npm run test:ssl-ct && npm run test:admin && npm run test:status-page && npm run test:login-page && npm run test:frontend-recovery && npm run test:public-cache && npm run test:i18n && npm run test:i18n-messages && npm run test:overflow-tooltip && npm run test:ui-prefetch && npm run test:static-assets && npm run test:monitor-form",
-    "ci:worker": "npm run test:auth && npm run test:avatar && npm run test:auth-setup && npm run test:e2e && npm run test:api-errors && npm run test:checks && npm run test:monitor-check && npm run test:addons && npm run test:pending && npm run test:notify && npm run test:types && npm run test:groups && npm run test:presentation && npm run test:management && npm run test:settings && npm run test:settings-wiring && npm run test:site-icon && npm run test:public-maintenance && npm run test:scope && npm run test:cron-lease && npm run test:budget-capacity && npm run test:sync-recovery && npm run test:analytics-history && npm run test:monitor-consensus && npm run test:http-chain && npm run test:middleware && npm run test:status-operations && npm run test:phase1",
+    "ci:worker": "npm run test:auth && npm run test:avatar && npm run test:auth-setup && npm run test:e2e && npm run test:api-errors && npm run test:checks && npm run test:worker-native-probes && npm run test:monitor-check && npm run test:addons && npm run test:pending && npm run test:notify && npm run test:types && npm run test:groups && npm run test:presentation && npm run test:management && npm run test:settings && npm run test:settings-wiring && npm run test:site-icon && npm run test:public-maintenance && npm run test:scope && npm run test:cron-lease && npm run test:budget-capacity && npm run test:sync-recovery && npm run test:analytics-history && npm run test:monitor-consensus && npm run test:http-chain && npm run test:middleware && npm run test:status-operations && npm run test:phase1",
     "ci:ai-queue": "npm run test:ai-probe && node test/ai/run-api.mjs && node test/ai/run-runtime.mjs && npm run test:ai-ui && node test/queue/run.mjs && node test/subscriptions/run.mjs",
     "ci:agent-theme": "npm run test:agent && npm run test:agent-credentials && npm run test:agent-probes && npm run test:agent-command && npm run test:agent-commands && npm run test:agent-runtime-config && npm run test:agent-config-edit && npm run test:agent-report-recovery && npm run test:agent-network && npm run test:agent-transport-recovery && npm run test:installer && npm run test:theme && npm run test:theme-cache",
     "ci:db-deploy": "npm run test:db-lifecycle && npm run test:schema-bootstrap && npm run test:availability-metrics && npm run test:database-migration-ui && npm run test:database-migration-cli && node scripts/deploy-preflight.mjs --validate-only && npm run test:deploy-button",
@@ -68,7 +68,9 @@
     "test:auth": "node test/auth/auth.test.mjs && node test/auth/two-factor.test.mjs && node test/auth/security.test.mjs && node test/auth/external-auth.test.mjs",
     "test:auth-setup": "node test/auth/auth-setup.test.mjs && node test/auth/database-setup.test.mjs && node test/auth/deployment-check.test.mjs",
     "test:e2e": "node test/api/e2e.test.mjs",
-    "test:checks": "node test/helpers/run-checks.mjs",
+    "test:checks": "node test/helpers/run-checks.mjs && node test/monitors/domain-options.test.mjs",
+    "test:worker-sftp": "node --test test/monitors/worker-sftp.test.mjs",
+    "test:worker-native-probes": "node --test test/monitors/worker-native-probes.test.mjs",
     "test:monitor-check": "node test/monitors/monitor-check.test.mjs",
     "test:addons": "node test/helpers/build.mjs test/monitors/addons.test.mjs artifacts/tmp/addons.mjs && node artifacts/tmp/addons.mjs",
     "test:notify": "node test/notifications/notify.test.mjs",
@@ -89,7 +91,7 @@
     "test:agent-command": "node test/helpers/build.mjs test/agents/agent-command.test.ts artifacts/tmp/agent-command.mjs && node artifacts/tmp/agent-command.mjs && node test/helpers/build.mjs test/agents/agent-download.test.ts artifacts/tmp/agent-download.mjs && node artifacts/tmp/agent-download.mjs",
     "test:agent-commands": "node test/helpers/build.mjs test/agents/agent-commands.test.ts artifacts/tmp/agent-commands.mjs && node artifacts/tmp/agent-commands.mjs && node test/agents/command-lease.test.mjs",
     "test:agent-credentials": "node test/agents/agent-credentials.test.mjs",
-    "test:agent-probes": "node test/agents/agent-probes.test.mjs",
+    "test:agent-probes": "node test/agents/agent-probes.test.mjs && node test/agents/agent-direct-monitor-probes.test.mjs && node test/agents/host-monitor.test.mjs",
     "test:agent-config-edit": "node test/agents/agent-config-edit.test.mjs",
     "test:agent-report-recovery": "node test/agents/agent-report-recovery.test.mjs",
     "test:agent-transport-recovery": "node test/agents/agent-transport-recovery.test.mjs",
@@ -120,7 +122,7 @@
     "test:postgres": "npm run test:pg-real && npm run test:worker-postgres-setup && npm run test:go-postgres && npm run test:subscriptions:postgres && npm run test:page-layouts:postgres",
     "test:monitor-form": "node --test test/ui/monitor-udp-mode.test.mjs",
     "test:frontend": "node --test test/ui/agent-enrollment.test.mjs test/ui/agent-gpu-summary.test.mjs && npm run test:monitor-form && npm run test:admin && npm run test:status-page && npm run test:login-page && npm run test:frontend-recovery && npm run test:i18n && npm run test:i18n-messages && npm run test:ui-prefetch && npm run test:database-migration-ui && npm run test:overflow-tooltip",
-    "test:worker": "npm run test:unit && npm run test:api-errors && npm run test:availability-metrics && npm run test:analytics-history && npm run test:ssl-ct && npm run test:admin && npm run test:status-page && npm run test:frontend-recovery && npm run test:public-cache && npm run test:i18n && npm run test:i18n-messages && npm run test:database-migration-ui && npm run test:database-migration-cli && npm run test:ui-prefetch && npm run test:auth && npm run test:avatar && npm run test:auth-setup && npm run test:e2e && npm run test:checks && npm run test:monitor-check && npm run test:addons && npm run test:pending && npm run test:notify && npm run test:types && npm run test:groups && npm run test:presentation && npm run test:scope && npm run test:cron-lease && npm run test:sync-recovery && npm run test:settings && npm run test:settings-wiring && npm run test:management && npm run test:site-icon && npm run test:public-maintenance && npm run test:budget-capacity && npm run test:db-lifecycle && npm run test:deploy-button && npm run test:static-assets && npm run test:schema-bootstrap && npm run test:pg-dialect && npm run test:agent && npm run test:agent-credentials && npm run test:agent-probes && npm run test:agent-native && npm run test:agent-command && npm run test:agent-runtime-config && npm run test:agent-config-edit && npm run test:agent-report-recovery && npm run test:agent-transport-recovery && npm run test:agent-commands && npm run test:theme && npm run test:theme-cache && npm run test:installer && npm run test:agent-network && npm run test:overflow-tooltip && npm run test:subscriptions && npm run test:monitor-consensus && npm run test:http-chain && npm run test:status-operations && npm run test:middleware && npm run test:phase1",
+    "test:worker": "npm run test:unit && npm run test:api-errors && npm run test:availability-metrics && npm run test:analytics-history && npm run test:ssl-ct && npm run test:admin && npm run test:status-page && npm run test:frontend-recovery && npm run test:public-cache && npm run test:i18n && npm run test:i18n-messages && npm run test:database-migration-ui && npm run test:database-migration-cli && npm run test:ui-prefetch && npm run test:auth && npm run test:avatar && npm run test:auth-setup && npm run test:e2e && npm run test:checks && npm run test:worker-native-probes && npm run test:monitor-check && npm run test:addons && npm run test:pending && npm run test:notify && npm run test:types && npm run test:groups && npm run test:presentation && npm run test:scope && npm run test:cron-lease && npm run test:sync-recovery && npm run test:settings && npm run test:settings-wiring && npm run test:management && npm run test:site-icon && npm run test:public-maintenance && npm run test:budget-capacity && npm run test:db-lifecycle && npm run test:deploy-button && npm run test:static-assets && npm run test:schema-bootstrap && npm run test:pg-dialect && npm run test:agent && npm run test:agent-credentials && npm run test:agent-probes && npm run test:agent-native && npm run test:agent-command && npm run test:agent-runtime-config && npm run test:agent-config-edit && npm run test:agent-report-recovery && npm run test:agent-transport-recovery && npm run test:agent-commands && npm run test:theme && npm run test:theme-cache && npm run test:installer && npm run test:agent-network && npm run test:overflow-tooltip && npm run test:subscriptions && npm run test:monitor-consensus && npm run test:http-chain && npm run test:status-operations && npm run test:middleware && npm run test:phase1",
     "start:go": "node scripts/run-go.mjs",
     "test:go-release": "go -C backends/go test -tags release ./internal/polaris -run \"Test(PackagedFrontend|FrontendRoutes)\"",
     "test:subscriptions": "node test/subscriptions/run.mjs && go -C backends/go test ./internal/polaris -run ^TestSubscription -count=1",
@@ -132,17 +134,19 @@
     "test:status-operations": "node test/helpers/build.mjs test/operations/shared.test.ts artifacts/tmp/status-operations-shared.mjs && node artifacts/tmp/status-operations-shared.mjs && node test/operations/worker.test.mjs"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "cf": "^1.4.0",
     "miniflare": "^4.20260708.1",
     "typescript": "^5.7.3",
-    "cf": "^1.1.0",
-    "wrangler": "^4.173.1",
-    "@cloudflare/workers-types": "^5.20261012.1"
+    "wrangler": "^4.177.0",
+    "ws": "^8.23.0"
   },
   "allowScripts": {
     "esbuild@0.25.4": true
   },
   "dependencies": {
-    "hono": "^4.13.24",
+    "@dnsquery/dns-packet": "6.1.1",
+    "hono": "^4.13.28",
     "postgres": "^3.4.11"
   },
   "overrides": {

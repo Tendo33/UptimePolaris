@@ -41,6 +41,7 @@ async function compile(source) {
   const built = await transform(source, { loader: 'ts', format: 'esm' });
   return import('data:text/javascript;base64,' + Buffer.from(built.code).toString('base64'));
 }
+await output('server-probes.json', await fs.readFile(path.join(root, 'shared/server-probes.json'), 'utf8'));
 const probes = await compile(await fs.readFile(path.join(root, 'shared/probe-capabilities.ts'), 'utf8'));
 await output('probe-capabilities.json', JSON.stringify(probes.ACTIVE_PROBE_TYPES, null, 2) + '\n');
 const subscriptionTemplates = await compile(await fs.readFile(path.join(root, 'shared/subscription-templates.ts'), 'utf8'));

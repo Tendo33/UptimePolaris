@@ -1,5 +1,7 @@
+import { isActiveProbeType, SERVER_PROBE_TYPES, WORKER_PROBES } from './probe-capabilities';
 import { MIDDLEWARE_TYPES } from './middleware';
-export const MONITOR_TYPES = ['http', 'http_chain', 'tcp', 'udp', 'icmp', 'dns', 'tls', 'websocket', 'push', 'agent', ...MIDDLEWARE_TYPES] as const;
+export const MONITOR_TYPES = ['http', 'http_chain', 'tcp', 'ssh', 'rdap', 'udp', 'icmp', 'dns', 'tls', 'websocket', 'push', 'agent', ...MIDDLEWARE_TYPES, ...SERVER_PROBE_TYPES] as const;
+export { SERVER_PROBE_TYPES, isServerProbe, type ServerProbeType } from './probe-capabilities';
 export type MonitorType = typeof MONITOR_TYPES[number];
 export type BackendProbeSource = 'worker' | 'server';
 
@@ -10,6 +12,7 @@ export interface BackendCapabilities {
   monitoring: {
     types: MonitorType[];
     nativeTypes: MonitorType[];
+    proxyHealth?: boolean;
     minimumIntervalSec: number;
     minimumTimeoutMs: number;
     maximumTimeoutMs: number;
@@ -21,8 +24,8 @@ export interface BackendCapabilities {
 }
 
 export function isProbeMonitorType(type: string): boolean {
-  return type !== 'push' && type !== 'agent' && (MONITOR_TYPES as readonly string[]).includes(type);
+  return isActiveProbeType(type);
 }
 
 export const WORKER_MONITOR_TYPES: MonitorType[] = [...MONITOR_TYPES];
-export const WORKER_NATIVE_TYPES: MonitorType[] = ['http', 'http_chain', 'tcp'];
+export const WORKER_NATIVE_TYPES: MonitorType[] = [...WORKER_PROBES];

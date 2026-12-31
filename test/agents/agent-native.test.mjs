@@ -12,6 +12,7 @@ import { createServer as createTlsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pin, wrongPin, serveSsh } from '../helpers/ssh-server.mjs';
 import { applyD1Migrations } from '../helpers/apply-d1-migrations.mjs';
 
 if (process.platform !== 'win32') {
@@ -44,6 +45,7 @@ let mf;
 let agent;
 let statusServer;
 let tcpServer;
+let sshServer;
 let tlsServer;
 let proxyServer;
 let workerOrigin;
@@ -196,6 +198,9 @@ try {
   const httpPort = await listen(statusServer);
   tcpServer = createTcpServer((socket) => socket.end('native-tcp-ok\r\n'));
   const tcpPort = await listen(tcpServer);
+  const sshSessions = [];
+  sshServer = createTcpServer(socket => serveSsh('valid', socket, session => sshSessions.push(session)));
+  const sshTarget = '127.0.0.1:' + await listen(sshServer);
   tlsServer = createTlsServer({ pfx: readFileSync(pfxPath), passphrase: pfxPassword }, (req, res) => res.end('unexpected TLS success'));
   const tlsPort = await listen(tlsServer);
   proxyServer = createHttpServer(async (req, res) => {
@@ -287,6 +292,8 @@ try {
     const capabilities = JSON.parse(
       online.live.find((row) => row.agent_id === agentMonitor.id).probe_capabilities,
     );
+    const probes = JSON.parse(readFileSync(new URL('../fixtures/agent-probe-capabilities.json', import.meta.url), 'utf8'));
+    for (const { type } of probes) assert(capabilities.includes('probe_' + type), 'missing capability: ' + type);
     assert(capabilities.includes('commands'), `agent must announce commands: ${capabilities}`);
 
     await request(origin, '/api/admin/settings', {
@@ -331,26 +338,46 @@ try {
   const tcpProbe = await createProbe('native TCP IPv4 fallback', 'tcp', `localhost:${tcpPort}`, { expect: 'native-tcp-ok' });
   const tlsProbe = await createProbe('native TLS rejection', 'http', `https://localhost:${tlsPort}/`, {}, { check_ssl: 1 });
 
+  const sshProbe = await createProbe('native SSH pinned', 'ssh', sshTarget, { host_key_fingerprint: pin });
+  const changedHost = await createProbe('native SSH pin mismatch', 'ssh', sshTarget, { host_key_fingerprint: wrongPin });
+  const ftpProbe = await createProbe('native FTP address policy', 'ftp', '127.0.0.1:21');
+  const ntpProbe = await createProbe('native NTP address policy', 'ntp', '127.0.0.1:123');
+  const probeIds = [httpProbe.id, tcpProbe.id, tlsProbe.id, sshProbe.id, changedHost.id, ftpProbe.id, ntpProbe.id];
+
   await setFault(origin, { results: true });
   await delay(60_100 - (Date.now() % 60_000));
   await request(origin, '/__tick', { method: 'POST' });
   await waitFor('failed direct native probe upload', () => state(origin), (current) => current.resultAttempts >= 1, 65_000);
   await setFault(origin, { results: false });
   const polled = await waitFor('native probe results', () => state(origin), (current) =>
-    [httpProbe.id, tcpProbe.id, tlsProbe.id].every(id => current.samples.some(sample => sample.monitor_id === id)), 20_000);
-  const completed = [httpProbe.id, tcpProbe.id, tlsProbe.id].map(id => polled.samples.filter(sample => sample.monitor_id === id).sort((a, b) => b.observed_at - a.observed_at)[0]);
-  assert.equal(polled.jobs.filter(job => [httpProbe.id, tcpProbe.id, tlsProbe.id].includes(job.monitor_id)).length, 0, 'direct agents must not lease queue jobs');
-  assert.equal(completed.length, 3);
+    probeIds.every(id => current.samples.some(sample => sample.monitor_id === id)), 20_000);
+  const completed = probeIds.map(id => polled.samples.filter(sample => sample.monitor_id === id).sort((a, b) => b.observed_at - a.observed_at)[0]);
+  assert.equal(polled.jobs.filter(job => probeIds.includes(job.monitor_id)).length, 0, 'direct agents must not lease queue jobs');
+  const pinned = completed.find(sample => sample.monitor_id === sshProbe.id);
+  const mismatch = completed.find(sample => sample.monitor_id === changedHost.id);
+  assert.equal(pinned.status, 1, pinned.message);
+  assert.equal(mismatch.status, 0);
+  assert.equal(mismatch.message, 'SSH host key fingerprint mismatch');
+  assert(sshSessions.length >= 2);
+  for (const session of sshSessions) {
+    assert.deepEqual(session.errors, []);
+    assert.deepEqual(session.messages, [20, 30, 21], 'Rust sends NEWKEYS and stops before authentication');
+  }
   const blockedHttp = completed.find((sample) => sample.monitor_id === httpProbe.id);
   assert.equal(blockedHttp.status, 0, 'HTTP probes must reject loopback targets');
   assert.equal(blockedHttp.status_code, 0);
-  assert.equal(blockedHttp.message, 'HTTP request failed');
+  assert.equal(blockedHttp.message, 'HTTP destination blocked by Agent policy');
+  for (const { id } of [ftpProbe, ntpProbe]) {
+    const sample = completed.find(entry => entry.monitor_id === id);
+    assert.equal(sample.status, 0);
+    assert.equal(sample.message, 'destination blocked');
+  }
   assert.equal(httpTargetRequests, 0, 'the blocked HTTP target must not be contacted');
   assert.equal(completed.find((job) => job.monitor_id === tcpProbe.id).status, 1, 'localhost must fall through an unreachable IPv6 result to the IPv4 listener');
   assert.equal(completed.find((job) => job.monitor_id === tlsProbe.id).status, 0, 'HTTPS probes must reject localhost targets');
   assert(polled.resultAttempts >= 1, 'native direct results must reach the database write path');
   assert(polled.resultAttempts >= 2, 'failed direct result upload must be retried');
-  console.log('PASS native HTTP/TCP/TLS direct probes executed and failed uploads replayed');
+  console.log('PASS native HTTP/TCP/TLS/SSH/FTP/NTP direct probes executed and failed uploads replayed');
   await delay(60_100 - (Date.now() % 60_000));
   const tick = await request(origin, '/__tick', { method: 'POST' });
   assert.equal(tick.tick, 'completed', 'the next actual minute owns a fresh tick lease');
@@ -363,6 +390,9 @@ try {
   assert.equal(entries[httpProbe.id]?.source_available, true);
   assert.equal(entries[tcpProbe.id]?.source_available, true);
   assert.equal(entries[tlsProbe.id]?.source_available, true);
+  assert.equal(entries[sshProbe.id]?.source_available, true);
+  assert.equal(entries[sshProbe.id]?.st, 1);
+  assert.equal(entries[changedHost.id]?.source_available, true);
   const ssl = entries[tlsProbe.id]?.ssl;
   assert.ok(ssl, 'direct TLS observations must preserve add-on readings');
   assert.equal(ssl.st, 2);
@@ -405,7 +435,7 @@ try {
       try { process.kill(agent.pid, 'SIGKILL'); } catch {}
     }
   }
-  await Promise.allSettled([mf?.dispose(), ...[statusServer, tcpServer, tlsServer, proxyServer].filter(Boolean).map((server) => new Promise((resolveClose) => server.close(resolveClose)))]);
+  await Promise.allSettled([mf?.dispose(), ...[statusServer, tcpServer, sshServer, tlsServer, proxyServer].filter(Boolean).map((server) => new Promise((resolveClose) => server.close(resolveClose)))]);
   const { rmSync } = await import('node:fs');
   assert(resolve(privateDir).startsWith(resolve(tmpdir()) + '\\'), 'fixture cleanup must remain under the OS temp directory');
   rmSync(privateDir, { recursive: true, force: true });

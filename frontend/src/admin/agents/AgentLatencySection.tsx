@@ -47,10 +47,12 @@ function emptyTargetDraft(agentId: string, sortOrder: number): AgentLatencyTarge
  */
 export function AgentLatencySection({
   agentId,
+  probeEnabled,
   disabled = false,
   onChanged,
 }: {
   agentId: string;
+  probeEnabled: boolean;
   disabled?: boolean;
   onChanged?: () => void;
 }) {
@@ -250,6 +252,10 @@ export function AgentLatencySection({
           {t('latencyTargetAdd')}
         </Button>
       </div>
+
+      {!probeEnabled ? (
+        <p role="status" className="polaris-well px-3 py-2.5 text-tiny text-[var(--polaris-ink-2)]">{t('latencyProbeDisabledHint')}</p>
+      ) : null}
 
       {/* Add from global presets / 从全局预设添加 */}
       <div className="polaris-well flex flex-col gap-2 rounded-xl px-3 py-2.5">

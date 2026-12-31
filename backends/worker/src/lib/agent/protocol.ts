@@ -126,7 +126,7 @@ export function asBasicReportParams(p: unknown): BasicReportParams | null {
   if (num(o.mem_total) === null || (o.transport !== 'ws' && o.transport !== 'http')) return null;
   const interval = positiveInteger(o.report_interval_secs);
   if (interval === undefined || interval > 1800) return null;
-  if (!Array.isArray(o.capabilities) || o.capabilities.length > 32 || !o.capabilities.every((item) => typeof item === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(item))) return null;
+  if (!Array.isArray(o.capabilities) || o.capabilities.length > 64 || !o.capabilities.every((item) => typeof item === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(item))) return null;
   return {
     name: o.name,
     os: (o.os as string | null | undefined) ?? null,

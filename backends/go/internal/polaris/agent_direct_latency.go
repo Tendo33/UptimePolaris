@@ -180,17 +180,18 @@ func (a *App) submitDirectLatencyResults(ctx context.Context, agent, input Objec
 				return failure("latency_target_forbidden", 403)
 			}
 		}
-		versions := map[string]string{}
+		byID := map[string]Object{}
 		for _, target := range targets {
-			versions[str(target, "id")] = directLatencyTargetVersion(target)
+			byID[str(target, "id")] = target
 		}
 		for _, value := range samples {
 			sample := object(value)
-			if str(sample, "target_version") != versions[str(sample, "target_id")] {
+			target := byID[str(sample, "target_id")]
+			if str(sample, "target_version") != directLatencyTargetVersion(target) {
 				return failure("latency_target_stale", 409)
 			}
 			id := fmt.Sprintf("direct:%s:%s:%d:%s", str(sample, "target_id"), str(agent, "id"), integer(sample, "observed_at"), str(sample, "target_version"))
-			result, err := t.tx.ExecContext(ctx, t.store.query("INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,error,checked_at,target_version) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING"), id, sample["target_id"], agent["id"], sample["latency_ms"], boolInt(boolean(sample["success"])), sample["error"], hostISO(integer(sample, "observed_at")), sample["target_version"])
+			result, err := t.tx.ExecContext(ctx, t.store.query("INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,error,checked_at,target_version,endpoint_epoch) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING"), id, sample["target_id"], agent["id"], sample["latency_ms"], boolInt(boolean(sample["success"])), sample["error"], hostISO(integer(sample, "observed_at")), sample["target_version"], str(target, "endpoint_epoch"))
 			if err != nil {
 				return err
 			}

@@ -3,6 +3,7 @@ package polaris
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -27,13 +28,14 @@ import (
 )
 
 type CheckResult struct {
-	Steps      []chainStepResult `json:"steps,omitempty"`
-	Status     int               `json:"status"`
-	LatencyMs  float64           `json:"latencyMs"`
-	StatusCode int               `json:"statusCode"`
-	Message    string            `json:"message"`
-	DaysLeft   *float64          `json:"daysLeft,omitempty"`
-	Records    []string          `json:"records,omitempty"`
+	Steps        []chainStepResult `json:"steps,omitempty"`
+	Status       int               `json:"status"`
+	LatencyMs    float64           `json:"latencyMs"`
+	StatusCode   int               `json:"statusCode"`
+	Message      string            `json:"message"`
+	DaysLeft     *float64          `json:"daysLeft,omitempty"`
+	Records      []string          `json:"records,omitempty"`
+	Registration Object            `json:"registration,omitempty"`
 }
 
 func options(m Object) Object {
@@ -95,16 +97,33 @@ func (a *App) probe(ctx context.Context, m Object) CheckResult {
 		} else {
 			err = probeSocket(ctx, m, o)
 		}
+	case "rdap":
+		result, err = lookupDomain(ctx, str(m, "target"), integer(m, "warn_days"))
+		if err != nil && result.StatusCode != 404 {
+			result.Message = "RDAP lookup unavailable"
+			err = nil
+		}
+		if result.DaysLeft != nil && *result.DaysLeft <= 0 {
+			result.Status = 0
+		}
+	case "ssh":
+		err = probeSSH(ctx, str(m, "target"), o)
 	case "icmp":
 		err = probeICMP(ctx, str(m, "target"))
 	case "dns":
 		result, err = probeDNS(ctx, str(m, "target"), object(o["dns"]))
 	case "tls":
-		result, err = probeTLS(ctx, str(m, "target"), str(o, "serverName"), integer(m, "warn_days"))
+		result, err = probeTLS(ctx, str(m, "target"), o, integer(m, "warn_days"))
 	case "websocket":
 		err = probeWebSocket(ctx, m, o)
 	default:
-		err = fmt.Errorf("monitor is not actively probeable")
+		if o["proxyHealth"] == true {
+			result.Message, err = proxyHealthCheck(ctx, str(m, "type"), str(m, "target"), a.config.ProxyHealthURL, nil)
+		} else if isServerProbe(str(m, "type")) {
+			result.Message, err = probeServerService(ctx, str(m, "type"), str(m, "target"), o)
+		} else {
+			err = fmt.Errorf("monitor is not actively probeable")
+		}
 	}
 	if result.LatencyMs == 0 {
 		result.LatencyMs = elapsed(start)
@@ -126,6 +145,10 @@ func (a *App) probe(ctx context.Context, m Object) CheckResult {
 // 仅在正文断言需要时读取响应体，最多读取 4 MiB。
 // Read at most 4 MiB of response content, only when body assertions require it.
 func probeHTTP(ctx context.Context, m, o Object) (CheckResult, error) {
+	return probeHTTPWithTrust(ctx, m, o, &tls.Config{MinVersion: tls.VersionTLS12})
+}
+
+func probeHTTPWithTrust(ctx context.Context, m, o Object, cfg *tls.Config) (CheckResult, error) {
 	result := CheckResult{Status: 1}
 	req, err := http.NewRequestWithContext(ctx, str(m, "method"), str(m, "target"), strings.NewReader(str(o, "body")))
 	if err != nil {
@@ -143,13 +166,21 @@ func probeHTTP(ctx context.Context, m, o Object) (CheckResult, error) {
 	case "bearer":
 		req.Header.Set("Authorization", "Bearer "+str(auth, "token"))
 	}
-	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}, CheckRedirect: monitorRedirect}
+	version := str(o, "httpVersion")
+	client, closeClient := httpProbeClient(version, cfg)
+	defer closeClient()
 	response, err := client.Do(req)
 	if err != nil {
 		return result, err
 	}
 	defer response.Body.Close()
 	result.StatusCode = response.StatusCode
+	if version != "" {
+		if version == "1.1" && response.Proto != "HTTP/1.1" || version == "2" && response.ProtoMajor != 2 || version == "3" && response.ProtoMajor != 3 {
+			return result, fmt.Errorf("HTTP version mismatch: %s", response.Proto)
+		}
+		result.Message = response.Proto
+	}
 	if !expectedStatus(str(m, "expected_status"), response.StatusCode) {
 		return result, fmt.Errorf("unexpected HTTP status %d", response.StatusCode)
 	}
@@ -315,7 +346,12 @@ func probeWebSocket(ctx context.Context, m, o Object) error {
 	return nil
 }
 
-func probeTLS(ctx context.Context, target, serverName string, warnDays int64) (CheckResult, error) {
+func probeTLS(ctx context.Context, target string, o Object, warnDays int64) (CheckResult, error) {
+	return probeTLSWithTrust(ctx, target, o, warnDays, nil)
+}
+
+func probeTLSWithTrust(ctx context.Context, target string, o Object, warnDays int64, roots *x509.CertPool) (CheckResult, error) {
+	serverName := str(o, "serverName")
 	result := CheckResult{Status: 1}
 	host, _, err := net.SplitHostPort(target)
 	if err != nil {
@@ -333,8 +369,23 @@ func probeTLS(ctx context.Context, target, serverName string, warnDays int64) (C
 		_ = conn.SetDeadline(deadline)
 	}
 	// Read the served chain even when verification fails. / 验证失败也保留真实证书链。
-	secured := tls.Client(conn, &tls.Config{ServerName: serverName, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
-	if err = secured.HandshakeContext(ctx); err != nil {
+	cfg := &tls.Config{ServerName: serverName, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
+	switch str(o, "tlsVersion") {
+	case "1.2":
+		cfg.MaxVersion = tls.VersionTLS12
+	case "1.3":
+		cfg.MinVersion = tls.VersionTLS13
+		cfg.MaxVersion = tls.VersionTLS13
+	}
+	alpn := str(o, "alpn")
+	if alpn != "" {
+		cfg.NextProtos = []string{alpn}
+	}
+	secured := tls.Client(conn, cfg)
+	handshakeStart := time.Now()
+	err = secured.HandshakeContext(ctx)
+	result.LatencyMs = elapsed(handshakeStart)
+	if err != nil {
 		return result, err
 	}
 	state := secured.ConnectionState()
@@ -344,11 +395,18 @@ func probeTLS(ctx context.Context, target, serverName string, warnDays int64) (C
 	leaf := state.PeerCertificates[0]
 	days := time.Until(leaf.NotAfter).Hours() / 24
 	result.DaysLeft = &days
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256(leaf.Raw))
+	if pin := str(o, "tlsFingerprint"); pin != "" && !strings.EqualFold(fingerprint, pin) {
+		return result, fmt.Errorf("TLS certificate SHA-256 mismatch")
+	}
+	if alpn != "" && state.NegotiatedProtocol != alpn {
+		return result, fmt.Errorf("TLS ALPN mismatch")
+	}
 	intermediates := x509.NewCertPool()
 	for _, certificate := range state.PeerCertificates[1:] {
 		intermediates.AddCert(certificate)
 	}
-	if _, err = leaf.Verify(x509.VerifyOptions{DNSName: serverName, Intermediates: intermediates}); err != nil {
+	if _, err = leaf.Verify(x509.VerifyOptions{DNSName: serverName, Roots: roots, Intermediates: intermediates}); err != nil {
 		result.Status = 2
 		result.Message = "certificate verification failed: " + err.Error()
 	} else if days <= float64(warnDays) {
@@ -356,11 +414,45 @@ func probeTLS(ctx context.Context, target, serverName string, warnDays int64) (C
 		result.Message = "certificate expires soon"
 	} else {
 		result.Message = "certificate valid"
+		if str(o, "tlsVersion") != "" || alpn != "" || str(o, "tlsFingerprint") != "" {
+			result.Message += " · " + tls.VersionName(state.Version)
+			if state.NegotiatedProtocol != "" {
+				result.Message += " · " + state.NegotiatedProtocol
+			}
+			result.Message += " · SHA256:" + fingerprint
+		}
 	}
 	return result, nil
 }
 
 func probeDNS(ctx context.Context, host string, o Object) (CheckResult, error) {
+	return probeDNSWithTrust(ctx, host, o, &tls.Config{MinVersion: tls.VersionTLS12})
+}
+
+func probeDNSWithTrust(ctx context.Context, host string, o Object, tlsConfig *tls.Config) (CheckResult, error) {
+	result, err := queryDNS(ctx, host, o, tlsConfig)
+	if err != nil {
+		return result, err
+	}
+	if baseline := stringsOf(o["expectedSet"]); len(baseline) > 0 && !sameRRSet(str(o, "recordType"), baseline, result.Records) {
+		return result, fmt.Errorf("DNS record set changed")
+	}
+	if other := str(o, "compareResolver"); other != "" {
+		second := clone(o)
+		second["resolver"] = other
+		delete(second, "expected")
+		check, err := queryDNS(ctx, host, second, tlsConfig)
+		if err != nil {
+			return result, fmt.Errorf("second DNS resolver: %w", err)
+		}
+		if !sameRRSet(str(o, "recordType"), result.Records, check.Records) {
+			return result, fmt.Errorf("DNS resolvers disagree")
+		}
+	}
+	return result, nil
+}
+
+func queryDNS(ctx context.Context, host string, o Object, tlsConfig *tls.Config) (CheckResult, error) {
 	if o == nil {
 		o = Object{}
 	}
@@ -374,13 +466,17 @@ func probeDNS(ctx context.Context, host string, o Object) (CheckResult, error) {
 		return result, fmt.Errorf("invalid DNS record type")
 	}
 	resolver := str(o, "resolver")
+	transport := str(o, "transport")
+	if resolver != "" && !validResolver(resolver, transport) {
+		return result, fmt.Errorf("invalid DNS resolver")
+	}
 	if resolver == "" {
 		var err error
 		result.Records, err = systemDNS(ctx, host, recordType)
 		if err != nil {
 			return result, err
 		}
-	} else if strings.HasPrefix(resolver, "https://") {
+	} else if strings.HasPrefix(resolver, "https://") && transport != "doh" {
 		u, err := url.Parse(resolver)
 		if err != nil {
 			return result, err
@@ -389,9 +485,14 @@ func probeDNS(ctx context.Context, host string, o Object) (CheckResult, error) {
 		query.Set("name", host)
 		query.Set("type", recordType)
 		u.RawQuery = query.Encode()
-		req, _ := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
+		req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
+		if err != nil {
+			return result, err
+		}
 		req.Header.Set("Accept", "application/dns-json")
-		response, err := http.DefaultClient.Do(req)
+		client, closeClient := httpProbeClient("", tlsConfig)
+		defer closeClient()
+		response, err := client.Do(req)
 		if err != nil {
 			return result, err
 		}
@@ -420,23 +521,31 @@ func probeDNS(ctx context.Context, host string, o Object) (CheckResult, error) {
 	} else {
 		message := new(dns.Msg)
 		message.SetQuestion(dns.Fqdn(host), qtype)
-		client := &dns.Client{Timeout: 5 * time.Second}
-		answer, _, err := client.ExchangeContext(ctx, message, resolver)
+		if boolean(o["requireAD"]) {
+			message.SetEdns0(1232, true)
+		}
+		var answer *dns.Msg
+		var err error
+		if transport == "doh" {
+			client, closeClient := httpProbeClient("", tlsConfig)
+			defer closeClient()
+			answer, err = exchangeDoH(ctx, client.Transport, resolver, message)
+		} else {
+			answer, err = exchangeDNS(ctx, resolver, transport, message, tlsConfig)
+		}
 		if err != nil {
 			return result, err
 		}
-		if answer.Truncated {
-			client.Net = "tcp"
-			answer, _, err = client.ExchangeContext(ctx, message, resolver)
-			if err != nil {
-				return result, err
-			}
+		if boolean(o["requireAD"]) && !answer.AuthenticatedData {
+			return result, fmt.Errorf("resolver did not authenticate DNS response")
 		}
 		if answer.Rcode != dns.RcodeSuccess {
 			return result, fmt.Errorf("DNS response code %s", dns.RcodeToString[answer.Rcode])
 		}
+		owners := dnsAnswerOwners(message, answer)
 		for _, rr := range answer.Answer {
-			if rr.Header().Rrtype != qtype {
+			header := rr.Header()
+			if header.Rrtype != qtype || transport != "" && (header.Class != dns.ClassINET || !owners[strings.ToLower(header.Name)]) {
 				continue
 			}
 			switch value := rr.(type) {
@@ -461,7 +570,7 @@ func probeDNS(ctx context.Context, host string, o Object) (CheckResult, error) {
 	if expected := str(o, "expected"); expected != "" {
 		matched := false
 		for _, value := range result.Records {
-			if strings.Contains(value, expected) {
+			if boolean(o["exact"]) && canonicalRR(recordType, value) == canonicalRR(recordType, expected) || !boolean(o["exact"]) && strings.Contains(value, expected) {
 				matched = true
 			}
 		}
@@ -599,6 +708,13 @@ func targetHost(m Object) (string, string) {
 	}
 }
 
+func addonWarnDays(m, opts Object, kind string) int64 {
+	if days := integer(opts, kind+"WarnDays"); days >= 1 && days <= 365 {
+		return days
+	}
+	return integer(m, "warn_days")
+}
+
 func sslCacheKey(m Object, source string, now int64) string {
 	host, _ := targetHost(m)
 	authority := sslAuthority(m)
@@ -659,7 +775,7 @@ func probeAddon(ctx context.Context, m, previous Object, kind string, now int64)
 	if kind == "ssl" && cached != nil && str(cached, "checkKey") == sslCacheKey(m, "server", now) {
 		reading = clone(cached)
 		if reading["days"] != nil && str(reading, "verification") == "valid" {
-			if number(reading["days"]) > number(m["warn_days"]) {
+			if number(reading["days"]) > float64(addonWarnDays(m, o, kind)) {
 				reading["st"] = 1
 			} else {
 				reading["st"] = 2
@@ -669,10 +785,10 @@ func probeAddon(ctx context.Context, m, previous Object, kind string, now int64)
 	}
 	switch kind {
 	case "ssl":
-		result, err = probeTLS(ctx, authority, str(o, "serverName"), integer(m, "warn_days"))
+		result, err = probeTLS(ctx, authority, Object{"serverName": str(o, "serverName")}, addonWarnDays(m, o, kind))
 		reading["checkKey"] = sslCacheKey(m, "server", now)
 	case "domain":
-		result, err = probeDomain(ctx, host, integer(m, "warn_days"))
+		result, err = probeDomain(ctx, host, addonWarnDays(m, o, kind))
 	case "dns":
 		result, err = probeDNS(ctx, host, object(o["dns"]))
 	}
@@ -694,11 +810,23 @@ func probeAddon(ctx context.Context, m, previous Object, kind string, now int64)
 	return reading
 }
 
+func validRegistration(name string) bool {
+	dot := strings.LastIndexByte(name, '.')
+	return dot > 0 && dot+1 < len(name) && name[dot+1] >= 'a' && name[dot+1] <= 'z' && !strings.Contains(name, ":") && validProbeHost(name)
+}
+
 func probeDomain(ctx context.Context, host string, warnDays int64) (CheckResult, error) {
-	result := CheckResult{Status: 2}
 	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
 	if err != nil {
-		return result, err
+		return CheckResult{Status: 2}, err
+	}
+	return lookupDomain(ctx, domain, warnDays)
+}
+
+func lookupDomain(ctx context.Context, domain string, warnDays int64) (CheckResult, error) {
+	result := CheckResult{Status: 2}
+	if !validRegistration(domain) {
+		return result, fmt.Errorf("invalid RDAP target")
 	}
 	base, e := rdapBase(ctx, domain)
 	if e != nil {
@@ -710,10 +838,17 @@ func probeDomain(ctx context.Context, host string, warnDays int64) (CheckResult,
 		return result, err
 	}
 	defer response.Body.Close()
+	result.StatusCode = response.StatusCode
 	if response.StatusCode != 200 {
 		return result, fmt.Errorf("RDAP returned HTTP %d", response.StatusCode)
 	}
 	var data struct {
+		LdhName  string
+		Status   []string
+		Entities []struct {
+			Roles      []string
+			VcardArray []json.RawMessage
+		}
 		Events []struct {
 			EventAction string `json:"eventAction"`
 			EventDate   string `json:"eventDate"`
@@ -721,6 +856,9 @@ func probeDomain(ctx context.Context, host string, warnDays int64) (CheckResult,
 	}
 	if err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data); err != nil {
 		return result, err
+	}
+	if data.LdhName != "" && !strings.EqualFold(strings.TrimSuffix(data.LdhName, "."), domain) {
+		return result, fmt.Errorf("RDAP domain mismatch")
 	}
 	for _, event := range data.Events {
 		if event.EventAction == "expiration" {
@@ -733,7 +871,35 @@ func probeDomain(ctx context.Context, host string, warnDays int64) (CheckResult,
 			if days > float64(warnDays) {
 				result.Status = 1
 			}
-			result.Message = "domain registration expiry"
+			result.Message = fmt.Sprintf("%s · expires %s · %.0f days left", domain, expiry.Format("2006-01-02"), days)
+			var registrar string
+			for _, entity := range data.Entities {
+				if !contains(entity.Roles, "registrar") || len(entity.VcardArray) < 2 {
+					continue
+				}
+				var rows [][]any
+				if json.Unmarshal(entity.VcardArray[1], &rows) == nil {
+					for _, row := range rows {
+						if len(row) > 3 && row[0] == "fn" {
+							if name, ok := row[3].(string); ok && len(name) <= 128 {
+								registrar = name
+								result.Message += " · " + name
+							}
+							break
+						}
+					}
+				}
+				break
+			}
+			result.Registration = registrationSnapshot(registrar, data.Status)
+			for _, state := range data.Status {
+				if contains([]string{"client hold", "server hold", "inactive", "redemption period", "pending delete"}, strings.ToLower(state)) {
+					result.Status = 2
+				}
+				if len(result.Message)+len(state) < 450 {
+					result.Message += " · " + state
+				}
+			}
 			return result, nil
 		}
 	}

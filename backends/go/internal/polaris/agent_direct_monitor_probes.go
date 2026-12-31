@@ -80,7 +80,7 @@ func directMonitorProbeStatus(sample, target Object, now int64) (int64, bool) {
 				if !present || days != nil && !resultNumber(days, -365000, 365000) {
 					return 0, false
 				}
-				warning = warning || days == nil || number(days) <= number(target["warn_days"])
+				warning = warning || days == nil || number(days) <= float64(addonWarnDays(target, object(target["options"]), key))
 				if key == "ssl" {
 					valid, ok := value["tls_valid"].(bool)
 					if !ok {
@@ -289,7 +289,7 @@ func (a *App) submitDirectMonitorProbeResults(ctx context.Context, agent, input 
 			}
 			id := fmt.Sprintf("%s:%s:%d:%s", str(sample, "monitor_id"), str(agent, "id"), integer(sample, "scheduled_at"), str(sample, "source_version"))
 			row := project(sample, []string{"monitor_id", "scheduled_at", "source_version", "observed_at", "latency_ms", "status_code", "message"})
-			for _, key := range []string{"steps", "days_left", "records", "addons"} {
+			for _, key := range []string{"steps", "days_left", "records", "registration", "addons"} {
 				if value, present := sample[key]; present {
 					row[key] = value
 				}
@@ -378,7 +378,7 @@ func (a *App) completeDirectMonitorProbe(ctx context.Context, m Object, agentID 
 				reading["hostname"], reading["recordType"] = host, fallback(object(options(m)["dns"]), "recordType", "A")
 			} else {
 				reading["days"] = v["days_left"]
-				if v["days_left"] == nil || number(v["days_left"]) <= number(m["warn_days"]) {
+				if v["days_left"] == nil || number(v["days_left"]) <= float64(addonWarnDays(m, options(m), kind)) {
 					reading["st"] = 2
 				}
 				if kind == "ssl" {

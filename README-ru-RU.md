@@ -39,7 +39,7 @@
 
 ## Возможности
 
-- **Проверки доступности и heartbeat**: HTTP, TCP и пассивные heartbeat-сигналы Push, с дополнительной проверкой сертификата SSL, срока домена и записей DNS. Бэкенд Go также напрямую проверяет UDP, ICMP, DNS, TLS и WebSocket, а внутренние сервисы можно проверять через агент.
+- **Проверки доступности и heartbeat** — HTTP / TCP / SSH / RDAP / DNS / WebSocket / Push
 - **Мониторинг по подписке**: подпишитесь на публичные статусы сайтов и моделей других проектов и соберите их на своей странице. В [официальном репозитории подписок](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions) есть шаблоны для Uptime Kuma, Polaris, Statuspage и JSON; поддерживаются сторонние репозитории и собственные JSON-описания.
 - **Агент хоста**: [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent) — небольшой агент на Rust для Linux, macOS, Windows и Docker. Он передаёт CPU, память, диск, нагрузку и сеть, поддерживает оповещения по порогам ресурсов и сравнение машин.
 - **Мониторинг моделей ИИ**: протоколы OpenAI Chat Completions, OpenAI Responses, Anthropic Messages и Gemini, включая шлюзы и локальные модели. Импорт моделей из канала, собственные параметры запроса и отдельная публичная страница.
@@ -54,7 +54,7 @@
 | --- | --- | --- |
 | Среда выполнения | Cloudflare Workers | Собственный сервер / Docker |
 | База данных | D1 или PostgreSQL | SQLite или PostgreSQL |
-| Протоколы прямой проверки | HTTP, TCP (UDP и ICMP через агент) | HTTP, TCP, UDP, ICMP, DNS, TLS, WebSocket |
+| Протоколы прямой проверки | HTTP, HTTP-цепочка, TCP, SSH, RDAP, DNS (DoH), WebSocket, Redis, SMTP, IMAP, MQTT, SOCKS5, HTTP Proxy, FTP, FTPS, SFTP, POP3, AMQP, LDAP, Memcached, MongoDB | Worker + UDP, ICMP, TLS, PostgreSQL, MySQL, gRPC, [QUIC, NTP, STUN, SNMP](docs/backends.md) |
 | Минимальный интервал | 60 секунд | 5 секунд |
 | Распределение при большой нагрузке | Cloudflare Queue по желанию | Планировщик внутри процесса |
 | Хранение тем | R2 (необязательно) | Локальный каталог данных |

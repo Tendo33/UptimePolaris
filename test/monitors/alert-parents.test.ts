@@ -64,6 +64,25 @@ assert.equal(applyMaintenanceToAlerts([child], { parent: reading(DOWN), child: {
 assert.equal(applyMaintenanceToAlerts([parent, child], { parent: reading(UP) }, { child: reading(DOWN), parent: reading(DOWN) }, [event(DOWN)], false, 160).length, 0);
 assert.equal(applyMaintenanceToAlerts([parent, child], { parent: reading(DOWN) }, { child: reading(DOWN), parent: reading(UP) }, [event(DOWN)], false, 160).length, 1);
 
+// Suppress the RDAP change itself, but hold a simultaneous availability alert as usual.
+{
+  const domain = { ...child, type: 'rdap' as const, target: 'example.test' };
+  const stateEvent = { ...event(WARN), monitorType: domain.type, monitorTarget: domain.target };
+  const change = { ...stateEvent, eventKey: 'rdap-change', message: 'RDAP changed', availabilityFallback: stateEvent };
+  for (const [maintenance, parentStatus] of [[true, UP], [false, DOWN]] as const) {
+    const previous = { parent: reading(parentStatus), child: reading(UP) };
+    const held = reading(WARN);
+    assert.deepEqual(applyMaintenanceToAlerts([domain], previous, { child: held }, [change], maintenance, 160, [parent, domain]), []);
+    assert.equal(held.alert_pending, true);
+    const followup = applyMaintenanceToAlerts([domain], { parent: reading(UP), child: held }, { child: reading(WARN) }, [], false, 161, [parent, domain]);
+    assert.deepEqual(followup.map(e => [e.eventKey, e.status, e.message]), [['maintenance-ended', WARN, 'fault']]);
+  }
+  const sent = applyMaintenanceToAlerts([domain], { child: reading(UP) }, { child: reading(WARN) }, [change], false, 160);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].eventKey, 'rdap-change');
+  assert.equal('availabilityFallback' in sent[0], false);
+}
+
 const grandparent = monitor('grandparent');
 const middle = monitor('parent', grandparent.id, 0);
 assert.equal(monitorParentSuppressesAlerts(child, new Map([grandparent, middle, child].map(m => [m.id, m])), { grandparent: reading(DOWN), parent: reading(DOWN) }, {}), true);

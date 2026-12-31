@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestLatencySchemaRequiresTargetVersion(t *testing.T) {
+func TestLatencySchemaUpgradesLegacySamples(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "schema.db")
 	store, err := OpenStore(ctx, path)
@@ -21,9 +21,16 @@ func TestLatencySchemaRequiresTargetVersion(t *testing.T) {
 		store.db.Close()
 		t.Fatal(err)
 	}
-	if _, err = store.db.Exec("ALTER TABLE agent_latency_samples DROP COLUMN target_version"); err != nil {
-		store.db.Close()
-		t.Fatal(err)
+	for _, statement := range []string{
+		"DROP INDEX idx_agent_latency_samples_endpoint",
+		"ALTER TABLE agent_latency_samples DROP COLUMN endpoint_epoch",
+		"ALTER TABLE agent_latency_targets DROP COLUMN endpoint_epoch",
+		"ALTER TABLE agent_latency_samples DROP COLUMN target_version",
+	} {
+		if _, err = store.db.Exec(statement); err != nil {
+			store.db.Close()
+			t.Fatal(err)
+		}
 	}
 	if _, err = store.db.Exec(`INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,error,checked_at) VALUES('s1','t1','a1',12.5,1,NULL,'2025-01-01T00:01:00Z')`); err != nil {
 		store.db.Close()
@@ -36,9 +43,14 @@ func TestLatencySchemaRequiresTargetVersion(t *testing.T) {
 		t.Fatalf("expected legacy schema to upgrade on open: %v (cause: %v)", err, err.(*databaseOpenError).Unwrap())
 	}
 	var legacyVersion *string
-	if err = upgraded.db.QueryRow(`SELECT target_version FROM agent_latency_samples WHERE id='s1'`).Scan(&legacyVersion); err != nil {
+	var targetEpoch, sampleEpoch string
+	if err = upgraded.db.QueryRow(`SELECT s.target_version,t.endpoint_epoch,s.endpoint_epoch FROM agent_latency_samples s JOIN agent_latency_targets t ON t.id=s.target_id WHERE s.id='s1'`).Scan(&legacyVersion, &targetEpoch, &sampleEpoch); err != nil {
 		upgraded.db.Close()
 		t.Fatal(err)
+	}
+	if targetEpoch != "" || sampleEpoch != targetEpoch {
+		upgraded.db.Close()
+		t.Fatal("the legacy target and its sample should remain in the initial series", targetEpoch, sampleEpoch)
 	}
 	if legacyVersion != nil {
 		upgraded.db.Close()

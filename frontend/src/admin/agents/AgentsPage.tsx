@@ -105,7 +105,12 @@ type BatchResultState = { action: BatchCommandAction; rows: BatchResultRow[] };
 type UpgradeProgress = { queuedAt: number; state: 'pending' | 'leased' };
 type AgentSortKey = 'default' | 'cpu' | 'memory' | 'disk' | 'latency' | 'load' | 'uptime';
 
+function agentLatencyPaused(agent: FleetAgent): boolean {
+  return agent.probe_enabled === false && Boolean(agent.latency_summaries?.length);
+}
+
 function agentLatencyMs(agent: FleetAgent): number | null {
+  if (agentLatencyPaused(agent)) return null;
   const summaries = agent.latency_summaries;
   if (!Array.isArray(summaries) || summaries.length === 0) return null;
   const values = summaries
@@ -268,7 +273,7 @@ function AgentFleetPage() {
 
   /** The latency column only earns its width when at least one row has a reading. / 至少一行有延迟读数时才显示延迟列。 */
   const hasLatency = useMemo(
-    () => (agents ?? []).some((agent) => agentLatencyMs(agent) !== null),
+    () => (agents ?? []).some((agent) => agentLatencyPaused(agent) || agentLatencyMs(agent) !== null),
     [agents],
   );
 
@@ -1227,7 +1232,9 @@ function AgentRow({
 
       {showLatency ? (
         <td className="hidden w-24 px-3 py-3 whitespace-nowrap text-tiny xl:table-cell">
-          {latencyMs === null ? (
+          {agentLatencyPaused(agent) ? (
+            <span className="text-[var(--polaris-ink-2)]">{t('latencyProbePaused')}</span>
+          ) : latencyMs === null ? (
             <span className="text-default-400">—</span>
           ) : (
             <span className="font-mono font-semibold tabular-nums text-[var(--polaris-ink-2)]">

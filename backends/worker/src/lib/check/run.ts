@@ -1,4 +1,7 @@
-import { isMiddlewareType } from '../../../../../shared/middleware';
+import { addonWarnDays, type ExpiryOptions } from '../../../../../shared/expiry';
+import { checkService } from './service';
+import { requiresAgentProbe } from '../../../../../shared/probe-capabilities';
+import { isServiceType } from '../../../../../shared/middleware';
 import type { AddonReading, DnsAddonReading, DnsOptions, Monitor, Status } from '../../types';
 import { DOWN, parseOptions, PENDING, UP, WARN } from '../../types';
 import type { ExternalRequestBudget } from '../http/request-budget';
@@ -9,11 +12,15 @@ import { checkHttpChain } from './http-chain';
 import { checkSsl, sslProviderKey } from './ssl';
 import { addonTarget } from './target';
 import { checkTcp } from './tcp';
+import { checkWebSocket } from './websocket';
+import { checkSsh } from './ssh';
 import type { CheckResult } from './types';
 
-/** Run an active HTTP/TCP transport probe. Cron derives passive Push and Agent readings separately. / 执行主动 HTTP/TCP 传输探测；定时任务另行计算被动 Push 和 Agent 观测值。 */
+/** Run a native probe. Cron derives passive Push and Agent readings separately. / 执行原生探测；定时任务另行计算被动 Push 和 Agent 观测值。 */
 export async function runCheck(m: Monitor, budget?: ExternalRequestBudget): Promise<CheckResult> {
-  if (isMiddlewareType(m.type)) return { status: DOWN, latencyMs: 0, statusCode: 0, message: 'monitor_type_unsupported' };
+  if (m.type === 'sftp') return checkSsh(m, budget);
+  if (isServiceType(m.type) && !requiresAgentProbe(m.type, 'worker')) return checkService(m, budget);
+  if (isServiceType(m.type)) return { status: DOWN, latencyMs: 0, statusCode: 0, message: 'monitor_type_unsupported' };
   switch (m.type) {
     case 'http_chain':
       return checkHttpChain(m, budget);
@@ -21,6 +28,17 @@ export async function runCheck(m: Monitor, budget?: ExternalRequestBudget): Prom
       return checkHttp(m, budget);
     case 'tcp':
       return checkTcp(m, budget);
+    case 'dns':
+      return checkDns(m.target, readDnsOptions(m.options_json), m.timeout_ms, budget);
+    case 'websocket':
+      return checkWebSocket(m, budget);
+    case 'rdap': {
+      const result = await checkDomain({ domain: m.target, warnDays: m.warn_days, timeoutMs: m.timeout_ms, budget });
+      if (result.statusCode === 404 || (result.daysLeft !== undefined && result.daysLeft <= 0)) result.status = DOWN;
+      return result;
+    }
+    case 'ssh':
+      return checkSsh(m, budget);
     case 'udp':
     case 'icmp':
       return { status: PENDING, latencyMs: 0, statusCode: 0, message: 'Agent probe source required' };
@@ -56,6 +74,8 @@ export async function runAddons(
   budget?: ExternalRequestBudget,
   previousSsl?: AddonReading,
 ): Promise<{ ssl?: AddonReading; domain?: AddonReading; dns?: DnsAddonReading }> {
+  const expiry = parseOptions<ExpiryOptions>(m.options_json);
+  const sslWarnDays = addonWarnDays(expiry, 'ssl', m.warn_days);
   const wantSsl = Boolean(m.check_ssl);
   const wantDomain = Boolean(m.check_domain);
   const wantDns = Boolean(m.check_dns);
@@ -89,9 +109,9 @@ export async function runAddons(
   let sslReading: Promise<AddonReading> | undefined;
   if (wantSsl) {
     if (reuseSsl) {
-      sslReading = Promise.resolve({ ...previousSsl, st: previousSsl.revoked || previousSsl.days === null || previousSsl.days <= m.warn_days ? WARN : UP });
+      sslReading = Promise.resolve({ ...previousSsl, st: previousSsl.revoked || previousSsl.days === null || previousSsl.days <= sslWarnDays ? WARN : UP });
     } else {
-      sslReading = checkSsl({ host: target.host, timeoutMs: m.timeout_ms, warnDays: m.warn_days, budget }).then(result => ({
+      sslReading = checkSsl({ host: target.host, timeoutMs: m.timeout_ms, warnDays: sslWarnDays, budget }).then(result => ({
         ...toAddonReading(result, Math.floor(Date.now() / 1000)), checkKey: sslKey,
       }));
     }
@@ -103,7 +123,7 @@ export async function runAddons(
       ? checkDomain({
           domain: target.domain,
           timeoutMs: m.timeout_ms,
-          warnDays: m.warn_days,
+          warnDays: addonWarnDays(expiry, 'domain', m.warn_days),
           budget,
         })
       : undefined,

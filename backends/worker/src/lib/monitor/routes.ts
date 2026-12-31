@@ -1,11 +1,14 @@
-import { isMiddlewareType, middlewareMonitorView, middlewareFieldsError, middlewareOptionsError, normalizeMiddlewareTarget, type MiddlewareOptions } from '../../../../../shared/middleware';
+import { canReuseCredential, workerPortBlocked, isServiceType, middlewareMonitorView, middlewareFieldsError, middlewareOptionsError, normalizeMiddlewareTarget, type MiddlewareOptions } from '../../../../../shared/middleware';
 import { WORKER_MONITOR_TYPES } from '../../../../../shared/backend-capabilities';
 import { validUdpProbeOptions } from '../../../../../shared/udp-probe';
 import { HTTP_CHAIN_LIMITS, httpChainOptionsError, httpChainFieldsError, type HttpChainOptions } from '../../../../../shared/http-chain';
 import { isPushCredentials, type PushCredentials } from '../../../../../shared/push-monitor';
+import { registrationName } from '../../../../../shared/registration';
+import { isSshFingerprint, sshTarget } from '../../../../../shared/ssh';
 import { dnsExpectedError } from '../../../../../shared/dns-expected';
+import { DNS_ADVANCED_FIELDS, isHttpsDnsResolver } from '../../../../../shared/dns-options';
 import { Hono } from 'hono';
-import { parseOptions, type Env, type Monitor, type MonitorType, type ProbeSource } from '../../types';
+import { parseOptions, type DnsOptions, type Env, type Monitor, type MonitorType, type ProbeSource } from '../../types';
 import { findAgent } from '../agent/registry';
 import { isActiveProbeType, requiresAgentProbe, type ProbeAddonSelection, type ProbeCapabilitySelection } from '../../../../../shared/probe-capabilities';
 import { agentIsOnline, agentStaleAfterSec } from '../agent/liveness';
@@ -30,7 +33,7 @@ import { notificationChannelIds } from '../../../../../shared/notification-routi
 import { monitorIconResponse } from './icon';
 import { MONITOR_ALERT_FIELDS, monitorAlertOptionsError } from '../../../../../shared/monitor-alerts';
 import { validateMonitorAlertParent } from './alerts';
-import { multiProbeOptionsError, type MultiProbeOptions } from '../../../../../shared/monitor-consensus';
+import { multiProbeOptionsError, probeSourceOptionsError, type MultiProbeOptions } from '../../../../../shared/monitor-consensus';
 import { monitorProbeDetail, probeDetailLive } from './consensus';
 import { loadLiveFresh } from './store';
 
@@ -161,9 +164,9 @@ monitorRoutes.post('/api/monitors', async (c) => {
     httpMethod(body.method) ?? 'GET',
     expectedStatusSpec(body.expected_status) ?? '200-299',
     keywordSpec(body.keyword ?? null),
-    clampInteger(body.interval_sec ?? defaultIntervalSec, 60, 86400),
+    clampInteger(body.interval_sec ?? (body.type === 'rdap' ? 86400 : defaultIntervalSec), 60, 86400),
     clampInteger(body.timeout_ms ?? defaultTimeoutMs, 1000, 60000),
-    clampInteger(body.warn_days ?? 14, 1, 365),
+    clampInteger(body.warn_days ?? (body.type === 'rdap' ? 30 : 14), 1, 365),
     addonFlag(body.type!, body.check_ssl),
     addonFlag(body.type!, body.check_domain),
     addonFlag(body.type!, body.check_dns),
@@ -213,16 +216,26 @@ monitorRoutes.put('/api/monitors/:id', async (c) => {
   );
   if (!stored) return c.json({ error: 'not_found' }, 404);
 
-  if (isMiddlewareType(body.type ?? stored.type) && stored.type === (body.type ?? stored.type) && body.options_json !== undefined) {
-    const normalized = normalizeOptions(body.type ?? stored.type, body.options_json);
-    if (normalized.error) return c.json({ error: normalized.error }, 400);
-    const incoming = parseOptions<Record<string, unknown>>(normalized.json);
-    if (incoming && typeof incoming === 'object' && !Array.isArray(incoming) && !Object.hasOwn(incoming, 'password')) {
-      const saved = parseOptions<MiddlewareOptions>(stored.options_json).password;
-      if (saved !== undefined) body.options_json = JSON.stringify({ ...incoming, password: saved });
+  const probeConfigurationChanged = ['options_json', 'target', 'type'].some(key => Object.hasOwn(body, key));
+  if (isServiceType(stored.type)) {
+    const prior = parseOptions<MiddlewareOptions>(stored.options_json);
+    if (body.type && body.type !== stored.type) {
+      if (body.options_json === undefined) body.options_json = '{}';
+    } else if (prior.password) {
+      let next = prior;
+      if (body.options_json !== undefined) {
+        const normalized = normalizeOptions(stored.type, body.options_json);
+        if (normalized.error) return c.json({ error: normalized.error }, 400);
+        next = parseOptions<MiddlewareOptions>(normalized.json);
+      }
+      if (body.options_json === undefined || !Object.hasOwn(next, 'password')) {
+        if (!canReuseCredential(stored.type, stored.target, body.target ?? stored.target, prior, next)) {
+          return c.json({ error: 'middleware_credentials_invalid' }, 400);
+        }
+        if (body.options_json !== undefined) body.options_json = JSON.stringify({ ...next, password: prior.password });
+      }
     }
   }
-  const probeConfigurationChanged = ['options_json', 'target', 'type'].some(key => Object.hasOwn(body, key));
   const err = validateUpdate(stored, body);
   if (err) return c.json({ error: err }, 400);
   if (body.push_credentials !== undefined && body.push_credentials.id !== id) return c.json({ error: 'invalid_request' }, 400);
@@ -244,15 +257,15 @@ monitorRoutes.put('/api/monitors/:id', async (c) => {
   ).json ?? '{}';
   const parentError = await validateMonitorAlertParent(c.env, id, options);
   if (parentError) return c.json({ error: parentError }, 400);
-  let oldSource: { type?: string; agent_id?: string } | undefined;
-  oldSource = (JSON.parse(stored.options_json) as { check_source?: { type?: string; agent_id?: string } }).check_source;
-  let nextSource: { type?: string; agent_id?: string } | undefined;
-  nextSource = (JSON.parse(options) as { check_source?: { type?: string; agent_id?: string } }).check_source;
-  const preserveUnavailableSource = oldSource?.type === 'agent' && oldSource.agent_id === nextSource?.agent_id && type === stored.type;
+  const previous = parseOptions<SourceOptions>(stored.options_json);
+  const updated = parseOptions<SourceOptions>(options);
+  const oldSource = previous.check_source;
+  const nextSource = updated.check_source;
+  const preserveUnavailableSource = oldSource?.type === 'agent' && nextSource?.type === 'agent' && oldSource.agent_id === nextSource.agent_id && type === stored.type;
   const checks = { ssl: Boolean(body.check_ssl ?? stored.check_ssl), domain: Boolean(body.check_domain ?? stored.check_domain), dns: Boolean(body.check_dns ?? stored.check_dns) };
   const preserveChecks = Boolean(stored.check_ssl) === checks.ssl && Boolean(stored.check_domain) === checks.domain && Boolean(stored.check_dns) === checks.dns;
-  const oldMulti = parseOptions<MultiProbeOptions>(stored.options_json).check_sources;
-  const sameMulti = oldMulti !== undefined && JSON.stringify(oldMulti) === JSON.stringify(parseOptions<MultiProbeOptions>(options).check_sources) && type === stored.type;
+  const oldMulti = previous.check_sources;
+  const sameMulti = oldMulti !== undefined && JSON.stringify(oldMulti) === JSON.stringify(updated.check_sources) && type === stored.type;
   const sourceError = await validateProbeSource(c.env, type, options, checks, (preserveUnavailableSource || sameMulti) && preserveChecks && !probeConfigurationChanged);
   if (sourceError) return c.json({ error: sourceError }, 400);
 
@@ -356,7 +369,7 @@ monitorRoutes.post('/api/monitors/:id/check', async (c) => {
   const db = getDB(c.env);
   const monitor = await db.queryOne<Monitor>(monitorSQL[db.type].byId, [id]);
   if (!monitor) return c.json({ error: 'not_found' }, 404);
-  if (isMiddlewareType(monitor.type) && !hasAgentSource(monitor.options_json)) return c.json({ error: 'monitor_type_unsupported' }, 400);
+  if (isServiceType(monitor.type) && requiresAgentProbe(monitor.type, 'worker') && !hasAgentSource(monitor.options_json)) return c.json({ error: 'monitor_type_unsupported' }, 400);
 
   if (!monitor.active) {
     return c.json({
@@ -416,7 +429,7 @@ monitorRoutes.post('/api/monitors/check', async (c) => {
   if (err) return c.json({ error: err }, 400);
 
   const testOptions = normalizeOptions(body.type!, body.options_json).json ?? '{}';
-  const sourceOptions = parseOptions<MultiProbeOptions & ProbeCapabilitySelection>(testOptions);
+  const sourceOptions = parseOptions<SourceOptions>(testOptions);
   const parentError = await validateMonitorAlertParent(c.env, body.push_credentials?.id ?? '', testOptions);
   if (parentError) return c.json({ error: parentError }, 400);
   if (sourceOptions.check_sources) {
@@ -428,10 +441,12 @@ monitorRoutes.post('/api/monitors/check', async (c) => {
     const sourceError = await validateProbeSource(c.env, body.type!, testOptions);
     if (sourceError) return c.json({ error: sourceError }, 400);
   }
-  let checkSource: { type?: string; agent_id?: string } | undefined;
-  try { checkSource = (JSON.parse(testOptions) as { check_source?: { type?: string; agent_id?: string } }).check_source; } catch { return c.json({ error: 'options_json_invalid' }, 400); }
+  const checkSource = sourceOptions.check_source;
   if (checkSource?.type === 'agent') {
-    const supported = typeof checkSource.agent_id === 'string' && isActiveProbeType(body.type!) && await supportsProbeAgent(c.env, checkSource.agent_id, body.type!, { quic_version_negotiation: sourceOptions.quic_version_negotiation });
+    const supported = isActiveProbeType(body.type!) && await supportsProbeAgent(c.env, checkSource.agent_id, body.type!, {
+      ssl: Boolean(body.check_ssl), domain: Boolean(body.check_domain), dns: Boolean(body.check_dns),
+      quic_version_negotiation: sourceOptions.quic_version_negotiation,
+    });
     return c.json({ status: 2, latencyMs: 0, statusCode: 0, message: supported ? 'agent probe result not available yet' : 'agent source unavailable' });
   }
 
@@ -446,16 +461,16 @@ monitorRoutes.post('/api/monitors/check', async (c) => {
     keyword: body.keyword ?? null,
     interval_sec: 60,
     timeout_ms: clampInteger(body.timeout_ms ?? 10000, 1000, 60000),
-    warn_days: body.warn_days ?? 14,
+    warn_days: body.warn_days ?? (body.type === 'rdap' ? 30 : 14),
     check_ssl: addonFlag(body.type!, body.check_ssl),
     check_domain: addonFlag(body.type!, body.check_domain),
     check_dns: addonFlag(body.type!, body.check_dns),
 
-    options_json: normalizeOptions(body.type!, body.options_json).json ?? '{}',
+    options_json: testOptions,
 
     push_token: null,
 
-    agent_id: bindingId(body.type!, body.agent_id, normalizeOptions(body.type!, body.options_json).json ?? '{}'),
+    agent_id: bindingId(body.type!, body.agent_id, testOptions),
     is_public: 0,
 
     group_id: null,
@@ -606,6 +621,7 @@ async function readObjectBody<T>(c: { req: { json: () => Promise<unknown> } }): 
 
 function normalizeTarget(type: MonitorType, target: string): string {
   const t = target.trim();
+  if (type === 'rdap') return registrationName(t) ?? t;
   if (type === 'http') return /^https?:\/\//i.test(t) ? t : `https://${t}`;
   if (type === 'tcp') return t.replace(/^tcp:\/\//i, '');
   if (type === 'udp') return t.replace(/^udp:\/\//i, '');
@@ -617,7 +633,7 @@ function validateTarget(type: MonitorType, target: string): string | null {
   try {
     if (type === 'websocket') {
       const url = new URL(target);
-      if (!['ws:', 'wss:'].includes(url.protocol) || !isHostname(url.hostname.replace(/^\[|\]$/g, '')) || url.hash) return 'target_invalid';
+      if (url.username || url.password || !['ws:', 'wss:'].includes(url.protocol) || !isHostname(url.hostname.replace(/^\[|\]$/g, '')) || url.hash) return 'target_invalid';
     } else if (type === 'http') {
       const normalized = normalizeTarget('http', target);
       if (hasNonCanonicalHttpIPv4(normalized)) return 'hostname_invalid';
@@ -628,6 +644,10 @@ function validateTarget(type: MonitorType, target: string): string | null {
       if (type === 'udp' && /^[a-z][\w+.-]*:\/\//i.test(target) && !/^udp:\/\//i.test(target)) return 'target_invalid';
       const { host } = parseHostPort(normalizeTarget(type, target));
       if (!isHostname(host)) return 'hostname_invalid';
+    } else if (type === 'rdap') {
+      if (!registrationName(target)) return 'target_invalid';
+    } else if (type === 'ssh') {
+      if (!sshTarget(target)) return 'target_invalid';
     } else if (type === 'icmp' || type === 'dns') {
       if (!isHostname(normalizeTarget(type, target))) return 'hostname_invalid';
     } else if (type === 'push' || type === 'agent') {
@@ -648,36 +668,23 @@ function validateTarget(type: MonitorType, target: string): string | null {
 
 type OptionsResult = { json: string; error?: undefined } | { json?: undefined; error: string };
 
+type SourceOptions = MultiProbeOptions & Pick<ProbeCapabilitySelection, 'quic_version_negotiation'> & { check_source?: ProbeSource };
+
 // 来源变更时检查 Agent 能力；调用方决定未改变来源是否可保留。
 // Check Agent capabilities on source changes; callers decide when an unchanged source can be retained.
 async function validateProbeSource(env: Env, type: MonitorType, json: string, addons: ProbeAddonSelection = {}, allowUnavailableAgent = false): Promise<string | null> {
-  const multi = parseOptions<MultiProbeOptions & Pick<ProbeCapabilitySelection, 'quic_version_negotiation'>>(json);
-  const selection = { ...addons, quic_version_negotiation: multi.quic_version_negotiation };
-  if (multi.check_sources) {
-    if (allowUnavailableAgent) return null;
-    for (const node of multi.check_sources) {
-      if (node.type !== 'agent') continue;
-      if (!await agentProbeEnabled(env, node.agent_id)) return 'agent_probe_disabled';
-      if (!isActiveProbeType(type) || !await supportsProbeAgent(env, node.agent_id, type, selection)) return 'agent_probe_capability_required';
-      if (requiresAgentProbe(type, 'worker') && !await agentProbeSourceAvailable(env, node, type, Math.floor(Date.now() / 1000))) return 'agent_offline';
-    }
-    return null;
-  }
-  let source: unknown;
-  try { source = (JSON.parse(json) as Record<string, unknown>).check_source; } catch { return 'options_json_invalid'; }
-  if (source === undefined) return requiresAgentProbe(type, 'worker') ? 'agent_source_required' : null;
-  if (typeof source === 'object' && source !== null && !Array.isArray(source) &&
-      (source as Record<string, unknown>).type === 'worker' && Object.keys(source).length === 1) return requiresAgentProbe(type, 'worker') ? 'agent_source_required' : null;
-  if (!isActiveProbeType(type) || typeof source !== 'object' || source === null || Array.isArray(source)) return 'check_source_invalid';
-  const value = source as Record<string, unknown>;
-  if (value.type !== 'agent' || typeof value.agent_id !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.agent_id) ||
-      Object.keys(value).some((key) => key !== 'type' && key !== 'agent_id')) return 'check_source_invalid';
-
+  const { check_source, check_sources, quic_version_negotiation } = parseOptions<SourceOptions>(json);
+  const nodes = check_sources ?? (check_source ? [check_source] : []);
+  const agentRequired = requiresAgentProbe(type, 'worker');
+  if (agentRequired && !nodes.some(node => node.type === 'agent')) return 'agent_source_required';
   if (allowUnavailableAgent) return null;
-  if (!(await agentProbeEnabled(env, value.agent_id))) return 'agent_probe_disabled';
-  if (!await supportsProbeAgent(env, value.agent_id, type, selection)) return 'agent_probe_capability_required';
-  if (requiresAgentProbe(type, 'worker') && !await agentProbeSourceAvailable(env, { type: 'agent', agent_id: value.agent_id }, type, Math.floor(Date.now()/1000))) return 'agent_offline';
+  const selection = { ...addons, quic_version_negotiation };
+  for (const node of nodes) {
+    if (node.type !== 'agent') continue;
+    if (!await agentProbeEnabled(env, node.agent_id)) return 'agent_probe_disabled';
+    if (!isActiveProbeType(type) || !await supportsProbeAgent(env, node.agent_id, type, selection)) return 'agent_probe_capability_required';
+    if (agentRequired && !await agentProbeSourceAvailable(env, node, type, Math.floor(Date.now() / 1000))) return 'agent_offline';
+  }
   return null;
 }
 
@@ -701,23 +708,36 @@ function normalizeOptions(type: MonitorType, input: unknown, checkDns = false): 
   }
 
   const opts = parsed as Record<string, unknown>;
-  if (type !== 'udp' && Object.hasOwn(opts, 'quic_version_negotiation')) return { error: 'options_json_invalid' };
-  if (isMiddlewareType(type)) {
-    const error = middlewareOptionsError(type, opts);
-    if (error) return { error };
+  for (const key of ['sslWarnDays', 'domainWarnDays']) {
+    const days = opts[key];
+    if (days !== undefined && (!['http', 'tcp'].includes(type) || typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365)) return { error: 'options_json_invalid' };
   }
-  if (type === 'http_chain') {
+  if ((type !== 'quic' && Object.hasOwn(opts, 'alpn')) || ['httpVersion', 'tlsVersion', 'tlsFingerprint', 'proxyHealth'].some(key => Object.hasOwn(opts, key))) return { error: 'options_json_invalid' };
+  if (type !== 'udp' && Object.hasOwn(opts, 'quic_version_negotiation')) return { error: 'options_json_invalid' };
+  if (type !== 'ssh' && type !== 'sftp' && Object.hasOwn(opts, 'host_key_fingerprint')) return { error: 'options_json_invalid' };
+  if (isServiceType(type)) {
+    const error = middlewareOptionsError(type, opts, 'worker');
+    if (error) return { error };
+  } else if (type === 'http_chain') {
     if (new TextEncoder().encode(JSON.stringify(opts)).length > HTTP_CHAIN_LIMITS.optionsBytes) return { error: 'options_json_invalid' };
     const error = httpChainOptionsError(opts, 'worker');
     if (error) return { error };
+  } else {
+    const error = isActiveProbeType(type) ? probeSourceOptionsError(type, opts, 'worker') : multiProbeOptionsError(type, opts, 'worker');
+    if (error) return { error };
   }
-  const multiError = multiProbeOptionsError(type, opts, 'worker');
-  if (multiError) return { error: multiError };
   const alertError = monitorAlertOptionsError(opts);
   if (alertError) return { error: alertError };
   if (opts.notificationEnabled !== undefined && typeof opts.notificationEnabled !== 'boolean') return { error: 'options_json_invalid' };
   if (opts.notificationChannelIds !== undefined && notificationChannelIds(opts.notificationChannelIds) === null) return { error: 'options_json_invalid' };
   const probeKeys = Object.keys(opts).filter(key => key !== 'notificationChannelIds' && key !== 'notificationEnabled' && key !== 'check_sources' && key !== 'check_consensus' && !MONITOR_ALERT_FIELDS.includes(key));
+  if (type === 'ssh' && (probeKeys.some(key => key !== 'check_source' && key !== 'host_key_fingerprint') ||
+      (Object.hasOwn(opts, 'host_key_fingerprint') && !isSshFingerprint(opts.host_key_fingerprint)))) return { error: 'options_json_invalid' };
+  if (type === 'websocket') {
+    if (['send','expect'].some(key => opts[key] !== undefined && (typeof opts[key] !== 'string' || opts[key].length > 16384))) return { error: 'options_json_invalid' };
+    if (opts.headers !== undefined && (!opts.headers || typeof opts.headers !== 'object' || Array.isArray(opts.headers) ||
+        Object.entries(opts.headers).some(([key, value]) => typeof value !== 'string' || /[\r\n]/.test(value) || /^(host|connection|upgrade|sec-websocket-(key|version|extensions))$/i.test(key)))) return { error: 'options_json_invalid' };
+  }
   if (type === 'push' && probeKeys.length > 0) return { error: 'options_json_invalid' };
   if (type === 'udp') {
     if (probeKeys.some(key => !['check_source', 'send', 'expect', 'encoding', 'quic_version_negotiation'].includes(key))) return { error: 'udp_options_invalid' };
@@ -726,7 +746,7 @@ function normalizeOptions(type: MonitorType, input: unknown, checkDns = false): 
       Object.assign(opts, { send: opts.send ?? 'ping', expect: opts.expect ?? '', encoding: opts.encoding ?? 'text' });
     }
   }
-  if (type === 'icmp' && probeKeys.some(key => key !== 'check_source')) return { error: 'options_json_invalid' };
+  if ((type === 'icmp' || type === 'rdap') && probeKeys.some(key => key !== 'check_source')) return { error: 'options_json_invalid' };
 
   if (type === 'agent' && probeKeys.some((key) => key !== 'alerts')) return { error: 'agent_options_invalid' };
   if (type === 'agent' && opts.alerts !== undefined) {
@@ -751,13 +771,28 @@ function normalizeOptions(type: MonitorType, input: unknown, checkDns = false): 
       return { error: 'dns_options_invalid' };
     }
     const dns = opts.dns as Record<string, unknown>;
+    if (DNS_ADVANCED_FIELDS.some(key => Object.hasOwn(dns, key))) {
+      if (type !== 'dns' || opts.check_sources !== undefined || hasAgentSource(opts) || dns.transport !== 'doh' ||
+          typeof dns.resolver !== 'string' || !isHttpsDnsResolver(dns.resolver.trim()) ||
+          ['exact', 'compareResolver', 'expectedSet'].some(key => Object.hasOwn(dns, key)) ||
+          (Object.hasOwn(dns, 'requireAD') && typeof dns.requireAD !== 'boolean')) return { error: 'dns_options_invalid' };
+    }
+    if (dns.resolver !== undefined && !hasAgentSource(opts)) {
+      if (typeof dns.resolver !== 'string') return { error: 'dns_options_invalid' };
+      if (dns.resolver.trim()) {
+        try {
+          const url = new URL(dns.resolver.trim());
+          if (url.protocol !== 'https:' || url.username || url.password || url.hash) return { error: 'dns_options_invalid' };
+        } catch { return { error: 'dns_options_invalid' }; }
+      }
+    }
     const rt = dns.recordType;
     if (rt !== undefined) {
       if (typeof rt !== 'string' || !(DNS_RECORD_TYPES as readonly string[]).includes(rt)) {
         return { error: 'dns_record_type_required' };
       }
     }
-    if (checkDns) {
+    if (checkDns || type === 'dns') {
       const error = dnsExpectedError(typeof rt === 'string' ? rt : 'A', dns.expected);
       if (error) return { error };
     }
@@ -773,9 +808,9 @@ function hasAgentSource(input: unknown): boolean {
 }
 
 function validateMiddleware(b: MonitorBody, input: unknown): string | null {
-  if (!isMiddlewareType(b.type)) return null;
+  if (!isServiceType(b.type)) return null;
   try {
-    if (!hasAgentSource(input)) return 'monitor_type_unsupported';
+    if (requiresAgentProbe(b.type, 'worker') && !hasAgentSource(input)) return 'monitor_type_unsupported';
   } catch {
     return 'options_json_invalid';
   }
@@ -783,8 +818,11 @@ function validateMiddleware(b: MonitorBody, input: unknown): string | null {
   if (normalized.error) return normalized.error;
   const error = middlewareFieldsError(b as Record<string, unknown>);
   if (error) return error;
-  const target = normalizeMiddlewareTarget(b.type, b.target, parseOptions<MiddlewareOptions>(normalized.json));
+  const options = parseOptions<MiddlewareOptions>(normalized.json);
+  if ((b.type === 'sftp' || b.type === 'snmp') && !options.password) return 'middleware_credentials_invalid';
+  const target = normalizeMiddlewareTarget(b.type, b.target, options);
   if (!target) return 'middleware_target_invalid';
+  if (workerPortBlocked(b.type, target, options) && !hasAgentSource(input)) return 'middleware_source_unsupported';
   b.target = target;
   return null;
 }
@@ -796,6 +834,7 @@ function validate(b: MonitorBody): string | null {
   if (!b.type || !TYPES.includes(b.type)) return 'type_invalid';
   if (b.push_credentials !== undefined && (b.type !== 'push' || !isPushCredentials(b.push_credentials))) return 'invalid_request';
   if (b.interval_sec !== undefined && (!Number.isInteger(b.interval_sec) || b.interval_sec < 60 || b.interval_sec > 86400)) return 'interval_sec_invalid';
+  if (b.warn_days !== undefined && (!Number.isInteger(b.warn_days) || b.warn_days < 1 || b.warn_days > 365)) return 'options_json_invalid';
   if (b.timeout_ms !== undefined && (!Number.isInteger(b.timeout_ms) || b.timeout_ms < 1000 || b.timeout_ms > 60000)) return 'timeout_ms_invalid';
 
   if (b.type === 'http_chain') {
@@ -807,7 +846,7 @@ function validate(b: MonitorBody): string | null {
     return error;
   }
 
-  if (isMiddlewareType(b.type)) return validateMiddleware(b, b.options_json);
+  if (isServiceType(b.type)) return validateMiddleware(b, b.options_json);
 
   const transport = transportFieldError(b);
   if (transport) return transport;
@@ -819,6 +858,8 @@ function validate(b: MonitorBody): string | null {
 
   const opts = normalizeOptions(b.type, b.options_json, Boolean(addonFlag(b.type, b.check_dns)));
   if (opts.error) return opts.error;
+  if (workerPortBlocked(b.type, b.target ?? '') && !hasAgentSource(opts.json)) return 'middleware_source_unsupported';
+  if (b.type === 'dns' && b.target?.includes(':') && parseOptions<{ dns?: DnsOptions }>(opts.json).dns?.transport === 'doh') return 'hostname_invalid';
 
   return validateAddonHost(b, b.type, b.target ?? '');
 }
@@ -830,6 +871,7 @@ function validateUpdate(
 
   if (b.name !== undefined && nonEmptyString(b.name) === null) return 'name_required';
   if (b.interval_sec !== undefined && (!Number.isInteger(b.interval_sec) || b.interval_sec < 60 || b.interval_sec > 86400)) return 'interval_sec_invalid';
+  if (b.warn_days !== undefined && (!Number.isInteger(b.warn_days) || b.warn_days < 1 || b.warn_days > 365)) return 'options_json_invalid';
   if (b.timeout_ms !== undefined && (!Number.isInteger(b.timeout_ms) || b.timeout_ms < 1000 || b.timeout_ms > 60000)) return 'timeout_ms_invalid';
   if (b.type !== undefined && !TYPES.includes(b.type)) {
     return 'type_invalid';
@@ -845,7 +887,7 @@ function validateUpdate(
     return error;
   }
 
-  if (isMiddlewareType(b.type ?? stored.type)) {
+  if (isServiceType(b.type ?? stored.type)) {
     const merged = { ...stored, ...b } as MonitorBody;
     const error = validateMiddleware(merged, merged.options_json);
     if (!error) b.target = merged.target;
@@ -872,6 +914,8 @@ function validateUpdate(
     Boolean(addonFlag(type, b.check_dns ?? stored.check_dns)),
   );
   if (opts.error) return opts.error;
+  if (workerPortBlocked(type, target) && !hasAgentSource(opts.json)) return 'middleware_source_unsupported';
+  if (type === 'dns' && target.includes(':') && parseOptions<{ dns?: DnsOptions }>(opts.json).dns?.transport === 'doh') return 'hostname_invalid';
 
   return validateAddonHost(
     {

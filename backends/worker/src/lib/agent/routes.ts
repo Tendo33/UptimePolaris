@@ -149,12 +149,13 @@ agentRoutes.post('/api/admin/agents/:id/probe', async (c) => {
 
   const options = parseOptions<AgentMachineOptions>(row.options_json);
   options.probe_enabled = enabled;
-  await db.execute(
-    db.type === 'postgres'
-      ? 'UPDATE agents SET options_json = $1, updated_at = $2 WHERE id = $3'
+  const now = Math.floor(Date.now() / 1000), pg = db.type === 'postgres';
+  await db.commit([{
+    sql: pg ? 'UPDATE agents SET options_json = $1, updated_at = $2 WHERE id = $3'
       : 'UPDATE agents SET options_json = ?, updated_at = ? WHERE id = ?',
-    [JSON.stringify(options), Math.floor(Date.now() / 1000), id],
-  );
+    params: [JSON.stringify(options), now, id],
+  }, visibilityRevisionWrite(now, pg)]);
+  invalidateVisibilityRevisionCache(c.env);
   invalidateAgentTokenCache(c.env, { id });
   return c.json({ ok: true, probe_enabled: enabled });
 });

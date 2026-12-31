@@ -258,6 +258,26 @@ func TestDNSDoHAndAuthoritativeRDAP(t *testing.T) {
 		case "/rdap/dns.json":
 			bootstrapCalls.Add(1)
 			io.WriteString(w, `{"services":[[["com"],["https://rdap.fixture/"]]]}`)
+		case "/domain/gone.example.com":
+			w.WriteHeader(404)
+		case "/domain/busy.example.com":
+			w.WriteHeader(429)
+		case "/domain/unknown.example.com":
+			io.WriteString(w, "{}")
+		case "/domain/near.example.com", "/domain/expired.example.com", "/domain/hold.example.com", "/domain/ok.example.com":
+			name := strings.TrimPrefix(r.URL.Path, "/domain/")
+			days := 90
+			states := []string{"active"}
+			if name == "near.example.com" {
+				days = 20
+			}
+			if name == "expired.example.com" {
+				days = -1
+			}
+			if name == "hold.example.com" {
+				states = []string{"server hold"}
+			}
+			_ = json.NewEncoder(w).Encode(Object{"ldhName": name, "status": states, "events": []Object{{"eventAction": "expiration", "eventDate": time.Now().AddDate(0, 0, days).UTC().Format(time.RFC3339)}}})
 		case "/domain/example.com":
 			_ = json.NewEncoder(w).Encode(Object{"events": []Object{{"eventAction": "expiration", "eventDate": time.Now().Add(365 * 24 * time.Hour).UTC().Format(time.RFC3339)}}})
 		default:
@@ -281,7 +301,7 @@ func TestDNSDoHAndAuthoritativeRDAP(t *testing.T) {
 		rdapBootstrapAt, rdapBootstrap = oldAt, oldMap
 		rdapBootstrapMu.Unlock()
 	}()
-	result, e := probeDNS(ctx, "example.com", Object{"recordType": "A", "expected": "192.0.2.55", "resolver": "https://dns.fixture/dns-query"})
+	result, e := probeDNSWithTrust(ctx, "example.com", Object{"recordType": "A", "expected": "192.0.2.55", "resolver": fixture.URL + "/dns-query"}, fixture.Client().Transport.(*http.Transport).TLSClientConfig.Clone())
 	if e != nil || result.Status != 1 {
 		t.Fatal(result, e)
 	}
@@ -289,6 +309,19 @@ func TestDNSDoHAndAuthoritativeRDAP(t *testing.T) {
 		result, e = probeDomain(ctx, "sub.example.com", 14)
 		if e != nil || result.Status != 1 || result.DaysLeft == nil || *result.DaysLeft < 364 {
 			t.Fatal(result, e)
+		}
+	}
+	for _, tc := range []struct {
+		name         string
+		status, code int
+		days         bool
+	}{
+		{"ok", 1, 200, true}, {"near", 2, 200, true}, {"expired", 0, 200, true}, {"hold", 2, 200, true}, {"unknown", 2, 200, false}, {"gone", 0, 404, false}, {"busy", 2, 429, false},
+	} {
+		target := tc.name + ".example.com"
+		got := (&App{}).probe(ctx, Object{"type": "rdap", "target": target, "warn_days": 30, "timeout_ms": 2000})
+		if got.Status != tc.status || got.StatusCode != tc.code || (got.DaysLeft != nil) != tc.days || tc.days && !strings.Contains(got.Message, target) {
+			t.Errorf("%s: %+v", target, got)
 		}
 	}
 	if bootstrapCalls.Load() != 1 {

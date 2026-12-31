@@ -35,8 +35,8 @@ try {
   // cannot write, so the postmaster exits at once. Keep the socket in this temporary directory and
   // listen on loopback TCP only.
   execFileSync(pgCtl, ['-D', data, '-l', join(root, 'postgres.log'), '-o', `-h 127.0.0.1 -p ${port} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${root.replaceAll('\\', '/')}`, '-w', 'start'], { stdio: 'inherit', windowsHide: true, timeout: 20000 });
-  execFileSync('go', ['-C', join(workspace, 'backends/go'), 'test', './internal/polaris', './cmd/polaris', '-run', '^Test(PostgresMigrationAndRuntime|OfflineMigration|OfflineMigrationCLI|SetupDatabasePostgres|MonitorConsensusPostgres|HTTPChainPostgres|StatusOperationsPostgres|MiddlewarePostgres|AgentProbeCapabilitiesPostgres)$', '-count=1', '-v'], {
-    cwd: workspace, stdio: 'inherit', windowsHide: true, timeout: 180000,
+  execFileSync('go', ['-C', join(workspace, 'backends/go'), 'test', './internal/polaris', './cmd/polaris', '-run', '^Test(PostgresMigrationAndRuntime|OfflineMigration|OfflineMigrationCLI|SetupDatabasePostgres|MonitorConsensusPostgres|HTTPChainPostgres|StatusOperationsPostgres|MiddlewarePostgres|AgentProbeCapabilitiesPostgres|HostMonitorPostgres)$', '-count=1', '-timeout=14m', '-v'], {
+    cwd: workspace, stdio: 'inherit', windowsHide: true, timeout: 900000,
     env: { ...process.env, POLARIS_TEST_POSTGRES_URL: `postgres://postgres@127.0.0.1:${port}/postgres?sslmode=disable` },
   });
 } finally {

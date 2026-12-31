@@ -350,6 +350,8 @@ const normalizedUdp = normalizeMultiProbeForType(switchedToMulti, 'udp');
 eq('normalizeMultiProbeForType drops local server node for udp', JSON.parse(normalizedUdp).check_sources, [{ type: 'agent', agent_id: AGENT_A }]);
 const normalizedDns = normalizeMultiProbeForType(switchedToMulti, 'dns');
 eq('normalizeMultiProbeForType keeps multi-probe options for standalone dns', parseMultiProbeOptions(normalizedDns).mode, 'multi');
+const workerTls = normalizeMultiProbeForType(switchedToMulti.replace('"server"', '"worker"'), 'tls', 'worker');
+eq('Worker cannot run TLS as a local consensus node', JSON.parse(workerTls).check_sources, [{ type: 'agent', agent_id: AGENT_A }]);
 const normalizedPush = normalizeMultiProbeForType(switchedToMulti, 'push');
 eq('normalizeMultiProbeForType strips multi-probe options for passive types', parseMultiProbeOptions(normalizedPush).mode, 'single');
 eq('stripMultiProbeOptions removes multi-probe fields', JSON.parse(stripMultiProbeOptions(switchedToMulti)), { headers: { 'X-Probe': '1' } });

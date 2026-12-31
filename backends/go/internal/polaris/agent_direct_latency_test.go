@@ -370,11 +370,46 @@ func TestDirectLatencyAPI(t *testing.T) {
 		}
 		call("POST", "/api/admin/agents/"+id+"/"+action, Object{key: true}, 200)
 	}
-	call("PUT", "/api/admin/agent-latency-targets/"+str(tcp, "id"), Object{"host": "changed.example"}, 200)
+	presentation := call("GET", "/api/admin/presentation", nil, 200)
+	presentationConfig := object(presentation["config"])
+	presentationConfig["agentEnabled"] = true
+	call("PUT", "/api/admin/presentation", Object{"config": presentationConfig, "revision": presentation["revision"]}, 200)
+	editPath := "/api/admin/agent-latency-targets/" + str(tcp, "id")
+	findTarget := func(targets any) Object {
+		t.Helper()
+		for _, raw := range array(targets) {
+			row := object(raw)
+			if str(row, "target_id") == str(tcp, "id") {
+				return row
+			}
+		}
+		t.Fatal("public TCP target missing", targets)
+		return nil
+	}
+	readSummary := func() Object {
+		return findTarget(object(call("GET", "/api/public/agents/"+id, nil, 200)["agent"])["latency_summaries"])
+	}
+	readRange := func() Object {
+		return findTarget(call("GET", "/api/public/agents/"+id+"/latency?range=24h", nil, 200)["targets"])
+	}
+	oldFailure := clone(sample)
+	oldFailure["observed_at"], oldFailure["success"], oldFailure["latency_ms"], oldFailure["error"] = now-66, false, nil, "old port"
+	if integer(call("POST", path, Object{"samples": []any{oldFailure}}, 200), "accepted") != 1 {
+		t.Fatal("old endpoint failure was not saved")
+	}
+	if before := readRange(); len(array(before["points"])) != 67 || integer(before, "baseline_sample_count") != 66 {
+		t.Fatal("old endpoint history missing", before)
+	}
+	_ = readSummary() // Cache the old endpoint before making the change.
+	call("PUT", editPath, Object{"port": 22}, 200)
+	if empty := readSummary(); len(array(empty["points"])) != 0 || empty["latest_ms"] != nil || integer(empty, "baseline_sample_count") != 0 {
+		t.Fatal("old series leaked into the new endpoint", empty)
+	}
 	if str(call("POST", path, Object{"samples": []any{sample}}, 409), "error") != "latency_target_stale" {
 		t.Fatal("old target version accepted")
 	}
 	next := clone(sample)
+	next["latency_ms"] = 3
 	for _, raw := range array(call("GET", configPath, nil, 200)["latency_targets"]) {
 		target := object(raw)
 		if target["id"] == tcp["id"] {
@@ -384,7 +419,28 @@ func TestDirectLatencyAPI(t *testing.T) {
 	if next["target_version"] == sample["target_version"] || integer(call("POST", path, Object{"samples": []any{next}}, 200), "accepted") != 1 {
 		t.Fatal("new target version in same second not accepted")
 	}
-	call("PUT", "/api/admin/agent-latency-targets/"+str(tcp, "id"), Object{"enabled": false}, 200)
+	current := readSummary()
+	if len(array(current["points"])) != 1 || number(current["latest_ms"]) != 3 || number(current["loss_percent"]) != 0 || integer(current, "baseline_sample_count") != 1 || current["baseline_ms"] != nil || current["jitter_ms"] != nil {
+		t.Fatal("new direct sample was not isolated", current)
+	}
+	if ranged := readRange(); len(array(ranged["points"])) != 1 || number(ranged["avg_ms"]) != 3 {
+		t.Fatal("range mixed endpoint history", ranged)
+	}
+	renamed := call("PUT", editPath, Object{"name": "Renamed", "agent_ids": []string{id}, "sort_order": 2}, 200)
+	if strings.Contains(encode(renamed), "endpoint_epoch") || strings.Contains(encode(call("GET", "/api/admin/agent-latency-targets", nil, 200)), "endpoint_epoch") {
+		t.Fatal("internal endpoint epoch leaked into the management API")
+	}
+	if afterRename := readSummary(); !reflect.DeepEqual(afterRename["points"], current["points"]) {
+		t.Fatal("metadata edit reset history", afterRename)
+	}
+	call("PUT", editPath, Object{"port": 443}, 200)
+	if len(array(readSummary()["points"])) != 0 || len(array(readRange()["points"])) != 0 {
+		t.Fatal("returning to the old port revived an earlier series")
+	}
+	if err := s.app.store.db.QueryRow("SELECT COUNT(*) FROM agent_latency_samples WHERE target_id=?", tcp["id"]).Scan(&count); err != nil || count != 68 {
+		t.Fatal("old series must remain in storage", count, err)
+	}
+	call("PUT", editPath, Object{"enabled": false}, 200)
 	rejectTarget(str(tcp, "id"))
 	currentJobs, err := s.app.store.list(ctx, "probe_job")
 	if err != nil || len(currentJobs) != len(jobs) {

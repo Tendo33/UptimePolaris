@@ -17,6 +17,7 @@ export function MiddlewareOptionsSection({
   isEdit,
   hasPassword,
   disabled,
+  credentialHint,
   errorMessage,
   onChange,
 }: {
@@ -25,6 +26,7 @@ export function MiddlewareOptionsSection({
   isEdit: boolean;
   hasPassword: boolean;
   disabled: boolean;
+  credentialHint?: string;
   errorMessage: string | null;
   onChange: (next: MiddlewareDraft) => void;
 }) {
@@ -40,16 +42,9 @@ export function MiddlewareOptionsSection({
 
   return (
     <div className="polaris-well flex flex-col gap-4 p-3.5 sm:col-span-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-[13.5px] font-semibold text-[var(--polaris-ink)]">
-            {t('form.middleware.title')}
-          </h3>
-          <p className="mt-0.5 text-[12px] text-[var(--polaris-ink-3)]">
-            {t('form.middleware.localOnlyHint')}
-          </p>
-        </div>
-      </div>
+      <h3 className="text-[13.5px] font-semibold text-[var(--polaris-ink)]">
+        {t('form.middleware.title')}
+      </h3>
 
       {/* Transport encryption / 传输加密 */}
       <div className="flex flex-col gap-3">
@@ -213,6 +208,7 @@ export function MiddlewareOptionsSection({
               <div className="min-w-0 flex-1">
                 <Input
                   id={passwordInputId}
+                  description={credentialHint}
                   type={showPassword ? 'text' : 'password'}
                   size="sm"
                   variant="bordered"

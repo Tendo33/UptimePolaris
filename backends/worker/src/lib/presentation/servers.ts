@@ -1,5 +1,5 @@
 import { hostViews } from '../agent/host-monitor';
-import { latencySummaries } from '../agent/latency';
+import { latencySummaries, publicLatencyFields } from '../agent/latency';
 import { LATENCY_RANGES } from '../../../../../shared/host-monitor';
 import { queryAgentHistory } from '../agent/history';
 import { Hono } from 'hono';
@@ -36,7 +36,7 @@ export async function publicServersForPage(env: Env, page: PageView = DEFAULT_PA
   return rows.map(row => {
     const has = (metric: string) => page.metrics.includes(metric);
     const result: PublicServer = {
-      ...hosts.get(String(row.id)), latency_summaries: summaries.get(String(row.id)) ?? [],
+      ...hosts.get(String(row.id)), ...publicLatencyFields(row, summaries.get(String(row.id)) ?? []),
       id:String(row.id),name:String(row.name),online:agentIsOnline(number(row.reported_at),now,agentStaleAfterSec(number(row.report_interval_secs))),reportedAt:number(row.reported_at),
       group:row.group_id && row.group_name ? {id:String(row.group_id),name:String(row.group_name)} : null,
       tags:links.filter(tag => tag.agent_id === row.id).map(({id,name,color}) => ({id,name,color})),
@@ -62,9 +62,12 @@ serverRoutes.get('/api/public/agents/:id/latency', async c => {
   const range = c.req.query('range') ?? '24h';
   if (!Object.hasOwn(LATENCY_RANGES, range)) return c.json({ error: 'invalid_latency_range' }, 400);
   const id = c.req.param('id'), now = Math.floor(Date.now()/1000);
-  if (!(await publicServers(c.env,c.req.raw)).some(row => row.id === id)) return c.json({ error: 'not_found' }, 404);
+  const agent = (await publicServers(c.env,c.req.raw)).find(row => row.id === id);
+  if (!agent) return c.json({ error: 'not_found' }, 404);
   const targets = await latencySummaries(c.env, [id], true, now - LATENCY_RANGES[range as keyof typeof LATENCY_RANGES], now);
-  return c.json({ agent_id: id, range, targets: targets.get(id) ?? [], now });
+  return c.json({ agent_id: id, range, targets: targets.get(id) ?? [], now,
+    ...(agent.latency_probes_paused ? { latency_probes_paused: true } : {}),
+  });
 });
 serverRoutes.get('/api/public/agents/:id', async c => {
   const agent = (await publicServers(c.env,c.req.raw)).find(row => row.id === c.req.param('id'));

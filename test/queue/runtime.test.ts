@@ -17,7 +17,7 @@ import { TickLeaseLost } from '../../backends/worker/src/lib/jobs/tick-commit';
 import { withWriterLease } from '../../backends/worker/src/lib/jobs/writer-lease';
 import { runTick } from '../../backends/worker/src/lib/jobs/tick';
 import { invalidateConfig, loadLiveFresh } from '../../backends/worker/src/lib/monitor/store';
-import { ExternalRequestBudget } from '../../backends/worker/src/lib/http/request-budget';
+import { ExternalDeadlineExceeded, ExternalRequestBudget } from '../../backends/worker/src/lib/http/request-budget';
 import { D1Adapter } from '../../backends/worker/src/lib/db/d1';
 import { BOOTSTRAP_FILES } from '../../backends/worker/src/lib/db/schema-bootstrap';
 import type { CheckQueueMessage } from '../../shared/check-queue';
@@ -155,7 +155,7 @@ export async function queueScenario(env: Env, db: DBAdapter) {
     await db.execute(sql('UPDATE monitors SET options_json=? WHERE id=?'), [JSON.stringify({ check_sources: [{ type: 'worker' }, { type: 'agent', agent_id: 'unavailable' }], check_consensus: 'any_down' }), 'multi-source']);
     const multiMonitor = (await db.query<import('../../backends/worker/src/types').Monitor>("SELECT * FROM monitors WHERE id='multi-source'"))[0];
     assert.equal(queueEligible(multiMonitor), false);
-    for (const type of ['http', 'http_chain', 'tcp'] as const) {
+    for (const type of ['http', 'http_chain', 'tcp', 'ssh'] as const) {
       assert.equal(queueEligible({ ...multiMonitor, type, options_json: '{}' }), true);
       assert.equal(queueEligible({ ...multiMonitor, type, active: 0, options_json: '{}' }), false);
       assert.equal(queueEligible({ ...multiMonitor, type, options_json: '{"check_source":{"type":"agent","agent_id":"a"}}' }), false);
@@ -409,7 +409,7 @@ export async function queueEdgeScenario(env: Env, db: DBAdapter) {
     assert.throws(() => limited.ensureTime(6000));
     assert.equal(limited.remaining, 50);
     globalThis.fetch = async () => { clock += 4; return Response.json({ services: [[['test'], ['https://rdap.example/']]] }); };
-    await assert.rejects(() => checkDomain({ domain: 'fixture.test', timeoutMs: 3000, warnDays: 14, budget: limited }));
+    await assert.rejects(() => checkDomain({ domain: 'fixture.test', timeoutMs: 3000, warnDays: 14, budget: limited }), ExternalDeadlineExceeded);
     assert.equal(limited.remaining, 49);
     let points = 0;
     env.UPTIME = { writeDataPoint() { points++; } } as AnalyticsEngineDataset;

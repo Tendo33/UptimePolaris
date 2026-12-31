@@ -39,7 +39,7 @@ Cloudflare Workers와 Go 백엔드를 모두 지원하며, 공개 상태 페이�
 
 ## 기능
 
-- **가동 점검과 하트비트**: HTTP, TCP, Push 하트비트를 지원하며 SSL 인증서, 도메인 만료, DNS 점검을 덧붙일 수 있습니다. Go 백엔드는 UDP, ICMP, DNS, TLS, WebSocket을 기본으로 점검하고, 내부 서비스는 에이전트를 통해 확인할 수 있습니다.
+- **가동 점검과 하트비트** — HTTP / TCP / SSH / RDAP / DNS / WebSocket / Push
 - **구독으로 감시 확장**: 다른 사이트가 공개한 웹사이트와 모델 상태를 구독해 내 페이지에 모아 보여 줍니다. [공식 구독 저장소](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions)에 Uptime Kuma, Polaris, Statuspage, JSON 템플릿이 있으며, 서드파티 저장소나 직접 만든 JSON 서술 파일도 쓸 수 있습니다.
 - **호스트 에이전트**: Rust로 작성된 가벼운 에이전트 [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent)(Linux / macOS / Windows / Docker 지원)가 CPU, 메모리, 디스크, 부하, 네트워크를 수집합니다. 자원 임계값 경고와 머신 비교도 지원합니다.
 - **AI 모델 모니터링**: OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini 프로토콜을 지원하며 중계 게이트웨이와 로컬 모델도 사용할 수 있습니다. 모델 일괄 가져오기, 사용자 지정 요청 매개변수, 전용 공개 페이지를 제공합니다.
@@ -54,7 +54,7 @@ Cloudflare Workers와 Go 백엔드를 모두 지원하며, 공개 상태 페이�
 | --- | --- | --- |
 | 실행 환경 | Cloudflare Workers | 자체 서버 / Docker |
 | 데이터베이스 | D1 또는 PostgreSQL | SQLite 또는 PostgreSQL |
-| 직접 점검 프로토콜 | HTTP, TCP(UDP와 ICMP는 에이전트 경유) | HTTP, TCP, UDP, ICMP, DNS, TLS, WebSocket |
+| 직접 점검 프로토콜 | HTTP, HTTP 체인, TCP, SSH, RDAP, DNS (DoH), WebSocket, Redis, SMTP, IMAP, MQTT, SOCKS5, HTTP Proxy, FTP, FTPS, SFTP, POP3, AMQP, LDAP, Memcached, MongoDB | Worker + UDP, ICMP, TLS, PostgreSQL, MySQL, gRPC, [QUIC, NTP, STUN, SNMP](docs/backends.md) |
 | 최단 점검 간격 | 60초 | 5초 |
 | 대규모 분할 실행 | 선택 사항인 Cloudflare Queue | 프로세스 내 스케줄러 |
 | 테마 저장소 | R2(선택) | 로컬 데이터 디렉터리 |

@@ -1,5 +1,8 @@
 import { probeSourceOptionsError, type CheckNode, type MultiProbeOptions } from './monitor-consensus';
 import { MONITOR_ALERT_FIELDS, monitorAlertOptionsError, type MonitorAlertOptions } from './monitor-alerts';
+import { isServerProbe, type ServerProbeType } from './probe-capabilities';
+import serverProbes from './server-probes.json';
+import { isSshFingerprint } from './ssh';
 import { isMonitorHostname } from './monitor-hostname';
 import { notificationChannelIds } from './notification-routing';
 
@@ -31,6 +34,7 @@ export interface MiddlewareOptions extends MonitorAlertOptions, MultiProbeOption
   service?: string;
   clientId?: string;
   maxLatencyMs?: number;
+  host_key_fingerprint?: string;
   check_source?: CheckNode;
   notificationEnabled?: boolean;
   notificationChannelIds?: string[];
@@ -40,7 +44,31 @@ export function isMiddlewareType(type: unknown): type is MiddlewareType {
   return typeof type === 'string' && (MIDDLEWARE_TYPES as readonly string[]).includes(type);
 }
 
-export function middlewarePort(type: MiddlewareType, options: MiddlewareOptions): number {
+export type ServiceType = MiddlewareType | ServerProbeType;
+export function isServiceType(type: unknown): type is ServiceType {
+  return isMiddlewareType(type) || typeof type === 'string' && isServerProbe(type);
+}
+
+// Removing or reordering nodes does not disclose a saved credential to anyone new.
+export function canReuseCredential(type: ServiceType, savedTarget: string, target: unknown, previous: MiddlewareOptions, next: MiddlewareOptions): boolean {
+  if (normalizeMiddlewareTarget(type, target, next) !== savedTarget || previous.username !== next.username ||
+      previous.host_key_fingerprint !== next.host_key_fingerprint || previous.serverName !== next.serverName ||
+      (previous.tls && !next.tls)) return false;
+  const nodes = (o: MiddlewareOptions) => o.check_sources ?? (o.check_source ? [o.check_source] : []);
+  const trusted = new Set(nodes(previous).map(node => node.type === 'agent' ? node.agent_id : null));
+  return nodes(next).every(node => node.type !== 'agent' || trusted.has(node.agent_id));
+}
+
+export function workerPortBlocked(type: string, target: string, options?: MiddlewareOptions): boolean {
+  if (isServiceType(type)) return normalizeMiddlewareTarget(type, target.trim() || 'example.com', options)?.endsWith(':25') ?? false;
+  return (type === 'tcp' || type === 'ssh') && /:0*25$/.test(target.trim());
+}
+
+export function middlewarePort(type: ServiceType, options: MiddlewareOptions): number {
+  if (isServerProbe(type)) {
+    const spec = serverProbes.find(row => row.type === type)!;
+    return options.tls && spec.tlsPort ? spec.tlsPort : spec.port;
+  }
   return options.tls ? MIDDLEWARE_TLS_PORTS[type] : type === 'smtp' && options.starttls ? 587 : MIDDLEWARE_PORTS[type];
 }
 
@@ -49,7 +77,7 @@ function hostValid(host: string): boolean {
   return host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !/^(?:\d+|0x[\da-f]+)$/i.test(host.replace(/\.$/, '').split('.').at(-1)!);
 }
 
-export function normalizeMiddlewareTarget(type: MiddlewareType, input: unknown, options: MiddlewareOptions = {}): string | null {
+export function normalizeMiddlewareTarget(type: ServiceType, input: unknown, options: MiddlewareOptions = {}): string | null {
   if (typeof input !== 'string') return null;
   const target = input.trim();
   if (!target || target.length > 1024 || /[^\x21-\x7e]|[/\\@?#%]/.test(target)) return null;
@@ -70,11 +98,13 @@ const record = (value: unknown): value is Record<string, unknown> => value !== n
 const textValid = (value: unknown, limit: number, empty = true): value is string => typeof value === 'string' &&
   (empty || value.length > 0) && new TextEncoder().encode(value).length <= limit && !/[\x00-\x1f\x7f-\x9f]/.test(value) && !/[\ud800-\udfff]/u.test(value);
 
-export function middlewareOptionsError(type: MiddlewareType, options: unknown): string | null {
+export function middlewareOptionsError(type: ServiceType, options: unknown, local: 'worker' | 'server' = 'server'): string | null {
   if (!record(options) || new TextEncoder().encode(JSON.stringify(options).replace(/[<>&\u2028\u2029]/g, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)).length > 64000) return 'middleware_options_invalid';
-  const sourceError = probeSourceOptionsError(type, options, 'server');
+  const sourceError = probeSourceOptionsError(type, options, local);
   if (sourceError) return sourceError === 'check_source_invalid' ? 'middleware_source_unsupported' : sourceError;
-  const allowed: readonly string[] = ['tls', 'serverName', 'maxLatencyMs', 'check_source', 'check_sources', 'check_consensus', 'notificationEnabled', 'notificationChannelIds', ...MONITOR_ALERT_FIELDS, ...MIDDLEWARE_FIELDS[type]];
+  const fields = isServerProbe(type) ? serverProbes.find(row => row.type === type)!.fields
+    : ['tls', 'serverName', ...MIDDLEWARE_FIELDS[type]];
+  const allowed = [...fields, 'maxLatencyMs', 'check_source', 'check_sources', 'check_consensus', 'notificationEnabled', 'notificationChannelIds', ...MONITOR_ALERT_FIELDS];
   if (Object.keys(options).some(key => !allowed.includes(key))) return 'middleware_options_invalid';
   if (Object.hasOwn(options, 'tls') && typeof options.tls !== 'boolean') return 'middleware_tls_invalid';
   if (Object.hasOwn(options, 'starttls') && typeof options.starttls !== 'boolean') return 'middleware_starttls_invalid';
@@ -84,6 +114,11 @@ export function middlewareOptionsError(type: MiddlewareType, options: unknown): 
   for (const [key, limit, empty] of [['username', 256, true], ['password', 4096, true], ['user', 256, false], ['database', 256, false], ['service', 1024, true], ['clientId', 128, false]] as const) {
     if (Object.hasOwn(options, key) && !textValid(options[key], limit, empty)) return `middleware_${key === 'clientId' ? 'client_id' : key}_invalid`;
   }
+  if (isServerProbe(type) && options.serverName && type !== 'ftps' && type !== 'quic' && !options.tls) return 'middleware_server_name_invalid';
+  if (type === 'ntp' && options.maxOffsetMs !== undefined && !(typeof options.maxOffsetMs === 'number' && options.maxOffsetMs > 0 && options.maxOffsetMs <= 86400000)) return 'options_json_invalid';
+  if (type === 'quic' && options.alpn !== undefined && (typeof options.alpn !== 'string' || !/^[!-~]{1,255}$/.test(options.alpn))) return 'options_json_invalid';
+  if (type === 'sftp' && (typeof options.username !== 'string' || !options.username.trim() || !isSshFingerprint(options.host_key_fingerprint))) return 'middleware_credentials_invalid';
+  if (type === 'snmp' && options.password !== undefined && !textValid(options.password, 255, false)) return 'middleware_credentials_invalid';
   if (type === 'mqtt' && options.password && !options.username) return 'middleware_credentials_invalid';
   const alertError = monitorAlertOptionsError(options);
   if (alertError) return alertError;
@@ -99,7 +134,7 @@ export function middlewareFieldsError(fields: Record<string, unknown>): string |
 }
 
 export function middlewareMonitorView<T extends { type: string; options_json: string }>(monitor: T): T & { hasPassword?: boolean } {
-  if (!isMiddlewareType(monitor.type)) return monitor;
+  if (!isServiceType(monitor.type)) return monitor;
   try {
     const options = JSON.parse(monitor.options_json) as Record<string, unknown>;
     const hasPassword = typeof options.password === 'string' && options.password.length > 0;

@@ -530,7 +530,11 @@
     "layoutBlockAiSpecializedChecks": "专项探测能力",
     "layoutBlockAiCheckHistory": "历史探测记录",
     "layoutPreviewMaintenanceSlot": "有计划维护窗口时将在此处展示维护通告。",
-    "latencyJitter": "抖动"
+    "latencyJitter": "抖动",
+    "latencyLossWindow": "最近 {count} 次探测的丢包率",
+    "latencyStatusWindow": "最近 {count} 次探测的状态",
+    "latencyNoProbes": "暂无探测样本",
+    "latencyProbesPaused": "延迟探测已暂停"
   },
   "ai": {
     "title": "AI 模型",

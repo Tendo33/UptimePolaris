@@ -10,7 +10,7 @@ import {
   lossTone,
   parsePublicAgentLatencyResponse,
   type LatencyRange,
-  type PublicAgentLatencySeries,
+  type PublicAgentLatencyResponse,
 } from '@/types/agent-telemetry';
 import clsx from 'clsx';
 import { Activity } from 'lucide-react';
@@ -41,7 +41,7 @@ export function OutboundLatencyCard({
   const [range, setRange] = useState<LatencyRange>('24h');
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
 
-  const { data, error, isLoading, mutate } = useSWR<PublicAgentLatencySeries[]>(
+  const { data, error, isLoading, mutate } = useSWR<PublicAgentLatencyResponse>(
     agentId ? publicApiUrl(`/api/public/agents/${encodeURIComponent(agentId)}/latency?range=${range}`) : null,
     async (url: string) => {
       const raw = await requestJson<unknown>(url);
@@ -50,7 +50,7 @@ export function OutboundLatencyCard({
     { revalidateOnFocus: false, refreshInterval: 60_000, shouldRetryOnError: false },
   );
 
-  const targets = data ?? [];
+  const targets = data?.targets ?? [];
 
   const toggleTarget = (id: string) => {
     setHiddenIds((prev) => {
@@ -112,6 +112,10 @@ export function OutboundLatencyCard({
         </div>
       </div>
 
+      {data?.latency_probes_paused ? (
+        <p role="status" className="mb-3 text-tiny text-[var(--polaris-ink-2)]">{t('latencyProbesPaused')}</p>
+      ) : null}
+
       {error ? (
         <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/25 bg-danger/5 px-3.5 py-2.5 text-[12.5px] text-danger">
           <span>{apiErrorMessage(error)}</span>
@@ -138,6 +142,7 @@ export function OutboundLatencyCard({
               const toneCtx = { expected_ms: target.expected_ms, baseline_ms: target.baseline_ms };
               const msTone = latencyTone(target.avg_ms, toneCtx);
               const jTone = jitterTone(target.jitter_ms, toneCtx);
+              const hasSamples = target.points.length > 0;
               const lTone = lossTone(target.loss_percent);
               return (
                 <button
@@ -188,10 +193,10 @@ export function OutboundLatencyCard({
                       <span
                         className={clsx(
                           'polaris-num font-semibold',
-                          lTone === 'down' ? 'text-danger-600' : lTone === 'warn' ? 'text-warning-700' : 'text-emerald-600 dark:text-emerald-400',
+                          !hasSamples ? 'text-[var(--polaris-ink-4)]' : lTone === 'down' ? 'text-danger-600' : lTone === 'warn' ? 'text-warning-700' : 'text-emerald-600 dark:text-emerald-400',
                         )}
                       >
-                        {`${target.loss_percent.toFixed(1)}%`}
+                        {hasSamples ? `${target.loss_percent.toFixed(1)}%` : '—'}
                       </span>
                     </div>
                     <div>

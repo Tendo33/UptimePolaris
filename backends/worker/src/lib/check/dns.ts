@@ -1,6 +1,7 @@
 import { DEFAULT_DOH_RESOLVER, DOWN, UP, type DnsOptions } from '../../types';
-import { budgetedFetch, type ExternalRequestBudget } from '../http/request-budget';
+import { budgetedFetch, ExternalBudgetExceeded, type ExternalRequestBudget } from '../http/request-budget';
 import { errMsg } from '../util';
+import { queryDoh } from './doh';
 import type { CheckResult } from './types';
 
 /** Retain resolver RCODE names in failure messages. / 在失败消息中保留解析器的 RCODE 名称。 */
@@ -27,6 +28,7 @@ interface DohResponse {
 }
 
 /** Match domain-name records without case folding TXT data (RFC 4343). / 匹配域名记录时不折叠 TXT 数据的大小写（RFC 4343）。 */
+const RECORD_CODES = { A: 1, NS: 2, CNAME: 5, MX: 15, TXT: 16, AAAA: 28 };
 const CASE_INSENSITIVE = new Set(['MX', 'CNAME', 'NS']);
 
 export interface DnsCheckResult extends CheckResult {
@@ -36,7 +38,7 @@ export interface DnsCheckResult extends CheckResult {
   records: string[];
 }
 
-/** Query a resolver's application/dns-json API; callers map failed DNS checks to add-on WARN. / 查询解析器的 application/dns-json API；调用方将 DNS 检查失败映射为附加检查 WARN。 */
+/** Callers map DNS failures to WARN when used as an add-on. / 作为附加检查时，调用方将 DNS 失败映射为 WARN。 */
 export async function checkDns(
   hostname: string,
   opts: DnsOptions,
@@ -52,7 +54,25 @@ export async function checkDns(
     ...reading, hostname, recordType, records, ...(rcode ? { rcode } : {}),
   });
 
+  const finish = (values: string[], statusCode: number, error = '') => {
+    records = [...new Set(values)].slice(0, 10).map(value => value.slice(0, 2048));
+    const expected = opts.expected ?? '';
+    if (!error && expected) {
+      const fold = CASE_INSENSITIVE.has(recordType);
+      const needle = fold ? expected.toLowerCase() : expected;
+      if (!values.some(value => (fold ? value.toLowerCase() : value).includes(needle))) {
+        error = `expected "${expected}" not in ${recordType}: "${values.slice(0, 3).join(', ').slice(0, 200)}"`;
+      }
+    }
+    return result({ status: error ? DOWN : UP, latencyMs: Date.now() - start, statusCode, message: error });
+  };
+
   try {
+    if (opts.transport === 'doh') {
+      const answer = await queryDoh(hostname, recordType, resolver, opts.requireAD === true, AbortSignal.timeout(timeoutMs), budget);
+      rcode = answer.rcode;
+      return finish(answer.records, answer.statusCode, answer.error);
+    }
     const url =
       `${resolver}${resolver.includes('?') ? '&' : '?'}` +
       `name=${encodeURIComponent(hostname)}&type=${encodeURIComponent(recordType)}`;
@@ -88,7 +108,7 @@ export async function checkDns(
     }
 
     const answers = Array.isArray(dns.Answer)
-      ? dns.Answer.filter((answer) => answer && typeof answer.data === 'string' && answer.data.length > 0)
+      ? dns.Answer.filter((answer) => answer && (answer.type === undefined || answer.type === RECORD_CODES[recordType]) && typeof answer.data === 'string' && answer.data.length > 0)
       : [];
     const status = dns.Status;
 
@@ -102,56 +122,20 @@ export async function checkDns(
     }
 
     rcode = RCODES[status] ?? `RCODE ${status}`;
-    records = [...new Set(answers.map((answer) => answer.data!))]
-      .slice(0, 10).map((value) => value.slice(0, 2048));
+    const values = answers.map(answer => answer.data!);
 
     if (status !== 0) {
-      return result({
-        status: DOWN,
-        latencyMs,
-        statusCode: res.status,
-
-        message: `DNS ${recordType} ${hostname}: ${rcode}`,
-      });
+      return finish(values, res.status, `DNS ${recordType} ${hostname}: ${rcode}`);
     }
 
     /** NOERROR alone does not prove the requested record exists. / 单凭 NOERROR 不能证明请求的记录存在。 */
     if (answers.length === 0) {
-      return result({
-        status: DOWN,
-        latencyMs,
-        statusCode: res.status,
-        message: `NOERROR but no ${recordType} record for ${hostname}`,
-      });
+      return finish(values, res.status, `NOERROR but no ${recordType} record for ${hostname}`);
     }
 
-    const expected = opts.expected ?? '';
-    if (expected) {
-      const fold = CASE_INSENSITIVE.has(recordType);
-      const needle = fold ? expected.toLowerCase() : expected;
-      const hit = answers.some((a) => {
-        const data = a.data ?? '';
-        return (fold ? data.toLowerCase() : data).includes(needle);
-      });
-
-      if (!hit) {
-        const seen = answers
-          .map((a) => a.data ?? '')
-          .filter(Boolean)
-          .slice(0, 3)
-          .join(', ');
-        return result({
-          status: DOWN,
-          latencyMs,
-          statusCode: res.status,
-
-          message: `expected "${expected}" not in ${recordType}: "${seen.slice(0, 200)}"`,
-        });
-      }
-    }
-
-    return result({ status: UP, latencyMs, statusCode: res.status, message: '' });
+    return finish(values, res.status);
   } catch (e) {
+    if (e instanceof ExternalBudgetExceeded) throw e;
     return result({ status: DOWN, latencyMs: Date.now() - start, statusCode: 0, message: errMsg(e) });
   }
 }

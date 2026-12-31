@@ -278,6 +278,9 @@ func (a *App) overview(w http.ResponseWriter, r *http.Request) error {
 		if live != nil {
 			row["st"] = live["st"]
 			row["msg"] = live["msg"]
+			if live["daysLeft"] != nil {
+				row["daysLeft"] = live["daysLeft"]
+			}
 			row["v"] = live["v"]
 			row["checked_at"] = live["ts"]
 			for _, kind := range []string{"ssl", "domain", "dns"} {

@@ -1,3 +1,4 @@
+import { registrationChange } from '../../../../../shared/registration';
 import { checkHostAlerts } from '../agent/host-monitor';
 import { scheduleLatencyJobs } from '../agent/latency';
 import { isActiveProbeType, type ActiveProbeType } from '../../../../../shared/probe-capabilities';
@@ -123,6 +124,7 @@ function shouldSkipSteadyStateLiveWrite(
       (live.successes ?? 0) === (entry.successes ?? 0) &&
       (live.stable_st ?? live.st) === (entry.stable_st ?? entry.st) &&
       live.source_available === entry.source_available &&
+      Boolean(live.registration ?? live.rdapBaseline) === Boolean(entry.registration ?? entry.rdapBaseline) &&
       Boolean(live.alert_pending) === Boolean(entry.alert_pending) &&
       live.last_alert_at === entry.last_alert_at &&
       JSON.stringify(live.resource_alerts) === JSON.stringify(entry.resource_alerts) &&
@@ -502,7 +504,7 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
    * fan-out and keeps a slow provider from delaying `live_state`.
    * 通知与事件同一分支产生；循环后统一发送，慢渠道不阻塞 live_state。
    */
-  const notifyEvents: NotifyEvent[] = [];
+  const notifyEvents: MonitorNotifyEvent[] = [];
   const eventWrites: { sql: string; params: unknown[] }[] = [];
   const consumedProbeRuns: string[] = [];
   for (const alert of agentAlerts) notifyEvents.push(agentAlertEvent(alert));
@@ -626,7 +628,7 @@ export async function runClaimedTick(env: Env, now: number, tickOwner: string, e
       addons,
     });
 
-    const transition = transitionWrites(env, m, live[m.id], entry, addons, nowSec, maxRetries);
+    const transition = transitionWrites(env, m, live[m.id], next[m.id], addons, nowSec, maxRetries);
     eventWrites.push(...transition.rows);
     notifyEvents.push(...transition.notify);
   }
@@ -868,6 +870,10 @@ async function runMonitorCheckSnapshot(env: Env, monitor: Monitor): Promise<Moni
   };
 }
 
+// A registration change may share one delivery with an availability transition.
+// Keep the ordinary transition for maintenance and parent suppression.
+type MonitorNotifyEvent = NotifyEvent & { availabilityFallback?: NotifyEvent };
+
 function transitionWrites(
   env: Env,
   monitor: Monitor,
@@ -876,29 +882,35 @@ function transitionWrites(
   addons: { ssl?: AddonReading; domain?: AddonReading; dns?: DnsAddonReading },
   nowSec: number,
   maxRetries: number,
-): { rows: { sql: string; params: unknown[] }[]; notify: NotifyEvent[] } {
-  if (prev ? prev.st === next.st : next.st !== DOWN && next.st !== WARN) return { rows: [], notify: [] };
-  const message = transitionMessage(next.msg, addons, next.st, prev?.st ?? UP, monitorAlertPolicy(monitor, maxRetries));
+): { rows: { sql: string; params: unknown[] }[]; notify: MonitorNotifyEvent[] } {
+  let change = '';
+  if (monitor.type === 'rdap' && next.registration && next.st !== PENDING && prev?.rdapTarget === monitor.target) {
+    change = registrationChange(prev.registration ?? prev.rdapBaseline, next.registration);
+  }
+  if (!change && (prev ? prev.st === next.st : next.st !== DOWN && next.st !== WARN)) return { rows: [], notify: [] };
+  const detail = transitionMessage(next.msg, addons, next.st, prev?.st ?? UP, monitorAlertPolicy(monitor, maxRetries));
+  const message = change ? (change + (prev?.st === next.st ? '' : ' · ' + detail)).slice(0, 512) : detail;
   const db = getDB(env);
-  const transition = notificationTransition(prev, next);
+  const availability = notificationTransition(prev, next);
+  const transition = availability ?? (change && next.st !== PENDING ? { status: next.st, prevStatus: next.st } : null);
+  const event: NotifyEvent | null = transition && {
+    monitorName: monitor.name,
+    monitorTarget: monitor.target,
+    monitorType: monitor.type,
+    monitorId: monitor.id,
+    ...transition,
+    message: detail,
+    statusCode: next.code,
+    latencyMs: next.v,
+    at: nowSec,
+    groupId: monitor.group_id,
+    notificationChannelIds: monitorNotificationIds(monitor.options_json), notificationEnabled: monitorNotificationEnabled(monitor.options_json),
+  };
   return {
     rows: [{ sql: eventsSQL[db.type].insert, params: [monitor.id, next.st, message, nowSec] }],
-    notify: transition
-      ? [{
-          monitorName: monitor.name,
-          monitorTarget: monitor.target,
-          monitorType: monitor.type,
-          monitorId: monitor.id,
-          status: transition.status,
-          prevStatus: transition.prevStatus,
-          message,
-          statusCode: next.code,
-          latencyMs: next.v,
-          at: nowSec,
-          groupId: monitor.group_id,
-          notificationChannelIds: monitorNotificationIds(monitor.options_json), notificationEnabled: monitorNotificationEnabled(monitor.options_json),
-        }]
-      : [],
+    notify: !event ? [] : change
+      ? [{ ...event, eventKey: 'rdap-change', message, availabilityFallback: availability ? event : undefined }]
+      : [event],
   };
 }
 
@@ -910,18 +922,31 @@ export function applyMaintenanceToAlerts(
   monitors: Monitor[],
   previous: LiveState,
   next: LiveState,
-  events: NotifyEvent[],
+  events: MonitorNotifyEvent[],
   suppressed: boolean,
   now: number,
   dependencies: Monitor[] = monitors,
 ): NotifyEvent[] {
-  const notifications = events.filter((event) => !(previous[event.monitorId!]?.alert_pending && previous[event.monitorId!]?.last_alert_at === undefined && event.status === UP));
-  const notified = new Set(notifications.map((event) => event.monitorId));
   const byId = new Map([...dependencies, ...monitors].map(m => [m.id, m]));
   const blocked = new Set(monitors.filter(m => monitorParentSuppressesAlerts(m, byId, previous, next)).map(m => m.id));
+  const notifications = events.flatMap(({ availabilityFallback, ...event }) => {
+    const id = event.monitorId!;
+    if (event.eventKey === 'rdap-change') {
+      if (!blocked.has(id) && !suppressed) return [event];
+      if (!availabilityFallback) return [];
+      event = availabilityFallback;
+    }
+    return previous[id]?.alert_pending && previous[id]?.last_alert_at === undefined && event.status === UP ? [] : [event];
+  });
+  const notified = new Set(notifications.map(event => event.monitorId));
   for (const monitor of monitors) {
     const entry = next[monitor.id];
     if (!entry) continue;
+    if (monitor.type === 'rdap') {
+      entry.rdapTarget = monitor.target;
+      const prev = previous[monitor.id];
+      if (!entry.registration && prev?.rdapTarget === monitor.target) entry.rdapBaseline = prev.registration ?? prev.rdapBaseline;
+    }
     if (previous[monitor.id]?.last_alert_at !== undefined) entry.last_alert_at = previous[monitor.id].last_alert_at;
     const pending = previous[monitor.id]?.alert_pending === true;
     if (entry.st === UP) {
@@ -989,6 +1014,7 @@ export function buildReading(
     code: primary.statusCode,
     msg: primary.message.slice(0, 512),
     ...(primary.steps !== undefined ? { steps: primary.steps } : {}),
+    ...(primary.registration && st !== PENDING ? { registration: primary.registration } : {}),
     ...(primary.daysLeft !== undefined ? { daysLeft: primary.daysLeft } : {}),
     ...(primary.records !== undefined ? { records: primary.records } : {}),
     ...(addons.ssl ? { ssl: addons.ssl } : {}),

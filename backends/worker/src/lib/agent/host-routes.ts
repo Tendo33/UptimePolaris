@@ -9,6 +9,12 @@ import { hostSQL } from './host-monitor';
 import { invalidateLatencyTargetsCache, latencyTarget, loadLatencyTargets } from './latency';
 import { invalidateAgentTokenCache } from './registry';
 
+// The endpoint epoch is storage-only, not part of the editable target.
+// 端点代次仅用于存储，不属于可编辑的目标配置。
+function targetConfig({ endpoint_epoch: _epoch, ...target }: ReturnType<typeof latencyTarget>) {
+  return target;
+}
+
 export const hostRoutes = new Hono<{ Bindings: Env }>();
 hostRoutes.use('/api/admin/*', async (c, next) => {
   c.header('cache-control', 'private, no-store');
@@ -40,14 +46,15 @@ hostRoutes.on(['PUT', 'PATCH'], '/api/admin/agents/:id', async c => {
   invalidateAgentTokenCache(c.env, { id });
   return c.json({ ok: true, agent: (await loadFleet(c.env, now)).find(row => row.id === id) });
 });
-hostRoutes.get('/api/admin/agent-latency-targets', async c => c.json({ targets: await loadLatencyTargets(c.env) }));
+hostRoutes.get('/api/admin/agent-latency-targets', async c => c.json({ targets: (await loadLatencyTargets(c.env)).map(targetConfig) }));
 hostRoutes.on(['POST', 'PUT'], ['/api/admin/agent-latency-targets', '/api/admin/agent-latency-targets/:id'], async c => {
   const db = getDB(c.env), id = c.req.param('id');
   if (c.req.method === 'PUT' && !id || c.req.method === 'POST' && id) return c.json({ error: 'not_found' }, 404);
   const previous = id ? await db.queryOne<Record<string, unknown>>(hostSQL(db, 'SELECT * FROM agent_latency_targets WHERE id=?'), [id]) : null;
   if (id && !previous) return c.json({ error: 'latency_target_not_found' }, 404);
+  const priorConfig = previous ? targetConfig(latencyTarget(previous)) : undefined;
   let parsed;
-  try { parsed = validateLatencyTarget(await c.req.json().catch(() => null), previous ? latencyTarget(previous) : undefined); }
+  try { parsed = validateLatencyTarget(await c.req.json().catch(() => null), priorConfig); }
   catch (error) { if (error instanceof HostValidationError) return c.json({ error: error.code }, 400); throw error; }
   for (const agentId of parsed.agent_ids) {
     if (!await db.queryOne(hostSQL(db, 'SELECT id FROM agents WHERE id=?'), [agentId])) return c.json({ error: 'agent_not_found' }, 404);
@@ -56,7 +63,11 @@ hostRoutes.on(['POST', 'PUT'], ['/api/admin/agent-latency-targets', '/api/admin/
   const target = { ...parsed, id: id ?? crypto.randomUUID(), created_at: previous ? String(previous.created_at) : now, updated_at: now };
   const fields = ['name','protocol','host','port','interval_seconds','timeout_ms','expected_ms','agent_ids','is_public','enabled','sort_order','created_at','updated_at'] as const;
   const params = fields.map(key => key === 'agent_ids' ? JSON.stringify(target[key]) : typeof target[key] === 'boolean' ? Number(target[key]) : target[key]);
-  const write = id ? { sql: hostSQL(db, `UPDATE agent_latency_targets SET ${fields.map(key => `${key}=?`).join(',')} WHERE id=?`), params: [...params, id] }
+  // Compare against the row at write time, not the earlier validation snapshot.
+  const write = id ? { sql: hostSQL(db, `UPDATE agent_latency_targets SET
+      endpoint_epoch=CASE WHEN protocol<>? OR host<>? OR COALESCE(port,0)<>? THEN ? ELSE endpoint_epoch END,
+      ${fields.map(key => `${key}=?`).join(',')} WHERE id=?`),
+    params: [target.protocol, target.host, target.port ?? 0, crypto.randomUUID(), ...params, id] }
     : { sql: hostSQL(db, `INSERT INTO agent_latency_targets(${fields.join(',')},id) VALUES (${[...fields,'id'].map(() => '?').join(',')})`), params: [...params, target.id] };
   await db.commit([write, ...(id ? [{ sql: hostSQL(db, "UPDATE agent_probe_jobs SET state='expired' WHERE latency_target_id=? AND state IN ('pending','leased')"), params: [id] }] : []), visibilityRevisionWrite(Math.floor(Date.now() / 1000), db.type === 'postgres')]);
   invalidateVisibilityRevisionCache(c.env);

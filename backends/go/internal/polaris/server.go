@@ -31,6 +31,7 @@ type Config struct {
 	Concurrency         int
 	TrustProxy          bool
 	TrustedProxies      string
+	ProxyHealthURL      string
 	AICredentialKeyFile string
 	UpdaterURL          string
 	UpdaterToken        string
@@ -94,6 +95,9 @@ func newApp(ctx context.Context, c Config, offlineMigration bool) (*App, error) 
 	trustedProxies, err := parseTrustedProxies(c.TrustedProxies)
 	if err != nil {
 		return nil, err
+	}
+	if c.ProxyHealthURL != "" && !validProxyHealthURL(c.ProxyHealthURL) {
+		return nil, fmt.Errorf("proxy-health-url requires an HTTPS domain and path without credentials, port, query or fragment")
 	}
 	if c.DataDir == "" {
 		return nil, fmt.Errorf("data-dir is required")
@@ -390,11 +394,12 @@ func (a *App) routes() {
 	a.subscriptionRoutes()
 	a.statusOperationsRoutes()
 	a.route("GET /api/capabilities", true, func(w http.ResponseWriter, r *http.Request) error {
-		native := append([]string{"http", "tcp", "udp", "dns", "tls", "websocket", "http_chain"}, middlewareTypes...)
+		native := append([]string{"http", "tcp", "ssh", "rdap", "udp", "dns", "tls", "websocket", "http_chain"}, middlewareTypes...)
+		native = append(native, serverProbeTypes...)
 		if a.icmpAvailable {
 			native = append(native[:3], append([]string{"icmp"}, native[3:]...)...)
 		}
-		respond(w, 200, Object{"runtime": "go", "checkQueue": Object{"supported": false}, "subscriptions": subscriptionCapabilities(), "apiVersion": 1, "probeSource": "server", "monitoring": Object{"types": monitorTypes, "nativeTypes": native, "minimumIntervalSec": 5, "minimumTimeoutMs": 100, "maximumTimeoutMs": 120000, "sslMode": "tls-handshake"}, "themes": Object{"storage": "filesystem", "installationAvailable": true}})
+		respond(w, 200, Object{"runtime": "go", "checkQueue": Object{"supported": false}, "subscriptions": subscriptionCapabilities(), "apiVersion": 1, "probeSource": "server", "monitoring": Object{"types": monitorTypes, "nativeTypes": native, "proxyHealth": a.config.ProxyHealthURL != "", "minimumIntervalSec": 5, "minimumTimeoutMs": 100, "maximumTimeoutMs": 120000, "sslMode": "tls-handshake"}, "themes": Object{"storage": "filesystem", "installationAvailable": true}})
 		return nil
 	})
 	a.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { respond(w, 404, Object{"error": "not_found"}) })

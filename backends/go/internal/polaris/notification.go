@@ -863,6 +863,9 @@ func (a *App) queueNotifications(t *transaction, m, live Object) (bool, error) {
 		}
 		id := uuid()
 		event := Object{"monitorId": m["id"], "monitorName": m["name"], "monitorTarget": m["target"], "monitorType": m["type"], "status": live["st"], "prevStatus": live["prev_st"], "message": live["msg"], "statusCode": live["code"], "latencyMs": live["v"], "at": live["ts"]}
+		if live["eventKey"] != nil {
+			event["eventKey"] = live["eventKey"]
+		}
 		if ai {
 			event["aiModelId"], event["aiRevision"], event["aiChannelRevision"] = m["_aiModelId"], m["revision"], m["_aiChannelRevision"]
 			id = "ai:" + str(m, "_aiModelId") + ":" + str(live, "runId") + ":" + str(channel, "id")

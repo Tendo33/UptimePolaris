@@ -25,10 +25,14 @@ func TestAgentCurrentCapabilities(t *testing.T) {
 	if !validFrame(frame) {
 		t.Fatal("current Agent capability announcement rejected")
 	}
-	for len(capabilities) < 33 {
+	for len(capabilities) < 64 {
 		capabilities = append(capabilities, "future_capability")
 	}
 	object(frame["params"])["capabilities"] = capabilities
+	if !validFrame(frame) {
+		t.Fatal("64 capability entries should be accepted")
+	}
+	object(frame["params"])["capabilities"] = append(capabilities, "overflow")
 	if validFrame(frame) {
 		t.Fatal("capability limit was removed")
 	}

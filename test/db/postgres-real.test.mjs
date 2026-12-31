@@ -70,10 +70,37 @@ try {
 
   await testDataMigration(url);
 
+  const addMonitor = (id, type) => db.execute(
+    'INSERT INTO monitors(id,name,type,target,created_at,updated_at) VALUES ($1,$1,$2,$3,1,1)', [id, type, 'ssh.example.com:22'],
+  );
+  const addJob = (id, monitorId, type) => db.execute(
+    'INSERT INTO agent_probe_jobs(run_id,monitor_id,agent_id,target,probe_type,method,options_json,expected_status,timeout_ms,interval_sec,scheduled_at,source_version,state,lease_token,lease_until) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1000,60,1,$9,$10,$11,120)',
+    [id, monitorId, 'migration-agent', 'ssh.example.com:22', type, 'GET', '{}', '200-299', 'fixture-v1', 'leased', 'migration-lease'],
+  );
+  const sshMigration = '0054_ssh_monitors.postgres.sql';
   for (const migration of readdirSync('database/schema/postgres').filter((file) => file.endsWith('.postgres.sql')).sort()) {
-    await db.execute(readFileSync(`database/schema/postgres/${migration}`, 'utf8'));
+    if (migration === sshMigration) {
+      await addMonitor('before-ssh', 'tcp');
+      await addJob('before-ssh-job', 'before-ssh', 'tcp');
+      await assert.rejects(addMonitor('after-ssh', 'ssh'), { code: '23514', constraint_name: 'monitors_type_check' });
+      await assert.rejects(addJob('after-ssh-job', 'before-ssh', 'ssh'), { code: '23514', constraint_name: 'agent_probe_jobs_probe_type_check' });
+    }
+    const sql = readFileSync(`database/schema/postgres/${migration}`, 'utf8');
+    await db.execute(sql);
+    // Prove these migrations can be retried at their original version, without reinstating old constraints on the latest schema.
+    if (['0041_middleware.postgres.sql', '0043_agent_probe_capabilities.postgres.sql'].includes(migration)) await db.execute(sql);
     await db.execute('INSERT INTO schema_migrations (name, applied_at) VALUES ($1, $2)', [migration, Math.floor(Date.now() / 1000)]);
   }
+  assert.equal((await db.queryOne("SELECT type FROM monitors WHERE id='before-ssh'")).type, 'tcp');
+  const oldLease = await db.queryOne("SELECT probe_type, state, lease_token, lease_until FROM agent_probe_jobs WHERE run_id='before-ssh-job'");
+  assert.deepEqual({ ...oldLease }, { probe_type: 'tcp', state: 'leased', lease_token: 'migration-lease', lease_until: '120' });
+  await addMonitor('after-ssh', 'ssh');
+  await addJob('after-ssh-job', 'after-ssh', 'ssh');
+  await assert.rejects(addMonitor('unknown-protocol', 'unknown'), { code: '23514', constraint_name: 'monitors_type_check' });
+  await assert.rejects(addJob('unknown-protocol-job', 'after-ssh', 'unknown'), { code: '23514', constraint_name: 'agent_probe_jobs_probe_type_check' });
+  await db.execute("DELETE FROM agent_probe_jobs WHERE run_id IN ('before-ssh-job', 'after-ssh-job')");
+  await db.execute("DELETE FROM monitors WHERE id IN ('before-ssh', 'after-ssh')");
+  console.log('PASS PostgreSQL SSH migration: preserves TCP and leased jobs, permits SSH, rejects unknown types');
   const schemaProbe = await probeSchema({ DATABASE_TYPE: 'postgres', DATABASE_URL: url }, db);
   assert.equal(schemaProbe.ok, true, `full schema probe: ${schemaProbe.missing.join(', ')}`);
   await testPostgresProbeCapabilities(db, url);

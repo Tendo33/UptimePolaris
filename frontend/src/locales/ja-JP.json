@@ -530,7 +530,11 @@
     "layoutBlockAiSpecializedChecks": "専用チェック機能",
     "layoutBlockAiCheckHistory": "チェック履歴",
     "layoutPreviewMaintenanceSlot": "予定メンテナンスがある場合、ここに通知が表示されます。",
-    "latencyJitter": "ジッター"
+    "latencyJitter": "ジッター",
+    "latencyLossWindow": "直近 {count} 回のプローブの損失率",
+    "latencyStatusWindow": "直近 {count} 回のプローブの状態",
+    "latencyNoProbes": "プローブ結果はまだありません",
+    "latencyProbesPaused": "遅延計測を一時停止中"
   },
   "ai": {
     "title": "AI モデル",

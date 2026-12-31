@@ -138,7 +138,7 @@ export function MonitorsPage() {
     if (create) {
       setEditing(null);
       // `?new=agent` preselects the type before the drawer's first paint. / `?new=agent` 在抽屉首次绘制前预选类型。
-      setNewType(MONITOR_TYPES.includes(create as MonitorType) ? (create as MonitorType) : null);
+      setNewType(((MONITOR_TYPES as readonly string[]).includes(create)) ? (create as MonitorType) : null);
       setFormOpen(true);
     }
     const next = new URLSearchParams(params);

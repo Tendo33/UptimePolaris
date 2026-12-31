@@ -1,6 +1,7 @@
+import { registeredDomain, registrationSnapshot } from '../../../../../shared/registration';
 import { UP, WARN } from '../../types';
 import { budgetedFetch, ExternalBudgetExceeded, type ExternalRequestBudget } from '../http/request-budget';
-import { daysUntil, errMsg, hostOf } from '../util';
+import { errMsg, hostOf, parseProbeTimestamp } from '../util';
 import type { CheckResult } from './types';
 
 /** RDAP discovery from IANA's bootstrap file, cached per isolate. / 从 IANA bootstrap 文件发现 RDAP，按 isolate 缓存。 */
@@ -24,14 +25,15 @@ interface BootstrapService {
 let bootstrapCache: { at: number; map: Map<string, string> } | null = null;
 const BOOTSTRAP_TTL_MS = 24 * 60 * 60 * 1000;
 
-async function loadBootstrap(timeoutMs: number, budget?: ExternalRequestBudget): Promise<Map<string, string>> {
+async function loadBootstrap(signal: AbortSignal, { budget, timeoutMs }: DomainCheckOptions): Promise<Map<string, string>> {
   const now = Date.now();
   if (bootstrapCache && now - bootstrapCache.at < BOOTSTRAP_TTL_MS) {
     return bootstrapCache.map;
   }
 
+  budget?.ensureTime(timeoutMs);
   const res = await budgetedFetch(IANA_BOOTSTRAP, {
-    signal: AbortSignal.timeout(timeoutMs),
+    signal,
     headers: { accept: 'application/json' },
   }, budget);
   if (!res.ok) {
@@ -47,7 +49,7 @@ async function loadBootstrap(timeoutMs: number, budget?: ExternalRequestBudget):
     // Prefer an https endpoint; the first entry is not guaranteed to be one.
     // 优先选择 HTTPS 端点；第一个条目不一定是 HTTPS。
     const urls = svc[1] ?? [];
-    const base = urls.find((u) => u.startsWith('https://')) ?? urls[0];
+    const base = urls.find((u) => u.startsWith('https://'));
     if (!base) continue;
     for (const tld of tlds) map.set(tld.toLowerCase(), base.endsWith('/') ? base : `${base}/`);
   }
@@ -57,16 +59,16 @@ async function loadBootstrap(timeoutMs: number, budget?: ExternalRequestBudget):
 }
 
 /** Resolve the RDAP base URL for a domain's TLD. / 解析域名顶级域对应的 RDAP 基地址。 */
-async function rdapBaseFor(domain: string, timeoutMs: number, budget?: ExternalRequestBudget): Promise<string> {
-  const tld = domain.split('.').pop()?.toLowerCase() ?? '';
+async function rdapBaseFor(options: DomainCheckOptions, signal: AbortSignal): Promise<string> {
+  const tld = options.domain.split('.').pop()?.toLowerCase() ?? '';
 
   try {
-    const map = await loadBootstrap(timeoutMs, budget);
+    const map = await loadBootstrap(signal, options);
     const found = map.get(tld);
     if (found) return found;
   } catch (error) {
-    if (error instanceof ExternalBudgetExceeded) throw error;
-    if (budget?.remaining === 0) throw new ExternalBudgetExceeded();
+    if (signal.aborted || error instanceof ExternalBudgetExceeded) throw error;
+    if (options.budget?.remaining === 0) throw new ExternalBudgetExceeded();
     // Bootstrap unreachable; fall through to the static table.
     // 无法获取引导文件时回退到静态表。
   }
@@ -77,21 +79,8 @@ async function rdapBaseFor(domain: string, timeoutMs: number, budget?: ExternalR
   throw new Error(`no RDAP server known for .${tld}`);
 }
 
-/** SLDs where the registrable name is three labels, e.g. example.co.uk. / 可注册名称为三个标签的二级域，例如 example.co.uk。 */
-const TWO_PART_TLDS = new Set([
-  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'co.jp', 'or.jp', 'ne.jp',
-  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'com.tw', 'com.hk', 'com.au',
-  'com.br', 'co.kr', 'com.sg', 'co.in', 'com.mx', 'co.nz', 'com.tr',
-]);
-
-/** Reduce a hostname to the domain you can actually look up in RDAP. / 将主机名缩减为可通过 RDAP 查询的域名。 */
 export function registrableDomain(input: string): string {
-  const host = hostOf(input).replace(/\.$/, '');
-  const parts = host.split('.');
-  if (parts.length <= 2) return host;
-  const last2 = parts.slice(-2).join('.');
-  if (TWO_PART_TLDS.has(last2) && parts.length >= 3) return parts.slice(-3).join('.');
-  return last2;
+  return registeredDomain(hostOf(input));
 }
 
 export interface RdapEvent {
@@ -100,10 +89,10 @@ export interface RdapEvent {
 }
 
 export interface DomainCheckOptions {
-  /** Registrable domain to look up, already reduced by `registrableDomain`. / 要查询的可注册域名，已由 `registrableDomain` 缩减。 */
+  /** Only add-ons reduce the hostname; standalone RDAP queries the supplied name. / 仅附加检查提取注册域，独立 RDAP 按指定名称查询。 */
   domain: string;
   timeoutMs: number;
-  /** Days-remaining threshold below which the reading is WARN. / 剩余天数低于此阈值时结果为 WARN。 */
+  /** Warn at or below this many days remaining. / 剩余天数不超过此阈值时预警。 */
   warnDays: number;
   budget?: ExternalRequestBudget;
 }
@@ -113,10 +102,13 @@ export async function checkDomain(o: DomainCheckOptions): Promise<CheckResult> {
   const start = Date.now();
   const domain = o.domain;
   try {
-    const base = await rdapBaseFor(domain, o.timeoutMs, o.budget);
+    const signal = AbortSignal.timeout(o.timeoutMs);
+    const base = await rdapBaseFor(o, signal);
+    // Both requests share one timeout, but each must fit the remaining Queue window.
+    // 两次请求共用一次超时，但发起每次请求前都要检查队列剩余时间。
     o.budget?.ensureTime(o.timeoutMs);
     const res = await budgetedFetch(base + 'domain/' + encodeURIComponent(domain), {
-      signal: AbortSignal.timeout(o.timeoutMs),
+      signal,
       headers: { accept: 'application/rdap+json, application/json' },
     }, o.budget);
 
@@ -129,28 +121,35 @@ export async function checkDomain(o: DomainCheckOptions): Promise<CheckResult> {
       return { status: WARN, latencyMs: Date.now() - start, statusCode: res.status, message: `RDAP HTTP ${res.status}` };
     }
 
-    const data = (await res.json()) as { events?: RdapEvent[]; ldhName?: string; status?: string[] };
+    const data = (await res.json()) as { events?: RdapEvent[]; ldhName?: string; status?: string[];
+      entities?: { roles?: string[]; vcardArray?: [string, unknown[][]] }[] };
+    if (data.ldhName && data.ldhName.toLowerCase().replace(/\.$/, '') !== domain.toLowerCase()) {
+      return { status: WARN, latencyMs: Date.now() - start, statusCode: 200, message: 'RDAP domain mismatch' };
+    }
+    const registrar = data.entities?.find(e => e.roles?.includes('registrar'))?.vcardArray?.[1]?.find(row => row[0] === 'fn')?.[3];
+    const states = Array.isArray(data.status) ? data.status.filter(x => typeof x === 'string').sort() : [];
+    const detail = [typeof registrar === 'string' ? registrar : '', states.join(', ')].filter(Boolean).join(' · ').slice(0, 240);
     const expiry = (data.events ?? []).find((e) => e.eventAction === 'expiration');
 
     if (!expiry) {
       return { status: WARN, latencyMs: Date.now() - start, statusCode: res.status, message: 'no expiration event in RDAP' };
     }
 
-    const expiryTime = typeof expiry.eventDate === 'string' ? Date.parse(expiry.eventDate) : NaN;
-    const days = Number.isFinite(expiryTime) ? daysUntil(expiry.eventDate) : NaN;
+    const days = (parseProbeTimestamp(expiry.eventDate, 'rdap') - Date.now()) / 86400000;
     if (!Number.isFinite(days)) {
       return { status: WARN, latencyMs: Date.now() - start, statusCode: res.status, message: 'RDAP data error: invalid expiration date' };
     }
     const latencyMs = Date.now() - start;
-    const status = days <= o.warnDays ? WARN : UP;
+    const status = days <= o.warnDays || states.some(s => /^(client hold|server hold|inactive|redemption period|pending delete)$/i.test(s)) ? WARN : UP;
 
     return {
       status,
       latencyMs,
       statusCode: res.status,
       // Check-layer detail stays English; the UI localizes from `daysLeft`. / 检查层详情用英语；界面根据 `daysLeft` 本地化。
-      message: `${data.ldhName ?? domain} · expires ${expiry.eventDate.slice(0, 10)} · ${Math.round(days)} days left`,
+      message: `${data.ldhName ?? domain} · expires ${expiry.eventDate.slice(0, 10)} · ${Math.round(days)} days left${detail ? ' · ' + detail : ''}`,
       daysLeft: days,
+      registration: registrationSnapshot(registrar, data.status),
     };
   } catch (e) {
     if (e instanceof ExternalBudgetExceeded) throw e;

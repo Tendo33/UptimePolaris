@@ -5,8 +5,10 @@ import { D1Adapter } from './d1';
 import { PostgresAdapter } from './postgres';
 import { databaseType, pendingDatabase, rememberDeployment, resolveDatabase } from './setup-control';
 
+type ScopedAdapter = DBAdapter & (D1Adapter | PostgresAdapter);
+
 interface Scope {
-  adapter?: DBAdapter;
+  adapter?: ScopedAdapter;
   active: boolean;
   pending: number;
   closing?: Promise<void>;
@@ -15,7 +17,7 @@ interface Scope {
 
 const scopes = new WeakMap<Env, Scope>();
 
-function createDB(env: Env): DBAdapter {
+function createDB(env: Env): ScopedAdapter {
   const dbType = databaseType(env);
 
   switch (dbType) {
@@ -34,7 +36,7 @@ function createDB(env: Env): DBAdapter {
 }
 
 /** 获取作用域内延迟创建的适配器；无作用域时创建独立适配器。 / Get the lazily created scoped adapter, or create a standalone adapter outside a scope. */
-export function getDB(env: Env): DBAdapter {
+export function getDB(env: Env): ScopedAdapter {
   const scope = scopes.get(env);
   if (!scope) return createDB(env);
   if (scope.closed || scope.closing) throw new Error('Database scope is closed; start a new scope for this work.');

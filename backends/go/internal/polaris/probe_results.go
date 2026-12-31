@@ -24,10 +24,22 @@ func probeResultDetails(kind string, input Object, stepCount int) (Object, bool)
 		result["steps"] = steps
 	}
 	if days, present := input["days_left"]; present {
-		if kind != "tls" || !resultNumber(days, -365000, 365000) {
+		if (kind != "tls" && kind != "rdap") || !resultNumber(days, -365000, 365000) {
 			return nil, false
 		}
 		result["daysLeft"] = days
+	}
+	if raw, present := input["registration"]; present {
+		value := object(raw)
+		states := stringsOf(value["statuses"])
+		if kind != "rdap" || result["daysLeft"] == nil || number(input["status_code"]) != 200 || len(value) != 2 || len(states) != len(array(value["statuses"])) {
+			return nil, false
+		}
+		snapshot := registrationSnapshot(str(value, "registrar"), states)
+		if snapshot == nil {
+			return nil, false
+		}
+		result["registration"] = snapshot
 	}
 	if raw, present := input["records"]; present {
 		records, ok := raw.([]any)

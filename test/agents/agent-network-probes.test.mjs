@@ -1,5 +1,5 @@
-// 验证 UDP 和 ICMP 的能力准入、任务分发与结果持久化。
-// Check UDP and ICMP capability gates, job dispatch, and result persistence.
+// 验证 SSH、QUIC VN、UDP 和 ICMP 的能力准入、任务分发与结果持久化。
+// Check capability gates, job dispatch, and persistence for SSH, QUIC VN, UDP, and ICMP.
 
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -124,4 +124,38 @@ try{
  const unavailable=JSON.parse((await db.prepare("SELECT json FROM live_state WHERE id='all'").first()).json);
  assert.equal(unavailable[vn.id].source_available,false);
  console.log('PASS QUIC VN: mode validation, Agent upgrade and downgrade, job leases, direct targets and results, and public availability');
+ const sshAt = at + 180;
+ const sshAgent = await ok('/api/admin/agents', { name: 'SSH probe node' });
+ const sshCap = ['probe_ssh'];
+ const setSshCapabilities = caps => db.prepare("INSERT INTO machine_live(agent_id,version,probe_capabilities,reported_at,report_interval_secs,updated_at) VALUES(?,?,?, ?,60,?) ON CONFLICT(agent_id) DO UPDATE SET probe_capabilities=excluded.probe_capabilities,reported_at=excluded.reported_at")
+  .bind(sshAgent.id, '0.1.0', JSON.stringify(caps), sshAt, sshAt).run();
+ const pin = 'SHA256:' + 'A'.repeat(43);
+ const ssh = { name: 'SSH via Agent', type: 'ssh', target: 'ssh.internal', options_json: { check_source: { type: 'agent', agent_id: sshAgent.id }, host_key_fingerprint: pin } };
+ await ok('/__tick?now=' + sshAt);
+ await setSshCapabilities(['probe_tcp']);
+ const rejectedSsh = await request('/api/monitors', ssh);
+ assert.equal(rejectedSsh.status, 400);
+ assert.equal(rejectedSsh.body.error, 'agent_probe_capability_required');
+ await setSshCapabilities(sshCap);
+ const savedSsh = await ok('/api/monitors', ssh);
+ await ok('/__tick?now=' + (sshAt + 60));
+ const jobsPath = path + 'jobs/' + sshAgent.token;
+ await setSshCapabilities(['probe_tcp']);
+ assert.deepEqual((await ok(jobsPath, undefined, false)).jobs, []);
+ await setSshCapabilities(sshCap);
+ const [sshJob] = (await ok(jobsPath, undefined, false)).jobs;
+ assert.equal(sshJob.monitor_id, savedSsh.id);
+ assert.equal(sshJob.type, 'ssh');
+ assert.deepEqual(sshJob.options, { host_key_fingerprint: pin });
+ const sampleAt = sshAt + 60;
+ await ok(path + 'results/' + sshAgent.token, { run_id: sshJob.run_id, lease_token: sshJob.lease_token, observed_at: sampleAt, status: 1, status_code: 0, latency_ms: 3, message: '', addons: {} }, false);
+ const sshConfig = path + 'config/' + sshAgent.token;
+ await setSshCapabilities([...sshCap, 'direct_monitor_probe_v1']);
+ const sshTarget = (await ok(sshConfig, undefined, false)).monitor_targets.find(target => target.monitor_id === savedSsh.id);
+ assert.equal(sshTarget.target, 'ssh.internal');
+ assert.equal(sshTarget.type, 'ssh');
+ assert.deepEqual(sshTarget.options, { host_key_fingerprint: pin });
+ await setSshCapabilities(['probe_tcp', 'direct_monitor_probe_v1']);
+ assert.ok(!(await ok(sshConfig, undefined, false)).monitor_targets.some(target => target.monitor_id === savedSsh.id));
+ console.log('PASS SSH: capability gating and preserved host fingerprint in leased and direct probes');
 }finally{await mf.dispose();}

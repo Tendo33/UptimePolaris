@@ -342,7 +342,11 @@ func (a *App) runConsensusRound(ctx context.Context, m Object, now int64) error 
 					return failure("monitor_changed", 409)
 				}
 				id := fmt.Sprintf("%s:server:%d", str(m, "id"), slot)
-				return t.put("probe_sample", id, Object{"monitor_id": m["id"], "node_id": "server", "scheduled_at": slot, "source_version": sourceVersion(m, ""), "observed_at": now, "status": primary.Status, "latency_ms": primary.LatencyMs})
+				details := checkResultDetails(primary)
+				if primary.Registration != nil {
+					details["registration"] = primary.Registration
+				}
+				return t.put("probe_sample", id, Object{"monitor_id": m["id"], "node_id": "server", "scheduled_at": slot, "source_version": sourceVersion(m, ""), "observed_at": now, "status": primary.Status, "latency_ms": primary.LatencyMs, "primary": details})
 			})
 			if err != nil {
 				return err
@@ -404,7 +408,11 @@ func (a *App) runConsensusRound(ctx context.Context, m Object, now int64) error 
 		return nil
 	}
 	snapshot["_consensus"] = Object{"round": round, "version": sourceVersion(m, ""), "latency_ms": consensus["latency_ms"], "available": len(samples) > 0}
-	_, err = a.persistCheck(ctx, snapshot, CheckResult{Status: int(integer(consensus, "status")), LatencyMs: number(consensus["latency_ms"]), Message: message}, Object{}, false, owner)
+	primary := CheckResult{Status: int(integer(consensus, "status")), LatencyMs: number(consensus["latency_ms"]), Message: message}
+	if str(m, "type") == "rdap" {
+		primary.Registration = agreedRegistration(samples, len(checkNodes(m)))
+	}
+	_, err = a.persistCheck(ctx, snapshot, primary, Object{}, false, owner)
 	return err
 }
 

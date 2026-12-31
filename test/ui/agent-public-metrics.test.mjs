@@ -13,12 +13,12 @@ const publicUrlBundle = esbuild.buildSync({
 });
 const { publicApiUrl } = await import(`data:text/javascript;base64,${Buffer.from(publicUrlBundle.outputFiles[0].text).toString('base64')}`);
 const compile = (file, name, env = {}) => {
-  const source = readFileSync(`frontend/src/components/agent/${file}`, 'utf8')
+  const source = readFileSync(`frontend/src/components/${file}`, 'utf8')
     .replace(/^import[\s\S]*?;\r?\n/gm, '').replaceAll('export ', '');
   const code = esbuild.transformSync(`${source}\nreturn ${name};`, { loader: 'tsx', jsx: 'transform' }).code;
   return Function('React', ...Object.keys(env), code)(React, ...Object.values(env));
 };
-const PercentGauge = compile('widgets/PercentGauge.tsx', 'PercentGauge');
+const PercentGauge = compile('agent/widgets/PercentGauge.tsx', 'PercentGauge');
 const gauge = value => renderToStaticMarkup(React.createElement(PercentGauge, { value, label: 'CPU' }));
 for (const missing of [null, NaN, Infinity]) {
   const html = gauge(missing);
@@ -51,7 +51,7 @@ let stateIndex = 0;
 let refIndex = 0;
 const location = new URL('https://status.example/monitor/1');
 const empty = () => null;
-const AgentDetailContent = compile('AgentDetailContent.tsx', 'AgentDetailContent', {
+const AgentDetailContent = compile('agent/AgentDetailContent.tsx', 'AgentDetailContent', {
   ApiError, PercentGauge, clsx,
   useSWR: (key, _fetcher, opts) => { requestKey = key; swrOptions = opts; return state; },
   usePageConfig: () => ({ pageId }),
@@ -272,3 +272,54 @@ const initialLoadingHtml = render();
 assert.doesNotMatch(initialLoadingHtml, /Private fixture name/);
 assert.match(initialLoadingHtml, /bg-default-100/);
 console.log('PASS public Agent detail keeps settled timeline, avoids poll flicker, and stays mounted while switching range');
+
+const latencyBundle = esbuild.buildSync({
+  entryPoints: ['frontend/src/types/agent-telemetry.ts'],
+  bundle: true, write: false, platform: 'node', format: 'esm',
+});
+const telemetry = await import(`data:text/javascript;base64,${Buffer.from(latencyBundle.outputFiles[0].text).toString('base64')}`);
+const { parsePublicAgentLatencyResponse } = telemetry;
+const target = { target_id: 'target', name: 'TCP edge', protocol: 'tcp', avg_ms: null, p95_ms: null, latest_ms: null, loss_percent: 0, points: [] };
+const locale = () => ({ locale: 'zh-CN' });
+const messages = JSON.parse(readFileSync('frontend/src/locales/zh-CN.json', 'utf8')).presentation;
+const latencyTranslations = () => (key, values) => messages[key]?.replace('{count}', values?.count) ?? key;
+let latencyState = {};
+const OutboundLatencyCard = compile('servers/OutboundLatencyCard.tsx', 'OutboundLatencyCard', {
+  clsx, publicApiUrl: path => publicApiUrl(path, undefined, location), parsePublicAgentLatencyResponse,
+  useSWR: () => latencyState,
+  useApiErrorMessage: () => () => 'Error', useLocale: locale,
+  useTheme: () => ({ resolvedTheme: 'light' }), useTranslations: latencyTranslations,
+  Suspense: React.Suspense, lazy: () => empty, useMemo: React.useMemo, useState: React.useState,
+  MULTI_NODE_COLORS: [{ light: '#000', dark: '#fff' }],
+  Activity: empty, Segmented: empty,
+  latencyTone: telemetry.latencyTone, jitterTone: telemetry.jitterTone, lossTone: telemetry.lossTone,
+});
+latencyState = { data: parsePublicAgentLatencyResponse({ targets: [target], latency_probes_paused: true }) };
+const renderLatency = () => renderToStaticMarkup(React.createElement(OutboundLatencyCard, { agentId: 'host' }));
+assert.match(renderLatency(), /role="status"[^>]*>延迟探测已暂停</);
+assert.match(renderLatency(), /TCP edge/);
+assert.doesNotMatch(renderLatency(), /0.0%/);
+latencyState = { data: parsePublicAgentLatencyResponse({ targets: [target] }) };
+assert.doesNotMatch(renderLatency(), /延迟探测已暂停/);
+
+const ServerCard = compile('servers/ServerCard.tsx', 'ServerCard', {
+  clsx, memo: React.memo, useTranslations: latencyTranslations, useLocale: locale,
+  ...telemetry,
+  Tooltip: ({ content, children }) => React.createElement('div', null, content, children),
+  known: value => value != null, countryCode: () => null, regionLabel: () => null, resourcePercent: () => null,
+  Link: ({ children }) => React.createElement('a', null, children),
+  ...Object.fromEntries(['StateDot', 'PinButton', 'CompareToggle', 'Recency', 'MiniLatencyStrip', 'MiniLossStrip'].map(key => [key, empty])),
+});
+const renderCard = (sample, paused = false) => renderToStaticMarkup(React.createElement(ServerCard, {
+  server: { id: 'host', name: 'Fixture host', online: true, tags: [], latency_summaries: [sample], latency_probes_paused: paused },
+  density: 'normal', cardFields: { showOutboundLatency: true },
+}));
+assert.match(renderCard(target, true), /延迟探测已暂停/);
+assert.match(renderCard(target, true), /暂无探测样本/);
+assert.doesNotMatch(renderCard(target, true), /0.0%/);
+const points = Array.from({ length: 20 }, (_, i) => ({ checked_at: new Date(i * 1000).toISOString(), success: i >= 10, latency_ms: i >= 10 ? 12 : null }));
+const history = renderCard({ ...target, latest_ms: 12, loss_percent: 50, points });
+assert.match(history, /最近 20 次探测的丢包率: 50.0%/);
+assert.match(history, /最近 6 次探测的状态/);
+assert.doesNotMatch(history, /延迟探测已暂停/);
+console.log('PASS public latency cards show paused state, avoid fabricated zero loss, and label both sample windows');

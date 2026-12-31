@@ -771,15 +771,15 @@ const readJson = async (res) => ({ status: res.status, body: await res.json() })
   const monitors = await mf.dispatchFetch(`${origin}/api/monitors`);
   check('and so is the monitor listing', monitors.status === 401, monitors.status);
 
-  // dns on Worker requires an Agent probe source; without one it is refused.
-  // Worker 上的 dns 监控需要 Agent 探测来源，未指定来源时被拒绝。
+  // Native DNS uses DoH. Raw UDP still requires another source.
   const dnsType = await readJson(
     await post('/api/monitors', { name: 'x', type: 'dns', target: 'example.com' }, 'POST', auth),
   );
-  check('dns without an agent source is refused on Worker', dnsType.status === 400, dnsType);
-  /* API 返回稳定错误码，界面负责翻译。
-   * Return stable API error codes for the interface to translate. */
-  eq('with the agent_source_required code', dnsType.body.error, 'agent_source_required');
+  check('dns runs natively on Worker', dnsType.status === 201, dnsType);
+  const invalidResolver = await readJson(await post('/api/monitors', {
+    name: 'raw', type: 'dns', target: 'example.com', options_json: { dns: { resolver: 'ns.example.com:53' } },
+  }, 'POST', auth));
+  eq('native DoH requires an HTTPS resolver', invalidResolver.body.error, 'dns_options_invalid');
 
   // The DNS add-on: a flag on an http/tcp monitor whose options carry a
   // `dns` sub-block.

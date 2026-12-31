@@ -530,7 +530,11 @@
     "layoutBlockAiSpecializedChecks": "Contrôles spécialisés",
     "layoutBlockAiCheckHistory": "Historique des contrôles",
     "layoutPreviewMaintenanceSlot": "Les avis de maintenance planifiée s’afficheront ici.",
-    "latencyJitter": "Gigue"
+    "latencyJitter": "Gigue",
+    "latencyLossWindow": "Perte sur {count, plural, one {la dernière sonde} other {les # dernières sondes}}",
+    "latencyStatusWindow": "État {count, plural, one {de la dernière sonde} other {des # dernières sondes}}",
+    "latencyNoProbes": "Aucune sonde pour le moment",
+    "latencyProbesPaused": "Sondes de latence en pause"
   },
   "ai": {
     "title": "Modèles IA",

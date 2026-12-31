@@ -58,7 +58,7 @@ Cookie 按域名隔离（跨展示域名访问 `/admin` 需分别登录）。监
 公开 GET 端点（机器页关闭时机器接口返回 `404`；维护状态 `no-store`，其余符合条件的 Worker 响应缓存 15 秒）：
 - `/api/public/health`、`/api/public/status`、`/api/public/status/detail`、`/api/public/config`、`/api/public/maintenance`
 - `/api/public/monitors`、`/api/public/monitors/:numId`、`/api/public/agent/detail/:numId`
-- `/api/public/servers`、`/api/public/servers/:id`、`/api/public/theme`、`/api/public/icon`、`/api/public/monitor-icon?id=:numId`
+- `/api/public/servers`、`/api/public/servers/:id`、`/api/public/agents/:id/latency`（`range=1h|6h|24h|7d`，默认 `24h`）、`/api/public/theme`、`/api/public/icon`、`/api/public/monitor-icon?id=:numId`
 - `/api/public/ai/models`、`/api/public/ai/models/:id`、`/api/public/subscriptions/items`、`/api/public/subscriptions/items/:id`
 - `/api/public/badge/status.svg`、`/api/public/badge/monitors/:numId.svg`（支持 `metric=status|uptime`、`style=flat|flat-square`、`label`）
 - `/api/public/incidents`、`/api/public/feed.rss`、`/api/public/feed.atom`（公开事件公告与 RSS/Atom 订阅源）
@@ -68,6 +68,7 @@ Cookie 按域名隔离（跨展示域名访问 `/admin` 需分别登录）。监
 curl --fail-with-body 'https://status.example.com/api/public/status'
 ```
 
+- 公开机器及延迟区间接口在有公开延迟目标、且该 Agent 关闭探测时返回 `latency_probes_paused: true`。历史样本仍可读。
 - 心跳状态：`0` DOWN、`1` UP、`2` WARN、`4` PENDING（无延迟 `ping: null`）。`monitorGroups` 仅包含有公开监控的分组；未分组置于末尾（`id: 0`、`name: null`、`isUngrouped: true`）。
 - Agent 上报中的 `load.*`、`connections.*`、`process` 无法采集时传 `null`（`0` 表示实测为零）。
 - Worker 历史响应带 `history_status`（`ready`、`unconfigured`、`unavailable`）和 `history_sampled`；`/api/admin/agents/:id/detail` 另含数据库归档 `history_daily` 与 `history_daily_sampled`。
@@ -100,6 +101,12 @@ curl --fail-with-body -X POST \
 - 常用字段：`name`、`type`、`target`、`method`、`expected_status`、`keyword`、`interval_sec`、`timeout_ms`、`check_ssl`、`check_domain`、`check_dns`、`agent_id`、`is_public`（默认 `true`）、`warn_days`（`1–365`）、`options_json`、`group_id`、`tag_ids`。
 - `options_json` 可配置 `headers`、`auth`、`jsonPath`、`jsonExpected`、`maxLatencyMs`、`check_source`（`worker`、`server` 或 `{ "type": "agent", "agent_id": "UUID" }`）、UDP/TCP `send`/`expect`/`encoding`、`dns`、或 Agent `alerts`（`cpu`/`memory`/`disk`/`load`，`duration_sec` `1–86400`，`recovery_pct` `1–99`）。Go 原生配置示例见 [Go 后端说明](../backends/go/README.md#原生探测与-api)。
 - UDP 的 `options_json.quic_version_negotiation` 为布尔值。设为 `true` 时，省略 `send`、`expect` 和 `encoding`；使用 Go 原生来源，或选择同时上报 `probe_udp` 和 `probe_quic_vn` 的 Agent。Worker 只支持 Agent 来源。省略或设为 `false` 时使用自定义报文。
+- 域名：`{"type":"rdap","name":"注册到期","target":"example.com","interval_sec":86400,"warn_days":30}`。证书和域名附加项的独立预警天数分别为 `options_json.sslWarnDays` 和 `options_json.domainWarnDays`（1–365 的整数，未设置时采用 `warn_days`）。
+- Go 原生单节点：HTTP 指定 `httpVersion`（字符串 `1.1`、`2` 或 `3`）；TLS 可设 `tlsVersion`（`1.2`、`1.3`）、`alpn`、`tlsFingerprint`（叶证书 DER 的 SHA-256，64 位十六进制）。独立 DNS 显式传输可选 `udp/tcp/doh/dot/doq`，必须填写解析器；可设 `exact`、`expectedSet`（最多 64 条）和 `compareResolver`。
+- 标准 DoH 示例：`{"dns":{"transport":"doh","resolver":"https://cloudflare-dns.com/dns-query","recordType":"A","requireAD":true}}`。Go 和 Worker 的单节点原生独立 DNS 使用二进制 POST。`requireAD` 可省略；启用时依赖可信解析器的 DNSSEC 验证结果。Worker 的自动模式和 DNS 附加项仍使用 HTTPS JSON 接口。
+- [服务协议与探测来源](usage.md#服务协议与探测来源)的 `type`：`quic`（可设 `alpn`、`serverName`）、`ntp`（`maxOffsetMs`）、`stun`、`socks5`、`http_proxy`、`ftp`、`ftps`、`sftp`、`pop3`、`amqp`、`ldap`、`memcached`、`mongodb`、`snmp`。SFTP 必填 `username`、`password` 和 `host_key_fingerprint`；SNMPv2c 用 `password` 传只读团体字。字段在 `options_json` 内；新增接收凭据的 Agent、变更目标或 SFTP 身份时需重新提交凭据。Worker 上的 `quic`、`ntp`、`stun`、`snmp` 只能使用 Agent。
+- Go 单节点 `socks5` / `http_proxy` 可设置 `options_json.proxyHealth: true`。需要运维先设置 `POLARIS_PROXY_HEALTH_URL`，且 `target` 必须是本机回环代理地址（带端口）。监控配置不接受转发 URL。参见[本机代理检查](usage.md#检查本机代理的端到端可用性)。
+- SSH：`type` 为 `ssh`，`target` 可填 `host`、`host:port`、`[IPv6]` 或 `[IPv6]:port`，默认端口 22。`options_json.host_key_fingerprint` 可选，使用 OpenSSH 无填充的 `SHA256:` 指纹。Worker 和 Go 支持原生探测；Agent 来源需上报 `probe_ssh`。不传入登录凭据。参见 [SSH 监控](usage.md#ssh)。
 - **Push 上报**：`POST /api/public/push/:id`（Header `Authorization: Bearer <push_token>`，`Content-Type: application/json`，体长 ≤4096 字节），Body 为 `{"status":1,"message":"..."}`（`status` 为 `0|1|2`，默认 `1`；`message` ≤200 Unicode 字符）。`GET` 返回 `405`；认证或类型错误返回 `401`。
 
 ## AI 渠道与模型
@@ -217,11 +224,18 @@ Management endpoints accept a session cookie or Bearer token (`ADMIN_TOKEN` on W
 
 - `GET /api/capabilities` exposes runtime, probe sources, monitor types, limits, and theme support.
 - Public GET routes: `/api/public/health`, `/api/public/status`, `/api/public/status/detail`, `/api/public/config`, `/api/public/maintenance` (`no-store`), `/api/public/monitors`, `/api/public/monitors/:numId`, `/api/public/agent/detail/:numId`, `/api/public/servers`, `/api/public/servers/:id` (`404` when machine page disabled), `/api/public/theme`, `/api/public/icon`, `/api/public/monitor-icon?id=:numId`, `/api/public/ai/models`, `/api/public/ai/models/:id`, `/api/public/subscriptions/items`, `/api/public/subscriptions/items/:id`, `/api/public/badge/status.svg`, `/api/public/badge/monitors/:numId.svg`, `/api/public/incidents`, `/api/public/feed.rss`, `/api/public/feed.atom`. When `metrics.enabled` is on, `GET /metrics` exports Prometheus metrics with a read-only `metrics.token` (or admin) Bearer token. Status codes: `0` DOWN, `1` UP, `2` WARN, `4` PENDING (`ping: null` when absent). Uncollected Agent metrics (`load.*`, `connections.*`, `process`) are `null`. Worker history carries `history_status` and `history_sampled`.
+- `GET /api/public/agents/:id/latency` accepts `range=1h|6h|24h|7d` (default `24h`). Public machine and latency responses include `latency_probes_paused: true` only when the Agent has a public latency target and probing is off. Historical samples remain readable.
 - Presentation & themes: `GET / PUT /api/admin/presentation` (`revision` concurrency, `409 presentation_conflict`; `headCode` ≤16 KiB, `contentHtml` ≤32 KiB); `GET /api/themes`, `POST /api/themes/install`, `GET /api/themes/:short/preview`, `GET /api/themes/:short/update-check`, `DELETE /api/themes/:short`.
 
 ### Monitors, Push, and AI
 
 - Monitors: `GET / POST /api/monitors`, `GET /api/monitors/:numId/icon`, `POST /api/monitors/push-credentials`, `PUT / DELETE /api/monitors/:id`, `POST /api/monitors/:id/check`, `POST /api/monitors/check`, `POST /api/monitors/visibility` (`1–500` IDs).
+- RDAP: `{"type":"rdap","name":"Registration","target":"example.com","interval_sec":86400,"warn_days":30}`. Override the certificate and domain add-on thresholds with `options_json.sslWarnDays` and `options_json.domainWarnDays` (integers 1–365, defaulting to `warn_days`).
+- Single Go source: HTTP accepts `httpVersion` (string `1.1`, `2` or `3`). TLS accepts `tlsVersion` (`1.2` or `1.3`), `alpn` and `tlsFingerprint` (64 hex digits, SHA-256 of the DER leaf certificate). For standalone DNS, an explicit transport (`udp/tcp/doh/dot/doq`) requires a resolver. Optional assertions: `exact`, `expectedSet` (up to 64 entries), `compareResolver`.
+- Standard DoH options: `{"dns":{"transport":"doh","resolver":"https://cloudflare-dns.com/dns-query","recordType":"A","requireAD":true}}`. Single native Go or Worker DNS monitors send a binary POST. Optional `requireAD` trusts the recursive resolver to validate DNSSEC. The Worker default mode and DNS add-ons still use the JSON API over HTTPS.
+- [Service checks](usage.md#service-protocols-and-probe-sources): `quic` (optional `alpn` and `serverName`), `ntp` (`maxOffsetMs`), `stun`, `socks5`, `http_proxy`, `ftp`, `ftps`, `sftp`, `pop3`, `amqp`, `ldap`, `memcached`, `mongodb` and `snmp`. SFTP requires `username`, `password` and `host_key_fingerprint`. For SNMPv2c, pass a read-only community in `password`. Put these fields in `options_json`. Supply credentials again when adding a new Agent or changing the destination or SFTP identity. On Workers, `quic`, `ntp`, `stun` and `snmp` require Agent sources.
+- Single-node Go `socks5` and `http_proxy` monitors accept `options_json.proxyHealth: true` when the operator sets `POLARIS_PROXY_HEALTH_URL`. Set `target` to the local proxy’s loopback address and port. The monitor does not accept a forwarding URL. See [local proxy checks](usage.md#verify-a-local-proxy-end-to-end).
+- SSH: Set `type` to `ssh` and `target` to `host`, `host:port`, `[IPv6]`, or `[IPv6]:port` (default port 22). The optional `options_json.host_key_fingerprint` is an unpadded OpenSSH `SHA256:` fingerprint. Worker and Go probe natively; Agent sources must advertise `probe_ssh`. No login credentials are accepted. See [SSH monitoring](usage.md#ssh-1).
 - UDP mode: Set the boolean `options_json.quic_version_negotiation` to `true` and omit `send`, `expect`, and `encoding`. Use a native Go source or an Agent advertising both `probe_udp` and `probe_quic_vn`. Worker requires an Agent source. Omit the option or set it to `false` for custom UDP packets.
 - Push: `POST /api/public/push/:id` with `Authorization: Bearer <push_token>`, `Content-Type: application/json`, ≤4096 bytes, `{"status":1,"message":"..."}` (`GET` → `405`; auth/type errors → `401`).
 - AI (`409 ai_disabled` when off): `GET / POST /api/admin/ai/channels`, `GET / PUT / DELETE /api/admin/ai/channels/:id`, `POST .../test`, `GET .../models`; `GET / POST /api/admin/ai/models`, `GET / PUT / DELETE /api/admin/ai/models/:id`, `POST .../check` (`{ revision, channelRevision, confirmPaid: true }`), `GET .../history?days=7` (`1–90`); public `GET /api/public/ai/models`, `/:id`, `/:id/history`. Use `revision` for writes (never `live.revision`).

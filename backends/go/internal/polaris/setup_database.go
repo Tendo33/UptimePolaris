@@ -79,7 +79,7 @@ func validateEmptyPostgres(ctx context.Context, db *sql.Tx, allowLoginLimits boo
 	for _, name := range []string{"polaris_subscription_owner", "polaris_active_monitors", "polaris_outbox_due", "polaris_outbox_head", "polaris_outbox_expiry"} {
 		indexes[name] = true
 	}
-	for _, name := range []string{"agent_latency_targets_pkey", "agent_latency_samples_pkey", "idx_agent_latency_samples_series", "idx_agent_latency_samples_retention"} {
+	for _, name := range []string{"agent_latency_targets_pkey", "agent_latency_samples_pkey", "idx_agent_latency_samples_series", "idx_agent_latency_samples_endpoint", "idx_agent_latency_samples_retention"} {
 		indexes[name] = true
 	}
 	for _, name := range []string{"incidents_pkey", "incident_updates_pkey", "idx_incidents_public_updated", "idx_incident_updates_timeline"} {
@@ -213,7 +213,7 @@ func validateEmptyPostgres(ctx context.Context, db *sql.Tx, allowLoginLimits boo
 		return err
 	}
 	if tables["agent_latency_targets"] {
-		if err := validateLatencyPostgres(ctx, db); err != nil {
+		if err := validateLatencyPostgres(ctx, db, !allowLoginLimits); err != nil {
 			return err
 		}
 	}

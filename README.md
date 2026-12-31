@@ -39,7 +39,7 @@ The live demo runs entirely in your browser with all data stored locally in `loc
 
 ## Features
 
-- **Uptime and heartbeat checks**: HTTP, TCP and Push heartbeats, with optional SSL certificate, domain expiry and DNS checks. The Go backend also probes UDP, ICMP, DNS, TLS and WebSocket natively, and internal services can be checked through an Agent.
+- **Uptime and heartbeat checks**: HTTP, TCP, SSH, RDAP, DNS, WebSocket and Push heartbeats. [Choose Worker, Go or Agent by protocol](docs/usage.md#service-protocols-and-probe-sources).
 - **Subscription-based monitoring**: subscribe to public website and model status published by other sites and fold it into your own page. The [official subscription repository](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions) ships templates for Uptime Kuma, Polaris, Statuspage and plain JSON; third-party repositories and custom JSON descriptors are supported too.
 - **Host agent**: [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent) is a small Rust agent for Linux, macOS, Windows and Docker. It reports CPU, memory, disk, load and network, with resource-threshold alerts and side-by-side machine comparison.
 - **AI model monitoring**: OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and Gemini protocols, including gateways and local models. Import models from a channel, send custom request parameters and publish a dedicated model page.
@@ -54,7 +54,7 @@ Both backends share the same frontend and the `/admin` console; pick one for you
 | --- | --- | --- |
 | Runtime | Cloudflare Workers | Your own server / Docker |
 | Database | D1 or PostgreSQL | SQLite or PostgreSQL |
-| Direct probe protocols | HTTP, TCP (UDP and ICMP via an Agent) | HTTP, TCP, UDP, ICMP, DNS, TLS, WebSocket |
+| Direct probe protocols | HTTP, HTTP chain, TCP, SSH, RDAP, DNS (DoH), WebSocket, Redis, SMTP, IMAP, MQTT, SOCKS5, HTTP Proxy, FTP, FTPS, SFTP, POP3, AMQP, LDAP, Memcached, MongoDB | Worker protocols plus UDP, ICMP, TLS, QUIC, NTP, STUN, SNMP, databases and [more](docs/backends.md) |
 | Shortest interval | 60 seconds | 5 seconds |
 | Large-scale batching | Optional Cloudflare Queue | In-process scheduler |
 | Theme storage | R2 (optional) | Local data directory |

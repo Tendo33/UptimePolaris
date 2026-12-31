@@ -105,6 +105,7 @@ Docker 托管更新要求固定宿主机端口，并关闭容器自动删除。�
 | `POLARIS_FRONTEND_DIR` | `--frontend-dir` | 空；默认使用内置界面，设置后使用指定目录 |
 | `POLARIS_DATABASE_URL` | `--database-url` | 数据目录中的 SQLite 文件 |
 | `POLARIS_CONCURRENCY` | `--concurrency` | `32`，允许 1～1024 |
+| `POLARIS_PROXY_HEALTH_URL` | `--proxy-health-url` | 空；设置后可[通过本机代理检查业务路径](../../docs/usage.md#检查本机代理的端到端可用性) |
 | `POLARIS_TRUST_PROXY` | `--trust-proxy` | `false` |
 | `POLARIS_TRUSTED_PROXIES` | `--trusted-proxies` | 空；不信任转发的客户端 IP |
 | `POLARIS_SETUP_KEY` | 无 | 初始化凭据；未设置时使用 `POLARIS_ADMIN_TOKEN` |
@@ -126,7 +127,7 @@ AI 密钥文件须为受保护的 32 字节原始随机数据，多实例共享�
 
 匿名 `GET /api/capabilities` 返回 `runtime: "go"`、执行源 `server`、能执行的原生类型和主题文件系统能力。后台仍使用现有的 `/api/monitors`、`/api/overview`、`/api/cron/tick` 和 `/api/cron/sync`。
 
-监控支持 HTTP、TCP、UDP、ICMP、DNS、TLS、WebSocket、Push 和 Agent。最短间隔 5 秒，超时 100～120,000 ms。执行源只接受 `server` 或 `agent`；Agent 来源仍要声明对应探测能力。
+监控支持 HTTP、TCP、SSH、RDAP、UDP、ICMP、DNS、TLS、WebSocket、Push、Agent 和[服务检查](../../docs/usage.md#服务协议与探测来源)。最短间隔 5 秒，超时 100～120,000 ms。执行源只接受 `server` 或 `agent`；Agent 来源仍要声明对应探测能力。
 
 HTTP 监控跨源跳转时只保留 `Accept` 和 `User-Agent`，不转发认证信息及其他自定义请求头。需要保留正文的跨源跳转、HTTPS 降级和带用户名或密码的跳转地址会被拒绝。POST 经 301、302 或 303 转为 GET 后可继续跳转，正文会丢弃。需使用凭据或正文的目标，请直接填写最终 URL；Worker 和 Agent 也遵守这些限制。
 
@@ -211,6 +212,7 @@ Choose SQLite or PostgreSQL during first setup. An explicit selection is saved i
 | `POLARIS_FRONTEND_DIR` | `--frontend-dir` | Empty; use the built-in interface unless a directory is specified |
 | `POLARIS_DATABASE_URL` | `--database-url` | SQLite file in the data directory |
 | `POLARIS_CONCURRENCY` | `--concurrency` | `32`; range 1–1024 |
+| `POLARIS_PROXY_HEALTH_URL` | `--proxy-health-url` | Empty; set to [verify forwarding through a local proxy](../../docs/usage.md#verify-a-local-proxy-end-to-end) |
 | `POLARIS_TRUST_PROXY` | `--trust-proxy` | `false` |
 | `POLARIS_TRUSTED_PROXIES` | `--trusted-proxies` | Empty; ignore forwarded client IPs |
 | `POLARIS_SETUP_KEY` | none | Setup credential; falls back to `POLARIS_ADMIN_TOKEN` |
@@ -265,7 +267,7 @@ For login rate limits behind a proxy, set `POLARIS_TRUSTED_PROXIES` to comma-sep
 
 ### Checks and public APIs
 
-`GET /api/capabilities` exposes the available native check types and sources. Go supports HTTP, TCP, UDP, ICMP, DNS, TLS, WebSocket, Push and Agent monitors. Native ICMP depends on permissions; Agent sources must advertise the required capability. The minimum interval is 5 seconds and the timeout range is 100–120,000 ms. DNS, TLS and WebSocket configuration examples are above. Push accepts POST, ignores `ping`, and reports public latency as `null`.
+`GET /api/capabilities` exposes the available native check types and sources. Go supports HTTP, TCP, SSH, RDAP, UDP, ICMP, DNS, TLS, WebSocket, Push and Agent monitors, plus [Service protocols and probe sources](../../docs/usage.md#service-protocols-and-probe-sources). Native ICMP depends on permissions; Agent sources must advertise the required capability. The minimum interval is 5 seconds and the timeout range is 100–120,000 ms. DNS, TLS and WebSocket configuration examples are above. Push accepts POST, ignores `ping`, and reports public latency as `null`.
 
 HTTP monitors retain only `Accept` and `User-Agent` across origins, removing credentials and other custom headers. Cross-origin redirects that retain a request body, HTTPS downgrades and redirect URLs containing credentials are rejected. A POST converted to GET by 301, 302 or 303 can continue without its body. Configure the final URL directly when the target needs credentials or a body. Worker and Agent checks apply the same restrictions.
 

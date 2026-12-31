@@ -23,7 +23,7 @@ type migrationTable struct {
 // Copy business documents, readings, and numbering without inheriting the source process's scheduling leases.
 var migrationColumns = map[string][]string{
 	"agent_latency_targets": strings.Split(latencyColumns, ","),
-	"agent_latency_samples": {"id", "target_id", "agent_id", "latency_ms", "success", "error", "checked_at", "target_version"},
+	"agent_latency_samples": {"id", "target_id", "agent_id", "latency_ms", "success", "error", "checked_at", "target_version", "endpoint_epoch"},
 	"incidents":             {"id", "title", "status", "impact", "is_public", "monitor_ids", "created_at", "updated_at", "resolved_at"},
 	"incident_updates":      {"id", "incident_id", "status", "message", "created_at"},
 	"polaris_documents":     {"kind", "id", "data", "updated_at"},
@@ -292,7 +292,7 @@ func (a *App) databaseMigration(w http.ResponseWriter, r *http.Request) error {
 			`CREATE INDEX polaris_readings_monitor_time ON polaris_readings(monitor_id,ts)`,
 			`CREATE TABLE polaris_leases(id TEXT PRIMARY KEY,owner TEXT NOT NULL,expires_at BIGINT NOT NULL,next_due BIGINT NOT NULL)`,
 			`CREATE TABLE polaris_sequences(name TEXT PRIMARY KEY,value BIGINT NOT NULL)`,
-		}, append(append(incidentSchema, latencySchema...), latencySchemaCheck)...) {
+		}, append(append(incidentSchema, latencySchema...), latencyEndpointIndex, latencySchemaCheck)...) {
 			if _, e = tx.ExecContext(ctx, statement); e != nil {
 				return failure("migration_failed", 503)
 			}

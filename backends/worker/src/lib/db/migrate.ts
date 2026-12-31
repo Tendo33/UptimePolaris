@@ -62,6 +62,8 @@ const EXPECTED_PG_MIGRATIONS = [
   '0051_qqbot_notification.postgres.sql',
   '0052_agent_sort_order_latency_expected.postgres.sql',
   '0053_agent_latency_series_order.postgres.sql',
+  '0054_ssh_monitors.postgres.sql',
+  '0055_agent_latency_endpoint.postgres.sql',
 ] as const;
 
 export interface MigrateProbeResult {
@@ -105,8 +107,8 @@ export async function probeSchema(
   const required = [
     'runtime_settings.id', 'runtime_settings.json', 'runtime_settings.revision',
     ...['has_ipv4','has_ipv6','billing_amount','billing_currency','billing_cycle','billing_expires_at','billing_auto_renew','billing_alert_days','billing_public','traffic_quota_bytes','traffic_quota_mode','traffic_reset_day','traffic_alert_percent'].map(column => `agents.${column}`),
-    ...['id','name','protocol','host','port','agent_ids','is_public','enabled','interval_seconds','timeout_ms','expected_ms','sort_order','created_at','updated_at'].map(column => `agent_latency_targets.${column}`),
-    ...['id','target_id','agent_id','latency_ms','success','error','checked_at','target_version'].map(column => `agent_latency_samples.${column}`),
+    ...['id','name','protocol','host','port','agent_ids','is_public','enabled','interval_seconds','timeout_ms','expected_ms','sort_order','created_at','updated_at','endpoint_epoch'].map(column => `agent_latency_targets.${column}`),
+    ...['id','target_id','agent_id','latency_ms','success','error','checked_at','target_version','endpoint_epoch'].map(column => `agent_latency_samples.${column}`),
     'agent_probe_jobs.latency_target_id', 'agent_traffic_state.last_observed_at', 'agent_host_alerts.event_key',
     ...['id','title','status','impact','is_public','monitor_ids','created_at','updated_at','resolved_at'].map(column => `incidents.${column}`),
     ...['id','incident_id','status','message','created_at'].map(column => `incident_updates.${column}`),
@@ -149,6 +151,7 @@ export async function probeSchema(
     'idx_theme_versions_latest',
     'idx_agents_public_active',
     'idx_agent_latency_samples_series',
+    'idx_agent_latency_samples_endpoint',
     'idx_agent_probe_jobs_latency',
     'idx_agent_probe_jobs_active',
     'idx_agent_probe_jobs_observed',

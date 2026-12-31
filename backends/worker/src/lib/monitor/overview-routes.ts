@@ -77,6 +77,7 @@ overviewRoutes.get('/api/overview', async (c) => {
       ...middlewareMonitorView(m),
       st,
       msg: entry?.msg ?? '',
+      ...(entry?.daysLeft !== undefined ? { daysLeft: entry.daysLeft } : {}),
       v: entry?.v ?? 0,
       checked_at: entry?.ts ?? 0,
       ...(m.type === 'push' ? { push_last_received_at: pushHeartbeats.get(m.id)?.ts ?? null } : {}),

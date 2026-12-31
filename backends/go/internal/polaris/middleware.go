@@ -16,9 +16,15 @@ var middlewareFields = map[string][]string{
 }
 var middlewarePorts = map[string]int{"redis": 6379, "postgres": 5432, "mysql": 3306, "grpc": 50051, "smtp": 25, "imap": 143, "mqtt": 1883}
 
-func isMiddleware(kind string) bool { return contains(middlewareTypes, kind) }
+func isMiddleware(kind string) bool { return contains(middlewareTypes, kind) || isServerProbe(kind) }
 
 func middlewarePort(kind string, o Object) int {
+	if probe, ok := serverProbes[kind]; ok {
+		if probe.TLSPort != 0 && o["tls"] == true {
+			return probe.TLSPort
+		}
+		return probe.Port
+	}
 	if o["tls"] == true {
 		if p := map[string]int{"grpc": 443, "smtp": 465, "imap": 993, "mqtt": 8883}[kind]; p != 0 {
 			return p
@@ -117,7 +123,18 @@ func middlewareOptionsError(kind string, o Object) string {
 		return code
 	}
 	allowed := append([]string{"tls", "serverName", "maxLatencyMs", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)
-	allowed = append(allowed, middlewareFields[kind]...)
+	if spec, ok := serverProbes[kind]; ok {
+		if o["proxyHealth"] == true && (str(object(o["check_source"]), "type") == "agent" || o["check_sources"] != nil) {
+			return "middleware_source_unsupported"
+		}
+		allowed = append([]string{"maxLatencyMs", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)
+		allowed = append(allowed, spec.Fields...)
+		if code := serverOptionsError(kind, o); code != "" {
+			return code
+		}
+	} else {
+		allowed = append(allowed, middlewareFields[kind]...)
+	}
 	if !knownFields(o, allowed) {
 		return "middleware_options_invalid"
 	}

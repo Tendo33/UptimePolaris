@@ -39,7 +39,7 @@ Cloudflare Workers と Go の両バックエンドに対応し、公開ステー
 
 ## 機能
 
-- **稼働監視とハートビート**：HTTP、TCP、Push ハートビートに対応し、SSL 証明書・ドメイン有効期限・DNS の追加検査も行えます。Go バックエンドは UDP、ICMP、DNS、TLS、WebSocket をネイティブに検査でき、社内サービスはエージェント経由で監視できます。
+- **稼働監視とハートビート** — HTTP / TCP / SSH / RDAP / DNS / WebSocket / Push
 - **購読による監視の拡張**：他サイトが公開しているウェブサイトとモデルの状態を購読し、自分のページにまとめて表示できます。[公式購読リポジトリ](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions)には Uptime Kuma、Polaris、Statuspage、JSON のテンプレートがあり、サードパーティのリポジトリや独自の JSON 記述ファイルも利用できます。
 - **ホストエージェント**：Rust 製の軽量エージェント [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent)（Linux / macOS / Windows / Docker 対応）が CPU、メモリ、ディスク、負荷、ネットワークを収集します。リソースしきい値のアラートとマシン比較にも対応します。
 - **AI モデル監視**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini の各プロトコルに対応し、中継ゲートウェイとローカルモデルも利用できます。モデルの一括取り込み、独自のリクエストパラメータ、専用の公開ページを備えます。
@@ -54,7 +54,7 @@ Cloudflare Workers と Go の両バックエンドに対応し、公開ステー
 | --- | --- | --- |
 | 実行環境 | Cloudflare Workers | 自前のサーバー / Docker |
 | データベース | D1 または PostgreSQL | SQLite または PostgreSQL |
-| 直接検査できるプロトコル | HTTP、TCP（UDP と ICMP はエージェント経由） | HTTP、TCP、UDP、ICMP、DNS、TLS、WebSocket |
+| 直接検査できるプロトコル | HTTP、HTTP チェーン、TCP、SSH、RDAP、DNS (DoH)、WebSocket、Redis、SMTP、IMAP、MQTT、SOCKS5、HTTP Proxy、FTP、FTPS、SFTP、POP3、AMQP、LDAP、Memcached、MongoDB | Worker + UDP, ICMP, TLS, PostgreSQL, MySQL, gRPC, [QUIC, NTP, STUN, SNMP](docs/backends.md) |
 | 最短の検査間隔 | 60 秒 | 5 秒 |
 | 大規模な分割実行 | 任意で Cloudflare Queue | プロセス内スケジューラ |
 | テーマの保存先 | R2（任意） | ローカルのデータディレクトリ |

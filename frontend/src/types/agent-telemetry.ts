@@ -61,6 +61,7 @@ export interface AgentTelemetryExtension {
   traffic_cycle_start?: string;
   traffic_cycle_end?: string;
   latency_summaries?: AgentLatencySummary[];
+  latency_probes_paused?: true;
 }
 
 export type PublicServerWithTelemetry = PublicServer & AgentTelemetryExtension;
@@ -133,7 +134,12 @@ export interface PublicAgentLatencySeries {
   points: AgentLatencyPoint[];
 }
 
-export function parsePublicAgentLatencyResponse(raw: unknown): PublicAgentLatencySeries[] {
+export interface PublicAgentLatencyResponse {
+  targets: PublicAgentLatencySeries[];
+  latency_probes_paused?: true;
+}
+
+export function parsePublicAgentLatencyResponse(raw: unknown): PublicAgentLatencyResponse {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Invalid public agent latency response');
   }
@@ -141,7 +147,10 @@ export function parsePublicAgentLatencyResponse(raw: unknown): PublicAgentLatenc
   if (!Array.isArray(targets)) {
     throw new Error('Invalid public agent latency payload');
   }
-  return targets as PublicAgentLatencySeries[];
+  return {
+    targets: targets as PublicAgentLatencySeries[],
+    ...((raw as { latency_probes_paused?: unknown }).latency_probes_paused === true ? { latency_probes_paused: true } : {}),
+  };
 }
 
 export function parseLatencyTargetsResponse(raw: unknown): AgentLatencyTarget[] {

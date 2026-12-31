@@ -1,0 +1,16 @@
+[
+  {"type":"quic","port":443,"fields":["alpn","serverName"]},
+  {"type":"ntp","port":123,"fields":["maxOffsetMs"]},
+  {"type":"stun","port":3478,"fields":[]},
+  {"type":"socks5","port":1080,"fields":["proxyHealth"]},
+  {"type":"http_proxy","port":8080,"fields":["tls","serverName","proxyHealth"]},
+  {"type":"ftp","port":21,"fields":[]},
+  {"type":"ftps","port":990,"fields":["serverName"]},
+  {"type":"sftp","port":22,"fields":["username","password","host_key_fingerprint"]},
+  {"type":"pop3","port":110,"fields":["tls","serverName"],"tlsPort":995},
+  {"type":"amqp","port":5672,"fields":["tls","serverName"],"tlsPort":5671},
+  {"type":"ldap","port":389,"fields":["tls","serverName"],"tlsPort":636},
+  {"type":"memcached","port":11211,"fields":["tls","serverName"]},
+  {"type":"mongodb","port":27017,"fields":["tls","serverName"]},
+  {"type":"snmp","port":161,"fields":["password"]}
+]

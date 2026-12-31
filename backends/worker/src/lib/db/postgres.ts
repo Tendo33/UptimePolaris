@@ -1,10 +1,10 @@
 import postgres from 'postgres';
-import type { DBAdapter, DBType, ExecuteResult } from './adapter';
+import type { DBAdapter, ExecuteResult } from './adapter';
 
 /** Postgres adapter using porsager's `postgres`; SQL binds with `$n`, and transactions must use the callback adapter. / Postgres 适配器；SQL 使用 `$n` 绑定，事务必须使用回调里的适配器。 */
 
 export class PostgresAdapter implements DBAdapter {
-  readonly type: DBType = 'postgres';
+  readonly type = 'postgres';
 
   private sql: ReturnType<typeof postgres>;
 
@@ -68,7 +68,7 @@ export class PostgresAdapter implements DBAdapter {
  * 事务内必须用回调适配器，否则写入不在事务里；嵌套事务未使用，直接拒绝。
  */
 class PostgresTxAdapter implements DBAdapter {
-  readonly type: DBType = 'postgres';
+  readonly type = 'postgres';
 
   constructor(private tx: ReturnType<typeof postgres>) {}
 

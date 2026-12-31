@@ -1,8 +1,10 @@
+import { registrationSnapshot, type RegistrationSnapshot } from './registration';
 import type { HttpChainStepResult } from './http-chain';
 
 export interface ProbeResultDetails {
   steps?: HttpChainStepResult[];
   daysLeft?: number;
+  registration?: RegistrationSnapshot;
   records?: string[];
 }
 
@@ -24,8 +26,15 @@ export function parseProbeResultDetails(type: string, input: Record<string, unkn
     result.steps = steps;
   }
   if (Object.hasOwn(input, 'days_left')) {
-    if (type !== 'tls' || !finite(input.days_left, -365000, 365000)) return null;
+    if ((type !== 'tls' && type !== 'rdap') || !finite(input.days_left, -365000, 365000)) return null;
     result.daysLeft = input.days_left;
+  }
+  if (Object.hasOwn(input, 'registration')) {
+    const value = input.registration;
+    if (type !== 'rdap' || result.daysLeft === undefined || input.status_code !== 200 || !record(value) || Object.keys(value).length !== 2) return null;
+    const registration = registrationSnapshot(value.registrar, value.statuses);
+    if (!registration) return null;
+    result.registration = registration;
   }
   if (Object.hasOwn(input, 'records')) {
     if (type !== 'dns' || !Array.isArray(input.records) || input.records.length > 64 || !input.records.every(value => text(value, 4096))) return null;

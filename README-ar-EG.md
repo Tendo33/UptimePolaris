@@ -41,7 +41,7 @@
 
 ## الميزات
 
-- **فحوصات التوافر والنبضات (heartbeat)**: فحوصات HTTP و TCP ونبضات Push، مع فحوصات اختيارية لشهادة SSL وانتهاء صلاحية النطاق و DNS. كما تفحص الواجهة الخلفية المكتوبة بـ Go بروتوكولات UDP و ICMP و DNS و TLS و WebSocket مباشرةً دون وكيل، ويمكن فحص الخدمات الداخلية عبر وكيل (Agent).
+- **فحوصات التوافر والنبضات (heartbeat)** — HTTP / TCP / SSH / RDAP / DNS / WebSocket / Push
 - **المراقبة القائمة على الاشتراكات**: اشترك في حالة المواقع والنماذج العامة التي تنشرها مواقع أخرى وأدمجها في صفحتك. يوفّر [مستودع الاشتراكات (repository) الرسمي](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions) قوالب لـ Uptime Kuma و Polaris و Statuspage و JSON البسيط، كما تُدعم المستودعات الخارجية وواصفات (descriptors) JSON المخصصة.
 - **وكيل المضيف**: [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent) وكيل صغير مكتوب بـ Rust يعمل على Linux و macOS و Windows و Docker. يُبلغ عن استخدام المعالج والذاكرة والقرص والحمل والشبكة، مع تنبيهات عند تجاوز حدود الموارد ومقارنة الأجهزة جنبًا إلى جنب.
 - **مراقبة نماذج الذكاء الاصطناعي**: بروتوكولات OpenAI Chat Completions و OpenAI Responses و Anthropic Messages و Gemini، بما في ذلك البوابات والنماذج المحلية. استورد النماذج من قناة، وأرسل معلمات طلب مخصصة، وانشر صفحة خاصة بالنماذج.
@@ -56,7 +56,7 @@
 | --- | --- | --- |
 | بيئة التشغيل | Cloudflare Workers | خادمك الخاص / Docker |
 | قاعدة البيانات | D1 أو PostgreSQL | SQLite أو PostgreSQL |
-| بروتوكولات الفحص المباشر | HTTP و TCP (و UDP و ICMP عبر وكيل) | HTTP و TCP و UDP و ICMP و DNS و TLS و WebSocket |
+| بروتوكولات الفحص المباشر | HTTP، سلسلة HTTP، TCP، SSH، RDAP، DNS (DoH)، WebSocket، Redis، SMTP، IMAP، MQTT، SOCKS5، HTTP Proxy، FTP، FTPS، SFTP، POP3، AMQP، LDAP، Memcached، MongoDB | Worker + UDP, ICMP, TLS, PostgreSQL, MySQL, gRPC, [QUIC, NTP, STUN, SNMP](docs/backends.md) |
 | أقصر فاصل زمني | 60 ثانيةً | 5 ثوانٍ |
 | المعالجة بدفعات على نطاق واسع | Cloudflare Queue اختياري | مُجدوِل داخل العملية |
 | تخزين السمات | R2 (اختياري) | مجلد البيانات المحلي |

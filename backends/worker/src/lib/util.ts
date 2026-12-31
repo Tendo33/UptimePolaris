@@ -70,8 +70,16 @@ export async function readCapped(res: Response, max = BODY_CAP_BYTES): Promise<C
   return { body: new TextDecoder().decode(buf), truncated, error };
 }
 
-export function daysUntil(iso: string): number {
-  return (Date.parse(iso) - Date.now()) / 86400000;
+// Date.parse normalizes impossible days. Only CT records may omit the UTC suffix.
+// Date.parse 会自动进位无效日期；仅 CT 记录允许省略 UTC 后缀。
+export function parseProbeTimestamp(value: unknown, source: 'ct' | 'rdap'): number {
+  if (typeof value !== 'string') return NaN;
+  const match = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/.exec(value);
+  if (!match || (source === 'rdap' ? !match[2] : match[1]?.length > 6)) return NaN;
+  const day = Date.parse(value.slice(0, 10) + 'T00:00:00Z');
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10)) return NaN;
+  if (Number(value.slice(11, 13)) > 23 || Number(value.slice(14, 16)) > 59 || Number(value.slice(17, 19)) > 59) return NaN;
+  return Date.parse(match[2] ? value : value + 'Z');
 }
 
 export function clampInteger(v: number, lo: number, hi: number): number {

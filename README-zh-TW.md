@@ -39,7 +39,7 @@
 
 ## 功能
 
-- **服務與心跳監控**：支援 HTTP、TCP 與 Push 被動心跳，可附加 SSL 憑證、網域到期與 DNS 檢查；Go 後端額外原生支援 UDP、ICMP、DNS、TLS 與 WebSocket，內網服務可交由 Agent 代理探測。
+- **服務與心跳監控** — HTTP / TCP / SSH / RDAP / DNS / WebSocket / Push
 - **可訂閱擴充監控**：支援訂閱其他站台的公開網站狀態與模型狀態並彙總展示。預設接入[官方訂閱儲存庫](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions)（內建 Uptime Kuma、Polaris、Statuspage、JSON 等範本），也可加入第三方儲存庫或匯入自訂 JSON 描述檔。
 - **主機探針**：搭配 Rust 撰寫的輕量探針 [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent)（支援 Linux / macOS / Windows 及 Docker），採集 CPU、記憶體、磁碟、負載、網路等指標，支援資源閾值告警與機器比較。
 - **AI 模型監控**：支援 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 與 Gemini 協定（相容中轉閘道與本機模型），支援從通路匯入模型、自訂請求參數與獨立展示頁。
@@ -54,7 +54,7 @@
 | --- | --- | --- |
 | 執行方式 | Cloudflare Workers | 自有伺服器 / Docker |
 | 資料庫 | D1 或 PostgreSQL | SQLite 或 PostgreSQL |
-| 直接探測協定 | HTTP、TCP（UDP、ICMP 透過 Agent） | HTTP、TCP、UDP、ICMP、DNS、TLS、WebSocket |
+| 直接探測協定 | HTTP、HTTP 鏈路、TCP、SSH、RDAP、DNS (DoH)、WebSocket、Redis、SMTP、IMAP、MQTT、SOCKS5、HTTP Proxy、FTP、FTPS、SFTP、POP3、AMQP、LDAP、Memcached、MongoDB | Worker + UDP, ICMP, TLS, PostgreSQL, MySQL, gRPC, [QUIC, NTP, STUN, SNMP](docs/backends.md) |
 | 最短檢查間隔 | 60 秒 | 5 秒 |
 | 大規模分批 | 選用 Cloudflare Queue | 行程內常駐排程 |
 | 主題儲存 | R2（選用） | 本機資料目錄 |

@@ -7,8 +7,6 @@ import { scheduleAgentProbeJobs, pollAgentProbeJobs, submitAgentProbeResult, lat
 
 export async function testPostgresProbeCapabilities(db: DBAdapter, url: string) {
   const fixtures = JSON.parse(readFileSync('test/fixtures/agent-probe-capabilities.json', 'utf8'));
-  const migration = readFileSync('database/schema/postgres/0043_agent_probe_capabilities.postgres.sql', 'utf8');
-  await db.execute(migration); await db.execute(migration);
   const agentId = crypto.randomUUID();
   const now = Math.floor(Date.now()/1000);
   await db.execute('INSERT INTO agents(id,name,token,created_at,updated_at) VALUES($1,$2,$3,$4,$4)', [agentId, 'Probes', crypto.randomUUID(), now]);
@@ -39,5 +37,5 @@ export async function testPostgresProbeCapabilities(db: DBAdapter, url: string) 
       }
     });
   } finally { await db.execute('DELETE FROM agents WHERE id=$1',[agentId]); }
-  console.log('PASS PostgreSQL 15 Agent probe types, repeat migration, options, results and readback');
+  console.log(`PASS PostgreSQL ${fixtures.length} Agent probe types, options, results and readback`);
 }

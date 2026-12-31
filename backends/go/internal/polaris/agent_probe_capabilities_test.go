@@ -82,6 +82,22 @@ func testAgentProbeCapabilities(t *testing.T, newServer func(*testing.T) *testSe
 			code, response = s.request(t, "POST", "/api/monitors", multiInput, true)
 			expectStatus(t, code, 201, response)
 			multi, _ := s.app.store.get(ctx, "monitor", str(response, "id"))
+			if opts["password"] != nil {
+				path := "/api/monitors/" + id
+				visible := clone(opts)
+				delete(visible, "password")
+				code, response = s.request(t, "PUT", path, Object{"options_json": visible}, true)
+				expectStatus(t, code, 200, response)
+				visible["check_source"] = Object{"type": "agent", "agent_id": agents[1]["id"]}
+				more := clone(multiOpts)
+				delete(more, "password")
+				for _, next := range []Object{visible, more} {
+					code, response = s.request(t, "PUT", path, Object{"options_json": next}, true)
+					if code != 400 || response["error"] != "middleware_credentials_invalid" {
+						t.Fatal("saved credential sent to new node", code, response)
+					}
+				}
+			}
 			capabilities(0, []string{})
 			for _, item := range []struct {
 				id      string
@@ -124,7 +140,7 @@ func testAgentProbeCapabilities(t *testing.T, newServer func(*testing.T) *testSe
 			if encode(job["options"]) != encode(fixture["options"]) {
 				t.Fatal("options", job)
 			}
-			if kind == "tls" && integer(job, "warn_days") != 30 {
+			if (kind == "tls" || kind == "rdap") && integer(job, "warn_days") != 30 {
 				t.Fatal(job)
 			}
 			body := Object{"run_id": job["run_id"], "lease_token": job["lease_token"], "observed_at": now, "status": 1, "status_code": 200, "latency_ms": 25, "message": "ok", "addons": Object{}}
@@ -144,7 +160,10 @@ func testAgentProbeCapabilities(t *testing.T, newServer func(*testing.T) *testSe
 				t.Fatal(response)
 			}
 			saved, _ := s.app.store.get(ctx, "probe_job", str(job, "run_id"))
-			want, _ := probeResultDetails(kind, object(fixture["result"]), 2)
+			want, valid := probeResultDetails(kind, body, 2)
+			if !valid {
+				t.Fatal("invalid probe fixture", kind)
+			}
 			if encode(saved["primary"]) != encode(want) {
 				t.Fatal(saved)
 			}

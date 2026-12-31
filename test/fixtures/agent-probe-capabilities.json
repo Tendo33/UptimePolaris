@@ -17,6 +17,20 @@
     "result": {}
   },
   {
+    "type": "ssh",
+    "target": "example.com:2222",
+    "options": {
+      "host_key_fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "result": {}
+  },
+  {
+    "type": "rdap",
+    "target": "example.com",
+    "options": {},
+    "result": { "days_left": 45, "registration": { "registrar": "example registrar", "statuses": ["active"] } }
+  },
+  {
     "type": "udp",
     "target": "example.com:53",
     "options": {
@@ -185,5 +199,19 @@
       "tls": true
     },
     "result": {}
-  }
+  },
+  {"type": "quic", "target": "example.com:443", "options": {"alpn": "h3", "serverName": "example.com"}, "result": {}},
+  {"type": "ntp", "target": "example.com:123", "options": {"maxOffsetMs": 500}, "result": {}},
+  {"type": "stun", "target": "example.com:3478", "options": {}, "result": {}},
+  {"type": "socks5", "target": "example.com:1080", "options": {}, "result": {}},
+  {"type": "http_proxy", "target": "example.com:8080", "options": {"serverName": "example.com", "tls": true}, "result": {}},
+  {"type": "ftp", "target": "example.com:21", "options": {}, "result": {}},
+  {"type": "ftps", "target": "example.com:990", "options": {"serverName": "example.com"}, "result": {}},
+  {"type": "sftp", "target": "example.com:22", "options": {"username": "monitor", "password": "fixture-only", "host_key_fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}, "result": {}},
+  {"type": "pop3", "target": "example.com:995", "options": {"serverName": "example.com", "tls": true}, "result": {}},
+  {"type": "amqp", "target": "example.com:5671", "options": {"serverName": "example.com", "tls": true}, "result": {}},
+  {"type": "ldap", "target": "example.com:636", "options": {"serverName": "example.com", "tls": true}, "result": {}},
+  {"type": "memcached", "target": "example.com:11211", "options": {"serverName": "example.com", "tls": true}, "result": {}},
+  {"type": "mongodb", "target": "example.com:27017", "options": {"serverName": "example.com", "tls": true}, "result": {}},
+  {"type": "snmp", "target": "example.com:161", "options": {"password": "fixture-only"}, "result": {}}
 ]

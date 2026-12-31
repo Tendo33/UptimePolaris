@@ -42,6 +42,12 @@ func TestPostgresMigrationAndRuntime(t *testing.T) {
 	code, createdIncident := s.request(t, "POST", "/api/admin/incidents", Object{"title": "Migration incident", "message": "Initial timeline", "status": "resolved", "is_public": true, "monitor_ids": []string{id}}, true)
 	expectStatus(t, code, 201, createdIncident)
 	incidentID := str(object(createdIncident["incident"]), "id")
+	if _, e = s.app.store.db.Exec(`INSERT INTO agent_latency_targets(id,name,protocol,host,port,created_at,updated_at,endpoint_epoch) VALUES ('fixture-target','Edge','tcp','example.com',22,'2026-01-01','2026-01-02','second-endpoint')`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.app.store.db.Exec(`INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,checked_at,target_version,endpoint_epoch) VALUES ('old','fixture-target','fixture-agent',20,1,'2026-01-01','old-version',''),('new','fixture-target','fixture-agent',7,1,'2026-01-02','new-version','second-endpoint')`); e != nil {
+		t.Fatal(e)
+	}
 	code, result = s.request(t, "POST", "/api/admin/database-migration/preview", Object{"url": target}, true)
 	expectStatus(t, code, 200, result)
 	if result["targetNeedsInitialization"] != true || integer(result, "totalRows") < 3 {
@@ -60,6 +66,12 @@ func TestPostgresMigrationAndRuntime(t *testing.T) {
 	expectStatus(t, code, 200, result)
 	if result["copied"] != true {
 		t.Fatal(result)
+	}
+	if e = probe.QueryRow(`SELECT count(*) FROM agent_latency_samples s JOIN agent_latency_targets t ON s.target_id=t.id WHERE (s.id='old' AND s.endpoint_epoch='' AND s.target_version='old-version') OR (s.id='new' AND s.endpoint_epoch=t.endpoint_epoch AND t.endpoint_epoch='second-endpoint' AND s.target_version='new-version')`).Scan(&count); e != nil || count != 2 {
+		t.Fatal("latency migration lost sample identity", count, e)
+	}
+	if e = probe.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname='idx_agent_latency_samples_endpoint'`).Scan(&count); e != nil || count != 1 {
+		t.Fatal("latency migration omitted endpoint index", count, e)
 	}
 	var message, status string
 	if e = probe.QueryRow(`SELECT i.status,u.message FROM incidents i JOIN incident_updates u ON u.incident_id=i.id WHERE i.id=$1`, incidentID).Scan(&status, &message); e != nil || status != "resolved" || message != "Initial timeline" {

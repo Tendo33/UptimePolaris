@@ -186,6 +186,8 @@ export interface DnsOptions {
   expected?: string;
   /** DoH endpoint. Defaults to DEFAULT_DOH_RESOLVER. / DoH 端点，默认为 DEFAULT_DOH_RESOLVER。 */
   resolver?: string;
+  transport?: 'doh';
+  requireAD?: boolean;
 }
 export interface PushOptions extends MonitorAlertOptions {
   // Push uses the interval and token columns.
@@ -307,6 +309,8 @@ export interface DnsAddonReading {
  * 单个监控的实时状态。所有监控共用一条 D1 行；结构保持扁平且精简，降低 JSON 重写成本。
  */
 export interface LiveEntry extends ProbeResultDetails {
+  rdapTarget?: string;
+  rdapBaseline?: ProbeResultDetails['registration'];
   revision?: string;
   consensus_round?: number;
   consensus_version?: string;

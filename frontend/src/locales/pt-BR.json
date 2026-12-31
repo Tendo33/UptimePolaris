@@ -530,7 +530,11 @@
     "layoutBlockAiSpecializedChecks": "Verificações especializadas",
     "layoutBlockAiCheckHistory": "Histórico de verificações",
     "layoutPreviewMaintenanceSlot": "Avisos de manutenção programada aparecem aqui quando ativos.",
-    "latencyJitter": "Jitter"
+    "latencyJitter": "Jitter",
+    "latencyLossWindow": "Perda {count, plural, one {na última sondagem} other {nas últimas # sondagens}}",
+    "latencyStatusWindow": "Estado {count, plural, one {da última sondagem} other {das últimas # sondagens}}",
+    "latencyNoProbes": "Ainda não há sondagens",
+    "latencyProbesPaused": "Sondagem de latência pausada"
   },
   "ai": {
     "title": "Modelos de IA",

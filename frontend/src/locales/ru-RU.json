@@ -530,7 +530,11 @@
     "layoutBlockAiSpecializedChecks": "Специализированные проверки",
     "layoutBlockAiCheckHistory": "История проверок",
     "layoutPreviewMaintenanceSlot": "Уведомления о плановом обслуживании будут показаны здесь.",
-    "latencyJitter": "Джиттер"
+    "latencyJitter": "Джиттер",
+    "latencyLossWindow": "Потери за {count, plural, one {последнюю # проверку} few {последние # проверки} many {последние # проверок} other {последние # проверки}}",
+    "latencyStatusWindow": "Состояние {count, plural, one {последней # проверки} few {последних # проверок} many {последних # проверок} other {последних # проверок}}",
+    "latencyNoProbes": "Проверок пока нет",
+    "latencyProbesPaused": "Измерение задержки приостановлено"
   },
   "ai": {
     "title": "Модели ИИ",

@@ -6,18 +6,14 @@ import {
   type CheckConsensus,
   type CheckNode,
 } from '../../../../shared/monitor-consensus';
-import { isProbeMonitorType } from '../../../../shared/backend-capabilities';
-import { requiresAgentProbe } from '../../../../shared/probe-capabilities';
+import { isActiveProbeType, requiresAgentProbe } from '../../../../shared/probe-capabilities';
 import { parseOptions } from './options';
 import type { MonitorType } from './types';
 
 export { CHECK_CONSENSUS, MAX_CHECK_SOURCES, checkNodeId, multiProbeOptionsError };
 export type { CheckConsensus, CheckNode };
 
-/** All non-passive probe types support single-node and multi-node Agent probing. / 所有非被动探测类型均支持单节点与多节点 Agent 拨测。 */
-export function supportsAgentProbe(type: string): boolean {
-  return isProbeMonitorType(type);
-}
+export const supportsAgentProbe = isActiveProbeType;
 
 export type ProbeMode = 'single' | 'multi';
 
@@ -128,6 +124,7 @@ export function stripMultiProbeOptions(optionsJson: string | null | undefined): 
 export function normalizeMultiProbeForType(
   optionsJson: string | null | undefined,
   type: MonitorType,
+  local: 'worker' | 'server' = 'server',
 ): string {
   const current = { ...parseOptions<Record<string, unknown>>(optionsJson) };
   if (!supportsAgentProbe(type)) {
@@ -136,7 +133,7 @@ export function normalizeMultiProbeForType(
     return JSON.stringify(current);
   }
   if (!Array.isArray(current.check_sources)) return JSON.stringify(current);
-  if (requiresAgentProbe(type)) {
+  if (requiresAgentProbe(type, local)) {
     current.check_sources = (current.check_sources as CheckNode[]).filter((node) => node?.type === 'agent');
   }
   return JSON.stringify(current);
@@ -148,9 +145,5 @@ export function validateMultiProbeSelection(
   localSource: 'server' | 'worker',
 ): string | null {
   const options = parseOptions<Record<string, unknown>>(optionsJson);
-  const direct = multiProbeOptionsError(type, options, localSource);
-  if (direct === 'check_sources_type_unsupported' && supportsAgentProbe(type)) {
-    return multiProbeOptionsError('http', options, localSource);
-  }
-  return direct;
+  return multiProbeOptionsError(type, options, localSource);
 }

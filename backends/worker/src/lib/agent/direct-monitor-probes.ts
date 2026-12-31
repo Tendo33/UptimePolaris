@@ -1,3 +1,4 @@
+import { parseProbeResultDetails } from '../../../../../shared/probe-results';
 import type { Context } from 'hono';
 import { DIRECT_MONITOR_PROBE_CAPABILITY, directMonitorProbeStatus, directProbeConfigVersion, monitorTargetsVersion, parseDirectMonitorProbeSamples, type DirectMonitorProbeTarget, type MonitorProbeResults, type MonitorTargetsConfig } from '../../../../../shared/agent-monitor-probes';
 import { DIRECT_LATENCY_CAPABILITY, latencyETagMatches } from '../../../../../shared/agent-latency';
@@ -76,9 +77,10 @@ export async function submitDirectMonitorProbeResults(env: Env, agent: Agent, in
       if (sample.source_version !== target.source_version) throw new MonitorProbeRequestError('monitor_target_stale', 409);
       const status = directMonitorProbeStatus(sample, target, now);
       if (status === null) throw new MonitorProbeRequestError('probe_results_invalid', 400);
+      const addons = sample.registration ? { ...sample.addons as object, primary: { registration: parseProbeResultDetails(target.type, sample, 0)!.registration } } : sample.addons;
       return { sql: hostSQL(reader, 'INSERT INTO monitor_probe_samples(monitor_id,node_id,scheduled_at,source_version,observed_at,status,latency_ms,status_code,message,steps_json,days_left,records_json,addons_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(monitor_id,node_id,scheduled_at,source_version) DO NOTHING'),
         params: [sample.monitor_id, agent.id, sample.scheduled_at, sample.source_version, sample.observed_at, status, sample.latency_ms,
-          sample.status_code, sample.message, JSON.stringify(sample.steps ?? null), sample.days_left ?? null, JSON.stringify(sample.records ?? null), JSON.stringify(sample.addons ?? {})] };
+          sample.status_code, sample.message, JSON.stringify(sample.steps ?? null), sample.days_left ?? null, JSON.stringify(sample.records ?? null), JSON.stringify(addons ?? {})] };
     });
     return { current, live: live!, monitors, writes };
   };

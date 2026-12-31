@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sendAgentFrame } from '../helpers/agent-websocket.mjs';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
@@ -57,6 +58,8 @@ try {
     assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(result)}`);
     return result;
   };
+  const presentation = await request('/api/admin/presentation');
+  await request('/api/admin/presentation', 'PUT', { config: { ...presentation.config, agentEnabled: true }, revision: presentation.revision });
   const agent = await request('/api/admin/agents', 'POST', { name: 'Direct' }, 201);
   const other = await request('/api/admin/agents', 'POST', { name: 'Legacy' }, 201);
   const basic = capabilities => ({ name: 'Probe', cpu_cores: 1, mem_total: 1024, version: '0.3.3', transport: 'http', report_interval_secs: 60, capabilities });
@@ -112,14 +115,7 @@ try {
   const upgrade = await fetch(`/api/public/agent/${agent.token}`, 'GET', undefined, { Upgrade: 'websocket' });
   assert.equal(upgrade.status, 101);
   const ws = upgrade.webSocket; ws.accept();
-  const replies = [];
-  ws.addEventListener('message', event => replies.push(JSON.parse(event.data)));
-  const send = async message => {
-    ws.send(JSON.stringify(message));
-    for (let i = 0; !replies.length && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.ok(replies.length, 'WebSocket response');
-    return replies.shift();
-  };
+  const send = message => sendAgentFrame(ws, message);
   for (const item of cases.filter(item => !item.valid)) {
     const invalid = { ...item.sample, ...(Object.hasOwn(item.sample, 'target_id') && typeof item.sample.target_id === 'string' && item.sample.target_id.trim() ? { target_id: tcp.id } : {}) };
     assert.equal((await request(path, 'POST', { samples: [sample, invalid] }, 400)).error, 'latency_results_invalid', item.name);
@@ -193,13 +189,39 @@ try {
     if ('active' in change) await request(`/api/admin/agents/${agent.id}/active`, 'POST', { active: true });
     else await request(`/api/admin/agents/${agent.id}/probe`, 'POST', { enabled: true });
   }
-  await request(`/api/admin/agent-latency-targets/${tcp.id}`, 'PUT', { host: 'changed.example' });
+  const editPath = `/api/admin/agent-latency-targets/${tcp.id}`;
+  const readSummary = async () => (await request(`/api/public/agents/${agent.id}`)).agent.latency_summaries.find(target => target.target_id === tcp.id);
+  const readRange = async () => (await request(`/api/public/agents/${agent.id}/latency?range=24h`)).targets.find(target => target.target_id === tcp.id);
+  const oldFailure = { ...sample, observed_at: fixture.now - 66, success: false, latency_ms: null, error: 'old port' };
+  assert.equal((await request(path, 'POST', { samples: [oldFailure] })).accepted, 1);
+  assert.equal((await readRange()).points.length, 67);
+  const before = await readSummary();
+  assert.equal(before.baseline_sample_count, 66);
+  assert.equal(before.baseline_ms, sample.latency_ms);
+  await request(editPath, 'PUT', { port: 22 });
+  assert.deepEqual((await readSummary()).points, []);
+  assert.equal((await readRange()).avg_ms, null);
   assert.equal((await request(path, 'POST', { samples: [sample] }, 409)).error, 'latency_target_stale');
   assert.equal((await send(frame([sample]))).error.code, -32009);
   const nextVersion = (await request(configPath)).latency_targets.find(target => target.id === tcp.id).target_version;
   assert.notEqual(nextVersion, sample.target_version);
-  assert.equal((await request(path, 'POST', { samples: [{ ...sample, target_version: nextVersion }] })).accepted, 1);
-  await request(`/api/admin/agent-latency-targets/${tcp.id}`, 'PUT', { enabled: false });
+  assert.equal((await request(path, 'POST', { samples: [{ ...sample, target_version: nextVersion, latency_ms: 3 }] })).accepted, 1);
+  const current = await readSummary();
+  assert.deepEqual(current.points.map(point => point.latency_ms), [3]);
+  assert.equal(current.loss_percent, 0);
+  assert.equal(current.baseline_sample_count, 1);
+  assert.equal(current.baseline_ms, null);
+  assert.equal(current.jitter_ms, null);
+  assert.equal((await readRange()).avg_ms, 3);
+  const renamed = await request(editPath, 'PUT', { name: 'Renamed', agent_ids: [agent.id], sort_order: 2 });
+  assert.equal(Object.hasOwn(renamed.target, 'endpoint_epoch'), false);
+  assert.doesNotMatch(JSON.stringify(await request('/api/admin/agent-latency-targets')), /endpoint_epoch/);
+  assert.deepEqual((await readSummary()).points, current.points);
+  await request(editPath, 'PUT', { port: 443 });
+  assert.deepEqual((await readSummary()).points, []);
+  assert.deepEqual((await readRange()).points, []);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM agent_latency_samples WHERE target_id=?').bind(tcp.id).first()).n, 68);
+  await request(editPath, 'PUT', { enabled: false });
   await rejectTarget(tcp.id);
   ws.close();
   const jobs = (await request(`/api/public/agent/jobs/${other.token}`)).jobs;

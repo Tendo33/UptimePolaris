@@ -1,3 +1,4 @@
+import { Tooltip } from '@heroui/react';
 import { CountryFlag } from '@/admin/components/CountryFlag';
 import { OsBadge } from '@/admin/components/OsBadge';
 import { formatBytes, formatRate } from '@/admin/format';
@@ -31,6 +32,8 @@ export interface MachineItemProps {
 }
 
 const PADDING = { compact: 'p-3.5 gap-2.5', normal: 'p-4 gap-3', comfortable: 'p-5 gap-3.5' } as const;
+
+const LOSS_STATUS_POINTS = 6;
 
 const METRIC_INK: Record<Tone, string> = {
   up: 'text-[var(--polaris-ink)]',
@@ -264,11 +267,22 @@ export const ServerCard = memo(function ServerCard({ server, href, now, pinned, 
       {/* Outbound latency summaries */}
       {summaries.length > 0 ? (
         <div className="flex flex-col gap-1.5 border-t border-[var(--polaris-line-soft)] pt-2.5">
+          {ext.latency_probes_paused ? (
+            <p className="text-tiny text-[var(--polaris-ink-2)]">{t('latencyProbesPaused')}</p>
+          ) : null}
           {summaries.map((item) => {
             const toneCtx = { expected_ms: item.expected_ms, baseline_ms: item.baseline_ms };
             const msTone = latencyTone(item.latest_ms, toneCtx);
             const jTone = jitterTone(item.jitter_ms, toneCtx);
+            const points = item.points ?? [];
+            const loss = points.length ? `${item.loss_percent.toFixed(1)}%` : '—';
             const lTone = lossTone(item.loss_percent);
+            const lossWindow = points.length
+              ? `${t('latencyLossWindow', { count: points.length })}: ${loss}`
+              : t('latencyNoProbes');
+            const statusWindow = points.length
+              ? t('latencyStatusWindow', { count: Math.min(points.length, LOSS_STATUS_POINTS) })
+              : null;
             return (
               <div key={item.target_id} className="flex items-center gap-1.5 text-[11px]">
                 <span className="min-w-0 flex-1 truncate text-[var(--polaris-ink-2)]" title={item.name}>
@@ -309,19 +323,29 @@ export const ServerCard = memo(function ServerCard({ server, href, now, pinned, 
                   expectedMs={item.expected_ms}
                   baselineMs={item.baseline_ms}
                 />
-                <span
-                  className={clsx(
-                    'polaris-num w-9 shrink-0 text-right font-mono text-[10.5px]',
-                    lTone === 'down'
-                      ? 'font-semibold text-danger-600'
-                      : lTone === 'warn'
-                        ? 'text-warning-700'
-                        : 'text-[var(--polaris-ink-4)]',
-                  )}
+                <Tooltip
+                  content={<div>{lossWindow}{statusWindow ? <div className="hidden 2xl:block">{statusWindow}</div> : null}</div>}
+                  delay={300}
+                  closeDelay={0}
                 >
-                  {`${item.loss_percent.toFixed(1)}%`}
-                </span>
-                <MiniLossStrip points={item.points ?? []} maxPoints={6} className="hidden 2xl:flex" />
+                  <span tabIndex={0} className="inline-flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline focus-visible:outline-1">
+                    <span className="sr-only">{lossWindow}{statusWindow ? <span className="hidden 2xl:inline">{`; ${statusWindow}`}</span> : null}</span>
+                    <span
+                      aria-hidden="true"
+                      className={clsx(
+                        'polaris-num w-9 shrink-0 text-right font-mono text-[10.5px]',
+                        lTone === 'down'
+                          ? 'font-semibold text-danger-600'
+                          : lTone === 'warn'
+                            ? 'text-warning-700'
+                            : 'text-[var(--polaris-ink-4)]',
+                      )}
+                    >
+                      {loss}
+                    </span>
+                    <MiniLossStrip points={points} maxPoints={LOSS_STATUS_POINTS} className="hidden 2xl:flex" />
+                  </span>
+                </Tooltip>
               </div>
             );
           })}

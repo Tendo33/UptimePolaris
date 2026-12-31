@@ -39,7 +39,7 @@
 
 ## 功能
 
-- **服务与心跳监控**：支持 HTTP、TCP 与 Push 被动心跳，可附加 SSL 证书、域名到期与 DNS 检查；Go 后端额外原生支持 UDP、ICMP、DNS、TLS 和 WebSocket，内网服务可交由 Agent 代理探测。
+- **服务与心跳监控**：支持 HTTP、TCP、SSH、RDAP、DNS、WebSocket 与 Push 被动心跳。[按协议选择 Worker、Go 或 Agent](docs/usage.md#服务协议与探测来源)。
 - **可订阅拓展监控**：支持订阅其他站点的公开网站状态与模型状态并汇总展示。默认接入[官方订阅仓库](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions)（内置 Uptime Kuma、Polaris、Statuspage、JSON 等模板），也可添加第三方仓库或导入自定义 JSON 描述文件。
 - **主机探针**：配套 Rust 编写的轻量探针 [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent)（支持 Linux / macOS / Windows 及 Docker），采集 CPU、内存、磁盘、负载、网络等指标，支持资源阈值告警与机器对比。
 - **AI 模型监控**：支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini 协议（兼容中转网关与本地模型），支持从渠道导入模型、自定义请求参数与独立展示页。
@@ -54,7 +54,7 @@
 | --- | --- | --- |
 | 运行方式 | Cloudflare Workers | 自有服务器 / Docker |
 | 数据库 | D1 或 PostgreSQL | SQLite 或 PostgreSQL |
-| 直接探测协议 | HTTP、TCP（UDP、ICMP 通过 Agent） | HTTP、TCP、UDP、ICMP、DNS、TLS、WebSocket |
+| 直接探测协议 | HTTP、HTTP 链路、TCP、SSH、RDAP、DNS（DoH）、WebSocket、Redis、SMTP、IMAP、MQTT、SOCKS5、HTTP Proxy、FTP、FTPS、SFTP、POP3、AMQP、LDAP、Memcached、MongoDB | 左列协议，以及 UDP、ICMP、TLS、QUIC、NTP、STUN、SNMP、数据库等，见[后端选择](docs/backends.md) |
 | 最短检查间隔 | 60 秒 | 5 秒 |
 | 大规模分批 | 可选 Cloudflare Queue | 进程内常驻调度 |
 | 主题存储 | R2（可选） | 本地数据目录 |

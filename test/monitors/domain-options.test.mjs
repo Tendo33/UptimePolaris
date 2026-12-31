@@ -23,7 +23,9 @@ const unread = (status, name) => new Response(new ReadableStream({
   start(controller) { controller.enqueue(new TextEncoder().encode('unread response')); },
   cancel() { cancelled.push(name); },
 }), { status });
-globalThis.fetch = async input => {
+const signals = [];
+globalThis.fetch = async (input, { signal }) => {
+  signals.push(signal);
   if (failure) throw failure;
   if (String(input).includes('data.iana.org')) {
     if (bootstrapStatus !== 200) return unread(bootstrapStatus, 'bootstrap');
@@ -42,7 +44,21 @@ try {
     assert.deepEqual(cancelled, ['bootstrap', 'rdap']);
   }
   bootstrapStatus = 200; rdapStatus = 200;
-  for (const value of [undefined, null, 0, '', 'not-a-date', '999999-01-01']) {
+  signals.length = 0;
+  const short = new ExternalRequestBudget(now + 999);
+  await assert.rejects(check(short), ExternalDeadlineExceeded);
+  assert.equal(signals.length, 0, 'no bootstrap request outside the queue window');
+  expiry = new Date(now + 90 * 86400000).toISOString();
+  const ready = new ExternalRequestBudget(now + 1000);
+  assert.equal((await check(ready)).status, 1);
+  assert.equal(signals.length, 2);
+  assert.ok(signals[0] instanceof AbortSignal);
+  assert.equal(signals[0], signals[1], 'bootstrap and registry share a single probe timeout');
+  await assert.rejects(check(short), ExternalDeadlineExceeded);
+  assert.equal(signals.length, 2, 'a cached bootstrap must not bypass the registry deadline');
+  assert.equal((await check(ready)).status, 1);
+  assert.equal(ready.remaining, 47, 'cold lookup uses two requests, warm lookup uses one');
+  for (const value of [undefined, null, 0, '', 'not-a-date', '999999-01-01', '2099-02-30T00:00:00Z', '2099-01-01T00:00:00', '2099-01-01T24:00:00Z']) {
     expiry = value;
     const result = await check();
     assert.equal(result.status, 2);
@@ -56,6 +72,8 @@ try {
     assert.equal(result.status, days > 14 ? 1 : 2);
     assert.equal(result.daysLeft, days);
   }
+  expiry = '2099-03-01T00:30:00.123456789+01:00';
+  assert.equal((await check()).daysLeft, (Date.parse('2099-02-28T23:30:00.123Z') - now) / 86400000);
   now += 25 * 3600000;
   for (const error of [new ExternalBudgetExceeded(), new ExternalDeadlineExceeded()]) {
     failure = error;

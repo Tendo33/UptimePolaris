@@ -177,7 +177,9 @@ try {
   await request('/api/public/agent/push/' + agent.token, { method: 'POST', body: { method: 'basicReport', params: basic }, admin: false });
   const live = await db.prepare('SELECT probe_capabilities FROM machine_live WHERE agent_id=?').bind(agent.id).first();
   assert.deepEqual(JSON.parse(live.probe_capabilities), capabilities);
-  const overflow = { ...basic, capabilities: Array.from({ length: 33 }, (_, i) => 'cap_' + i) };
+  const full = { ...basic, capabilities: Array.from({ length: 64 }, (_, i) => 'cap_' + i) };
+  await request('/api/public/agent/push/' + agent.token, { method: 'POST', body: { method: 'basicReport', params: full }, admin: false });
+  const overflow = { ...basic, capabilities: [...full.capabilities, 'overflow'] };
   await request('/api/public/agent/push/' + agent.token, { method: 'POST', body: { method: 'basicReport', params: overflow }, admin: false, status: 400 });
-  console.log('PASS Worker accepts the current 19-capability Agent announcement and retains a 32-entry limit');
+  console.log('PASS Worker accepts the current Agent announcement and enforces a 64-entry limit');
 } finally { await mf.dispose(); }

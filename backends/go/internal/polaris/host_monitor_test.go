@@ -426,6 +426,61 @@ func testHostMonitorAPI(t *testing.T, s *testServer) {
 	if len(array(object(array(full["targets"])[0])["points"])) != 27 {
 		t.Fatal("range truncated", full)
 	}
+	probePath := "/api/admin/agents/" + id + "/probe"
+	latencyPath := "/api/public/agents/" + id + "/latency?range=1h"
+	call("POST", probePath, Object{"enabled": false}, true, 200)
+	paused := object(call("GET", "/api/public/agents/"+id, nil, false, 200)["agent"])
+	if paused["latency_probes_paused"] != true || paused["probe_enabled"] != nil || len(array(object(array(paused["latency_summaries"])[0])["points"])) != 20 {
+		t.Fatal("paused card lost samples or omitted the public status", paused)
+	}
+	if call("GET", latencyPath, nil, false, 200)["latency_probes_paused"] != true {
+		t.Fatal("paused latency range omitted the status")
+	}
+	if len(array(call("GET", "/api/public/agent/jobs/"+str(agent, "token"), nil, false, 200)["jobs"])) != 0 {
+		t.Fatal("disabled agent received jobs")
+	}
+	call("POST", probePath, Object{"enabled": true}, true, 200)
+	if call("GET", latencyPath, nil, false, 200)["latency_probes_paused"] != nil {
+		t.Fatal("resuming probes left the range paused")
+	}
+	targetPath := "/api/admin/agent-latency-targets/" + str(target, "id")
+	call("PUT", targetPath, Object{"is_public": false}, true, 200)
+	call("POST", probePath, Object{"enabled": false}, true, 200)
+	privateOnly := call("GET", latencyPath, nil, false, 200)
+	if privateOnly["latency_probes_paused"] != nil || len(array(privateOnly["targets"])) != 0 {
+		t.Fatal("private-only targets must not be disclosed", privateOnly)
+	}
+	call("POST", probePath, Object{"enabled": true}, true, 200)
+	call("PUT", targetPath, Object{"is_public": true, "port": 22}, true, 200)
+	if empty := object(array(detail()["latency_summaries"])[0]); len(array(empty["points"])) != 0 || empty["latest_ms"] != nil {
+		t.Fatal("previous endpoint still shown after changing its port", empty)
+	}
+	// Schedule a distinct slot in the recent past, without sleeping for the next interval.
+	if err := s.app.scheduleLatencyJobs(ctx, now-60, id); err != nil {
+		t.Fatal(err)
+	}
+	var newJob Object
+	for _, raw := range array(call("GET", "/api/public/agent/jobs/"+str(agent, "token"), nil, false, 200)["jobs"]) {
+		row := object(raw)
+		if str(row, "monitor_id") == "latency:"+str(target, "id") {
+			newJob = row
+			break
+		}
+	}
+	if str(newJob, "target") != "example.com:22" {
+		t.Fatal("no lease for the changed endpoint", newJob)
+	}
+	newResult := clone(result)
+	newResult["run_id"], newResult["lease_token"], newResult["latency_ms"] = newJob["run_id"], newJob["lease_token"], 7
+	call("POST", resultPath, newResult, false, 200)
+	current := object(array(call("GET", "/api/public/agents/"+id+"/latency?range=1h", nil, false, 200)["targets"])[0])
+	if len(array(current["points"])) != 1 || number(current["loss_percent"]) != 0 || number(current["avg_ms"]) != 7 || integer(current, "baseline_sample_count") != 1 {
+		t.Fatal("old samples mixed with new lease", current)
+	}
+	var storedCount int
+	if err := s.app.store.db.QueryRowContext(ctx, s.app.store.query("SELECT COUNT(*) FROM agent_latency_samples WHERE target_id=?"), target["id"]).Scan(&storedCount); err != nil || storedCount != 28 {
+		t.Fatal("previous endpoint history was removed", storedCount, err)
+	}
 	if _, err := s.app.store.db.ExecContext(ctx, s.app.store.query("INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,checked_at) VALUES (?,?,?,1,1,?)"), "old", target["id"], id, hostISO(now-8*86400)); err != nil {
 		t.Fatal(err)
 	}

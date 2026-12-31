@@ -1,4 +1,7 @@
 import type { MonitorType } from './types';
+import { isServerProbe } from '../../../../shared/backend-capabilities';
+import { registrationName } from '../../../../shared/registration';
+import { sshTarget } from '../../../../shared/ssh';
 import { hasNonCanonicalHttpIPv4, isMonitorHostname } from '../../../../shared/monitor-hostname';
 import { MONITOR_ALERT_FIELDS, monitorAlertOptionsError } from '../../../../shared/monitor-alerts';
 import { isMiddlewareType, normalizeMiddlewareTarget } from '../../../../shared/middleware';
@@ -59,6 +62,8 @@ export function validateTarget(type: MonitorType, target: string): TargetError |
   if (type === 'push' || type === 'agent' || type === 'http_chain') return null;
 
   if (!t) return 'required';
+  if (type === 'rdap') return registrationName(t) ? null : 'need_hostname';
+  if (type === 'ssh' || isServerProbe(type)) return sshTarget(t) ? null : 'no_hostname';
   if (isMiddlewareType(type)) {
     if (normalizeMiddlewareTarget(type, t) !== null) return null;
     const portMatch = t.startsWith('[') ? /^\[[^\]]+\]:([0-9]+)$/.exec(t) : /^[^:]+:([0-9]+)$/.exec(t);

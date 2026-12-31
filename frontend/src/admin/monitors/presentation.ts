@@ -1,6 +1,6 @@
 import type { Tone } from '../../types/tone';
 import type { MonitorType, ProbeAgentSource } from './types';
-import { requiresAgentProbe, requiredProbeCapabilities } from '../../../../shared/probe-capabilities';
+import { isActiveProbeType, requiredProbeCapabilities } from '../../../../shared/probe-capabilities';
 
 export function probeSourceReadiness(agent: ProbeAgentSource, required: string[]): 'ready' | 'waiting' | 'disabled' | 'upgrade' | 'offline' {
   if (!agent.active || !agent.probe_enabled) return 'disabled';
@@ -10,25 +10,35 @@ export function probeSourceReadiness(agent: ProbeAgentSource, required: string[]
   return 'ready';
 }
 
-export function canUseProbeType(type: MonitorType, agents: ProbeAgentSource[]): boolean {
-  return !requiresAgentProbe(type) || agents.some(agent => probeSourceReadiness(agent, requiredProbeCapabilities(type)) === 'ready');
+export function canUseProbeType(type: MonitorType, nativeAvailable: boolean, agents: ProbeAgentSource[]): boolean {
+  if (!isActiveProbeType(type) || nativeAvailable) return true;
+  const required = requiredProbeCapabilities(type);
+  return agents.some(agent => probeSourceReadiness(agent, required) === 'ready');
 }
 
 /** The console maps semantic status colors to its own palette. / 控制台将语义状态颜色映射到自己的调色板。 */
 
-/**
- * Expiry and DNS checks are add-ons, not monitor types - see
- * `AddonChip` and `DnsChip`.
- *
- * Literal strings rather than message keys, deliberately. A protocol name is not
- * prose: `HTTP`, `TCP` and `PUSH` are identical in all nine catalogs.
- *
- * 到期与 DNS 检查是附加项而非监控类型；协议名在九种语言中相同，直接使用字面量。
- */
+/** Protocol badges; the monitor form uses localized descriptions. */
 export const TYPE_LABEL: Record<MonitorType, string> = {
   http: 'HTTP',
   http_chain: 'HTTP Chain',
   tcp: 'TCP',
+  ssh: 'SSH',
+  rdap: 'RDAP',
+  quic: 'QUIC',
+  ntp: 'NTP',
+  stun: 'STUN',
+  socks5: 'SOCKS5',
+  http_proxy: 'HTTP Proxy',
+  ftp: 'FTP',
+  ftps: 'FTPS',
+  sftp: 'SFTP',
+  pop3: 'POP3',
+  amqp: 'AMQP',
+  ldap: 'LDAP',
+  memcached: 'Memcached',
+  mongodb: 'MongoDB',
+  snmp: 'SNMP',
   udp: 'UDP',
   icmp: 'ICMP',
   dns: 'DNS',

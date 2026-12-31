@@ -46,6 +46,7 @@ func main() {
 	c := polaris.DefaultConfig()
 	flag.StringVar(&c.Addr, "addr", env("POLARIS_ADDR", c.Addr), "HTTP listen address")
 	flag.StringVar(&c.DataDir, "data-dir", env("POLARIS_DATA_DIR", c.DataDir), "Persistent data directory")
+	flag.StringVar(&c.ProxyHealthURL, "proxy-health-url", env("POLARIS_PROXY_HEALTH_URL", ""), "Operator-owned HTTPS health endpoint for local proxy clients")
 	flag.StringVar(&c.FrontendDir, "frontend-dir", env("POLARIS_FRONTEND_DIR", c.FrontendDir), "Shared frontend build directory")
 	flag.StringVar(&c.DatabaseURL, "database-url", env("POLARIS_DATABASE_URL", ""), "SQLite file or PostgreSQL URL")
 	flag.Lookup("database-url").DefValue = ""

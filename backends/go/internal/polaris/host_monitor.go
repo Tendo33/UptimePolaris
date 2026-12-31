@@ -44,6 +44,9 @@ func (a *App) hostViewWithLatency(ctx context.Context, agent, live Object, publi
 		summaries = []Object{}
 	}
 	out["latency_summaries"] = summaries
+	if public && latencyProbesPaused(agent, summaries) {
+		out["latency_probes_paused"] = true
+	}
 	return out, nil
 }
 func (a *App) updateHost(w http.ResponseWriter, r *http.Request) error {

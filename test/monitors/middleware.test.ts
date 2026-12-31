@@ -12,7 +12,8 @@ for (const row of fixtures.fields) assert.equal(middlewareFieldsError(row.fields
 for (const type of MIDDLEWARE_TYPES) {
   assert.ok(MONITOR_TYPES.includes(type));
   assert.ok(WORKER_MONITOR_TYPES.includes(type));
-  assert.ok(!WORKER_NATIVE_TYPES.includes(type));
+  const native = ['redis', 'mqtt', 'smtp', 'imap'].includes(type);
+  assert.equal(WORKER_NATIVE_TYPES.includes(type), native);
   const row = { type, options_json: JSON.stringify({ username: 'probe', password: 'orchid/probe+value' }) };
   const view = middlewareMonitorView(row);
   assert.equal(view.hasPassword, true);
@@ -20,6 +21,6 @@ for (const type of MIDDLEWARE_TYPES) {
   assert.ok(row.options_json.includes('orchid/probe+value'));
   assert.equal(publicTarget('user:hidden@example.com:6379', type), 'example.com:6379');
   assert.equal(publicMessage(type, 0, 'orchid/probe+value'), `${type.toUpperCase()} check failed`);
-  assert.equal((await runCheck({ type } as Monitor)).message, 'monitor_type_unsupported');
+  if (!native) assert.equal((await runCheck({ type } as Monitor)).message, 'monitor_type_unsupported');
 }
 console.log(`PASS middleware shared contract: ${fixtures.validation.length} options, ${fixtures.targets.length} targets, ${fixtures.fields.length} fields`);

@@ -195,20 +195,7 @@ export function serializeMiddlewareOptions(
     }
   }
 
-  const hasExternalSource =
-    Array.isArray(outRecord.check_sources) ||
-    (Boolean(outRecord.check_source) && typeof outRecord.check_source === 'object' && (outRecord.check_source as { type?: string }).type === 'agent');
-  const validationTarget = hasExternalSource
-    ? (() => {
-        const copy = { ...outRecord };
-        delete copy.check_sources;
-        delete copy.check_consensus;
-        copy.check_source = { type: 'server' };
-        return copy;
-      })()
-    : out;
-
-  const error = middlewareOptionsError(type, validationTarget);
+  const error = middlewareOptionsError(type, out, context?.backendSource);
   return { options: out, error };
 }
 

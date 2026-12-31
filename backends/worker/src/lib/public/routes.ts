@@ -1,6 +1,6 @@
 import { queryAgentHistory } from '../agent/history';
 import { hostViews } from '../agent/host-monitor';
-import { latencySummaries } from '../agent/latency';
+import { latencySummaries, publicLatencyFields } from '../agent/latency';
 import { queryMonitorHistory } from '../analytics-engine';
 import { isActiveProbeType } from '../../../../../shared/probe-capabilities';
 /**
@@ -102,6 +102,7 @@ publicRoutes.get('/api/public/agent/detail/:numId', async (c) => {
   const agent = await db.queryOne<Record<string, unknown>>(`SELECT * FROM agents WHERE id=${db.type === 'postgres' ? '$1' : '?'}`, [monitor.agent_id]);
   const host = agent ? (await hostViews(c.env, [agent], now, true)).get(String(agent.id)) : {};
   const summaries = await latencySummaries(c.env, [monitor.agent_id!], true, undefined, now);
+  const latency = publicLatencyFields(agent, summaries.get(monitor.agent_id!) ?? []);
   const online = live && Number(live.agent_active) === 0 ? false : agentIsOnline(
     live?.reported_at as number | string | null,
     now,
@@ -128,8 +129,8 @@ publicRoutes.get('/api/public/agent/detail/:numId', async (c) => {
     },
     live: live
       ? showHardware
-        ? { ...publicAgentLive(live), ...host, latency_summaries: summaries.get(monitor.agent_id!) ?? [] }
-        : { ...Object.fromEntries(Object.entries(publicAgentLive(live)).filter(([key]) => key !== 'interfaces_json' && key !== 'mounts_json')), ...host, latency_summaries: summaries.get(monitor.agent_id!) ?? [] }
+        ? { ...publicAgentLive(live), ...host, ...latency }
+        : { ...Object.fromEntries(Object.entries(publicAgentLive(live)).filter(([key]) => key !== 'interfaces_json' && key !== 'mounts_json')), ...host, ...latency }
       : null,
     online,
     staleAfterSec,

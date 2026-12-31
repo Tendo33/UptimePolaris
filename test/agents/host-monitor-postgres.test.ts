@@ -4,12 +4,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { api } from '../../backends/worker/src/api';
 import { checkHostAlerts } from '../../backends/worker/src/lib/agent/host-monitor';
 import { withDBScope } from '../../backends/worker/src/lib/db/factory';
-import { pollLatencyJobs, pruneLatency } from '../../backends/worker/src/lib/agent/latency';
+import { latencySummaries, pollLatencyJobs, pruneLatency, scheduleLatencyJobs } from '../../backends/worker/src/lib/agent/latency';
 import { submitAgentProbeResult, pruneAgentProbeJobs } from '../../backends/worker/src/lib/agent/probes';
 import { dispatchRpc } from '../../backends/worker/src/lib/agent/report';
 import type { Env, Agent } from '../../backends/worker/src/types';
 
-const base = process.env.POLARIS_TEST_POSTGRES_URL!;
+const base = process.env.TEST_DATABASE_URL!;
 assert.equal(new URL(base).hostname, '127.0.0.1');
 const admin = postgres(base, { max: 1, onnotice() {} });
 const name = `host_worker_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -25,11 +25,21 @@ async function request(path: string, method = 'GET', body?: unknown, status = 20
   const result = await response.json() as any; assert.equal(response.status, status, JSON.stringify(result)); return result;
 }
 try {
-  for (const file of readdirSync('database/schema/postgres').filter(file => file.endsWith('.postgres.sql')).sort()) {
+  const epochMigration = '0055_agent_latency_endpoint.postgres.sql';
+  for (const file of readdirSync('database/schema/postgres').filter(file => file.endsWith('.postgres.sql') && file !== epochMigration).sort()) {
     await sql.unsafe(readFileSync(`database/schema/postgres/${file}`, 'utf8'));
     await sql`INSERT INTO schema_migrations(name,applied_at) VALUES(${file},1)`;
   }
   await sql.unsafe(readFileSync('database/schema/postgres/0042_host_monitor.postgres.sql', 'utf8'));
+  await sql`INSERT INTO agents(id,name,token,created_at,updated_at) VALUES ('pre-epoch-agent','Legacy host','pre-epoch-token',1,1)`;
+  await sql`INSERT INTO agent_latency_targets(id,name,protocol,host,port,created_at,updated_at) VALUES ('pre-epoch-target','Legacy edge','tcp','example.com',443,'2000-01-01','2000-01-01')`;
+  await sql`INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,checked_at,target_version) VALUES ('pre-epoch-sample','pre-epoch-target','pre-epoch-agent',17,1,'2000-01-01','fixture-version')`;
+  await sql.unsafe(readFileSync(`database/schema/postgres/${epochMigration}`, 'utf8'));
+  await sql`INSERT INTO schema_migrations(name,applied_at) VALUES(${epochMigration},1)`;
+  const [legacy] = await sql`SELECT s.latency_ms,s.target_version,s.endpoint_epoch,t.endpoint_epoch AS target_epoch FROM agent_latency_samples s JOIN agent_latency_targets t ON t.id=s.target_id WHERE s.id='pre-epoch-sample'`;
+  assert.deepEqual({ ...legacy }, { latency_ms: 17, target_version: 'fixture-version', endpoint_epoch: '', target_epoch: '' });
+  await sql`DELETE FROM agents WHERE id='pre-epoch-agent'`;
+  await sql`DELETE FROM agent_latency_targets WHERE id='pre-epoch-target'`;
   const presentation = await request('/api/admin/presentation');
   await request('/api/admin/presentation', 'PUT', { config: { ...presentation.config, agentEnabled: true }, revision: presentation.revision });
   const { id, token } = await request('/api/admin/agents', 'POST', { name: 'Postgres host' }, 201);
@@ -67,6 +77,7 @@ try {
   assert.equal(Number((await sql`SELECT COUNT(*) AS n FROM agent_probe_jobs`)[0].n), 0);
   const { target } = await request('/api/admin/agent-latency-targets', 'POST', { name: 'Postgres edge', protocol: 'tcp', host: 'example.com', port: 443, agent_ids: [id] }, 201);
   await withDBScope(env, async scoped => {
+    await scheduleLatencyJobs(scoped, now);
     const [first, second] = await Promise.all([pollLatencyJobs(scoped, agent, now), pollLatencyJobs(scoped, agent, now)]);
     const jobs = [...first, ...second]; assert.equal(jobs.length, 1); const job = jobs[0];
     const input = { run_id: job.run_id, lease_token: job.lease_token, observed_at: now, status: 1, latency_ms: 20, status_code: 0, message: '', addons: {} };
@@ -76,12 +87,38 @@ try {
   });
   const series = await request(`/api/public/agents/${id}/latency?range=7d`, 'GET', undefined, 200, false);
   assert.equal(series.targets[0].p95_ms, 20); assert.equal(series.targets[0].points.length, 1);
+  const probePath = `/api/admin/agents/${id}/probe`;
+  const latencyPath = `/api/public/agents/${id}/latency?range=7d`;
+  await request(probePath, 'POST', { enabled: false });
+  const paused = await request(latencyPath, 'GET', undefined, 200, false);
+  assert.equal(paused.latency_probes_paused, true);
+  assert.deepEqual(paused.targets[0].points, series.targets[0].points);
+  assert.deepEqual((await request(`/api/public/agent/jobs/${token}`, 'GET', undefined, 200, false)).jobs, []);
+  await request(probePath, 'POST', { enabled: true });
+  assert.equal((await request(latencyPath, 'GET', undefined, 200, false)).latency_probes_paused, undefined);
   await sql`INSERT INTO notifications(id,name,type,config_json,active,created_at,updated_at) VALUES ('notify','Notify','webhook','{}',1,${now},${now})`;
   await withDBScope(env, async scoped => { await Promise.all([checkHostAlerts(scoped,now),checkHostAlerts(scoped,now)]); await checkHostAlerts(scoped,now+1); });
   assert.equal(Number((await sql`SELECT COUNT(*) AS n FROM pending_notifications`)[0].n), 2);
   await sql`INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,checked_at) VALUES ('old',${target.id},${id},1,1,${new Date((now-8*86400)*1000).toISOString()})`;
   await withDBScope(env, async scoped => { await pruneLatency(scoped,now,7); });
   assert.equal(Number((await sql`SELECT COUNT(*) AS n FROM agent_latency_samples`)[0].n), 1);
+  const { target: updated } = await request(`/api/admin/agent-latency-targets/${target.id}`, 'PUT', { port: 22 });
+  assert.equal(Object.hasOwn(updated, 'endpoint_epoch'), false);
+  const emptied = await request(`/api/public/agents/${id}/latency?range=7d`, 'GET', undefined, 200, false);
+  assert.deepEqual(emptied.targets[0].points, []);
+  const next = Math.floor(now / target.interval_seconds) * target.interval_seconds + target.interval_seconds;
+  await withDBScope(env, async scoped => {
+    await scheduleLatencyJobs(scoped, next);
+    const [job] = await pollLatencyJobs(scoped, agent, next);
+    assert.equal(job.target, 'example.com:22');
+    const input = { run_id: job.run_id, lease_token: job.lease_token, observed_at: next, status: 1, latency_ms: 7, status_code: 0, message: '', addons: {} };
+    assert.equal(await submitAgentProbeResult(scoped, agent, input, next), 'accepted');
+  });
+  // Read with the lease clock; public range requests correctly exclude future samples.
+  const changed = await withDBScope(env, async scoped => (await latencySummaries(scoped, [id], true, now - 3600, next)).get(id)![0]);
+  assert.deepEqual(changed.points.map(point => point.latency_ms), [7]);
+  assert.equal(changed.p95_ms, 7);
+  assert.equal(Number((await sql`SELECT COUNT(DISTINCT endpoint_epoch) AS n FROM agent_latency_samples`)[0].n), 2);
   await request(`/api/admin/agent-latency-targets/${target.id}`, 'DELETE');
   assert.equal(Number((await sql`SELECT COUNT(*) AS n FROM agent_latency_samples`)[0].n), 0);
   assert.equal(Number((await sql`SELECT COUNT(*) AS n FROM agent_probe_jobs`)[0].n), 0);

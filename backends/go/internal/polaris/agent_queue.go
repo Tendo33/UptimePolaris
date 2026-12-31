@@ -148,7 +148,7 @@ func cachedAgentSSL(m, live Object, agentID string, now int64) Object {
 	}
 	cached := clone(previous)
 	cached["st"] = 2
-	if cached["days"] != nil && boolean(cached["tls_valid"]) && number(cached["days"]) > number(m["warn_days"]) {
+	if cached["days"] != nil && boolean(cached["tls_valid"]) && number(cached["days"]) > float64(addonWarnDays(m, options(m), "ssl")) {
 		cached["st"] = 1
 	}
 	return cached
@@ -171,12 +171,12 @@ func (a *App) addonRequest(ctx context.Context, m Object) Object {
 		}
 		if ssl == nil || str(ssl, "checkKey") != sslCacheKey(m, "agent:"+agentID, now) {
 			_, port, _ := net.SplitHostPort(authority)
-			addons["ssl"] = Object{"host": host, "port": numberString(port, 443), "warn_days": m["warn_days"]}
+			addons["ssl"] = Object{"host": host, "port": numberString(port, 443), "warn_days": addonWarnDays(m, options(m), "ssl")}
 		}
 	}
 	if boolean(m["check_domain"]) {
 		domain, _ := publicsuffix.EffectiveTLDPlusOne(host)
-		addons["domain"] = Object{"domain": domain, "warn_days": m["warn_days"]}
+		addons["domain"] = Object{"domain": domain, "warn_days": addonWarnDays(m, options(m), "domain")}
 	}
 	if boolean(m["check_dns"]) {
 		dns := object(options(m)["dns"])
@@ -318,11 +318,11 @@ func (a *App) leaseAgentQueue(ctx context.Context, t *transaction, agentID, kind
 			continue
 		}
 		if kind == "probe_job" && str(row, "latency_target_id") != "" {
-			valid, err := t.latencyJobCurrent(row)
+			target, err := t.latencyJobTarget(row)
 			if err != nil {
 				return nil, err
 			}
-			if !valid {
+			if target == nil {
 				row["state"] = "expired"
 				if err = t.put(kind, id, row); err != nil {
 					return nil, err
@@ -380,7 +380,7 @@ func (a *App) leaseAgentQueue(ctx context.Context, t *transaction, agentID, kind
 			}
 			row["requested_addons"] = addons
 			leased = append(leased, Object{"run_id": id, "monitor_id": row["monitor_id"], "target": row["target"], "type": row["probe_type"], "method": row["method"], "options": o, "expected_status": row["expected_status"], "keyword": row["keyword"], "timeout_ms": row["timeout_ms"], "lease_expires_at": until * 1000, "lease_token": lease, "addons": addons})
-			if str(row, "probe_type") == "tls" {
+			if str(row, "probe_type") == "tls" || str(row, "probe_type") == "rdap" {
 				leased[len(leased)-1]["warn_days"] = row["warn_days"]
 			}
 		}
@@ -406,6 +406,7 @@ func (a *App) agentProbeResult(w http.ResponseWriter, r *http.Request) error {
 	}
 	now := time.Now().Unix()
 	duplicate := false
+	latencySaved := false
 	e = a.store.mutate(r.Context(), func(t *transaction) error {
 		currentAgent, e := t.getForUpdate("agent", str(agent, "id"))
 		if e != nil {
@@ -431,11 +432,11 @@ func (a *App) agentProbeResult(w http.ResponseWriter, r *http.Request) error {
 			return failure("stale", 409)
 		}
 		if str(job, "latency_target_id") != "" {
-			valid, err := t.latencyJobCurrent(job)
+			target, err := t.latencyJobTarget(job)
 			if err != nil {
 				return err
 			}
-			if !valid {
+			if target == nil {
 				return failure("stale", 409)
 			}
 			observed := integer(b, "observed_at")
@@ -446,9 +447,10 @@ func (a *App) agentProbeResult(w http.ResponseWriter, r *http.Request) error {
 				job[key] = b[key]
 			}
 			job["state"], job["completed_at"], job["consumed"] = "completed", now, true
-			if err = t.saveLatencySample(job); err != nil {
+			if err = t.saveLatencySample(job, target); err != nil {
 				return err
 			}
+			latencySaved = true
 			return t.put("probe_job", str(job, "run_id"), job)
 		}
 		m, e := t.get("monitor", str(job, "monitor_id"))
@@ -493,7 +495,7 @@ func (a *App) agentProbeResult(w http.ResponseWriter, r *http.Request) error {
 					return failure("invalid", 400)
 				}
 				reading["days"] = v["days_left"]
-				if v["days_left"] == nil || number(v["days_left"]) <= number(m["warn_days"]) {
+				if v["days_left"] == nil || number(v["days_left"]) <= number(object(requested[kind])["warn_days"]) {
 					reading["st"] = 2
 				}
 				if kind == "ssl" {
@@ -521,6 +523,9 @@ func (a *App) agentProbeResult(w http.ResponseWriter, r *http.Request) error {
 	})
 	if e != nil {
 		return e
+	}
+	if latencySaved {
+		invalidateLatencySummaryCache(a.store.db)
 	}
 	respond(w, 200, Object{"ok": true, "duplicate": duplicate})
 	return nil

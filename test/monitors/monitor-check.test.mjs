@@ -661,6 +661,25 @@ for (const mode of ['delete', 'pause', 'change']) {
   check(`${mode} writes no ring history`, await count('SELECT COUNT(*) AS n FROM heartbeat_ring WHERE id=?', id) === 0);
 }
 
+console.log('\nprobe source validation is identical for create, edit and test');
+{
+  const id = 'source-validation';
+  const body = { name: id, type: 'http', target: 'https://example.test' };
+  await seedMonitor(id, body);
+  for (const check_source of [{ type: 'server' }, { type: 'worker', agent_id: 'extra' }, { type: 'agent', agent_id: 'bad' }, null]) {
+    for (const [method, path] of [['POST', '/api/monitors'], ['PUT', '/api/monitors/' + id], ['POST', '/api/monitors/check']]) {
+      const result = await req(path, { method, headers: authed, body: JSON.stringify({ ...body, options_json: { check_source } }) });
+      assert.equal(result.status, 400, JSON.stringify(result));
+      assert.equal(result.json.error, 'check_source_invalid');
+    }
+  }
+  for (const [type, error] of [['push', 'options_json_invalid'], ['agent', 'agent_options_invalid']]) {
+    const result = await req('/api/monitors/check', { method: 'POST', headers: authed,
+      body: JSON.stringify({ name: id, type, target: '', options_json: { check_source: { type: 'server' } } }) });
+    assert.equal(result.json.error, error);
+  }
+}
+
 console.log('\nper-monitor alert options round-trip and reject invalid values');
 for (const type of ['http', 'push']) {
   const options = { alert_fail_threshold: 2, alert_recovery_threshold: 2, alert_repeat_interval_sec: 60 };

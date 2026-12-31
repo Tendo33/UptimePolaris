@@ -1,6 +1,8 @@
 [
   "http",
   "tcp",
+  "ssh",
+  "rdap",
   "udp",
   "icmp",
   "dns",
@@ -13,5 +15,19 @@
   "grpc",
   "smtp",
   "imap",
-  "mqtt"
+  "mqtt",
+  "quic",
+  "ntp",
+  "stun",
+  "socks5",
+  "http_proxy",
+  "ftp",
+  "ftps",
+  "sftp",
+  "pop3",
+  "amqp",
+  "ldap",
+  "memcached",
+  "mongodb",
+  "snmp"
 ]

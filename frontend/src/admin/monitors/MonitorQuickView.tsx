@@ -100,7 +100,7 @@ function QuickViewBody({
     { refreshInterval: 30_000, revalidateOnFocus: false },
   );
   const paused = m.active === 0;
-  const alertOptions = useMemo(() => parseOptions<MonitorAlertOptions>(m.options_json), [m.options_json]);
+  const alertOptions = useMemo(() => parseOptions<MonitorAlertOptions & import('../../../../shared/expiry').ExpiryOptions>(m.options_json), [m.options_json]);
   const httpChainSummary = useMemo(
     () => (m.type === 'http_chain' ? parseHttpChainSummary(m.options_json) : null),
     [m.type, m.options_json],
@@ -123,6 +123,8 @@ function QuickViewBody({
     return t(key, { n });
   }, [alertOptions.alert_repeat_interval_sec, t]);
   const isPush = m.type === 'push';
+  const expiryDays = m.type === 'tls' || m.type === 'rdap' ? m.daysLeft : undefined;
+  const showDetail = m.st === 0 || m.st === 2 || m.st === 1 && ['rdap', 'tls', 'ntp', 'quic', 'stun', 'snmp', 'dns'].includes(m.type);
   const reportedAt = isPush ? m.push_last_received_at ?? 0 : m.checked_at;
   const awaitingFirstReport = (m.type === 'agent' || m.type === 'push') && (reportedAt === 0 || m.st === 4);
   const tone: Tone = paused ? 'idle' : toneForStatus(m.st);
@@ -208,8 +210,21 @@ function QuickViewBody({
       </DrawerHeader>
 
       <DrawerBody className="polaris-scroll-x min-h-0 gap-4 px-6 py-5">
-        {m.st === 0 && m.msg && !paused ? (
-          <p className="rounded-[10px] border border-danger/20 bg-danger/[0.04] px-3.5 py-2.5 text-[13px] text-danger-600">{m.msg}</p>
+        {!paused && showDetail && (m.msg || expiryDays !== undefined) ? (
+          <div className={clsx(
+            'rounded-[10px] border px-3.5 py-2.5 text-[13px] leading-relaxed',
+            m.st === 0 ? 'border-danger/20 bg-danger/[0.04] text-danger-600'
+              : m.st === 2 ? 'border-warning/25 bg-warning/[0.05] text-warning-700'
+              : 'border-[var(--polaris-line)] text-[var(--polaris-ink-2)]',
+          )}>
+            {expiryDays !== undefined ? (
+              <p className="mb-1 flex flex-wrap items-baseline gap-x-3">
+                <strong>{expiryDays <= 0 ? t('insights.expired') : t('insights.daysLeft', { n: Math.ceil(expiryDays) })}</strong>
+                <span className="text-[12px]">{t('quick.warnAt', { n: m.warn_days })}</span>
+              </p>
+            ) : null}
+            {m.msg ? <p className="max-h-32 overflow-y-auto [overflow-wrap:anywhere]">{m.msg}</p> : null}
+          </div>
         ) : null}
 
         <div className={clsx('polaris-card grid grid-cols-2 overflow-hidden', isPush ? 'sm:grid-cols-3' : 'sm:grid-cols-4')}>
@@ -382,10 +397,10 @@ function QuickViewBody({
             <h3 className="mb-3 text-[13.5px] font-semibold">{t('form.addons')}</h3>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {m.check_ssl === 1 ? (
-                <AddonCard icon={<ShieldCheck />} label={t('insights.kindSsl')} reading={m.ssl} warnDays={m.warn_days} />
+                <AddonCard icon={<ShieldCheck />} label={t('insights.kindSsl')} reading={m.ssl} warnDays={alertOptions.sslWarnDays ?? m.warn_days} />
               ) : null}
               {m.check_domain === 1 ? (
-                <AddonCard icon={<CalendarClock />} label={t('insights.kindDomain')} reading={m.domain} warnDays={m.warn_days} />
+                <AddonCard icon={<CalendarClock />} label={t('insights.kindDomain')} reading={m.domain} warnDays={alertOptions.domainWarnDays ?? m.warn_days} />
               ) : null}
             </div>
             {m.check_dns === 1 && m.dns ? (

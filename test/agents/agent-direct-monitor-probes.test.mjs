@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sendAgentFrame } from '../helpers/agent-websocket.mjs';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
@@ -123,13 +124,7 @@ try {
   const upgrade = await fetch(`/api/public/agent/${agent.token}`, 'GET', undefined, { Upgrade: 'websocket' });
   assert.equal(upgrade.status, 101);
   const ws = upgrade.webSocket; ws.accept();
-  const replies = [];
-  ws.addEventListener('message', event => replies.push(JSON.parse(event.data)));
-  const send = async message => {
-    ws.send(JSON.stringify(message));
-    for (let i = 0; !replies.length && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.ok(replies.length, 'WebSocket reply'); return replies.shift();
-  };
+  const send = message => sendAgentFrame(ws, message);
   const reject = async (samples, status, error, code) => {
     assert.equal((await request(path, 'POST', { samples }, status)).error, error);
     assert.equal((await request(push, 'POST', frame(samples), status)).error, error);
@@ -195,14 +190,16 @@ try {
   assert.equal((await request(`${observationPath}&after=${fixture.now}`)).observation, null);
   const jobs = (await request(`/api/public/agent/jobs/${legacy.token}`)).jobs;
   const job = jobs.find(j => j.monitor_id === old.id); assert.ok(job);
-  const oldSample = { run_id: job.run_id, lease_token: job.lease_token, observed_at: fixture.now, status: 1, status_code: 200, latency_ms: 3, message: 'legacy', addons: {} };
+  const diagnostic = 'HTTP destination blocked by Agent policy';
+  const oldSample = { run_id: job.run_id, lease_token: job.lease_token, observed_at: fixture.now, status: 0, status_code: 0, latency_ms: 3, message: diagnostic, addons: {} };
   await request(`/api/public/agent/results/${legacy.token}`, 'POST', oldSample);
   assert.equal((await request(`/api/public/agent/results/${legacy.token}`, 'POST', oldSample)).duplicate, true);
-  assert.equal((await request(`/__observation?id=${old.id}&agent=${legacy.id}`)).observation.message, 'legacy');
+  assert.equal((await request(`/__observation?id=${old.id}&agent=${legacy.id}`)).observation.message, diagnostic);
   await clock(now + 60); await request('/__tick');
   const live = JSON.parse((await db.prepare("SELECT json FROM live_state WHERE id='all'").first()).json);
   assert.equal(live[single.id].st, 1); assert.equal(live[single.id].v, 12.5);
-  assert.equal(live[multi.id].st, 0); assert.equal(live[old.id].st, 1);
+  assert.equal(live[multi.id].st, 0); assert.equal(live[old.id].st, 0);
+  assert.equal((await request('/api/overview')).monitors.find(row => row.id === old.id).msg, diagnostic);
   assert.equal(await jobCount(agent.id), 0); assert.equal(await jobCount(second.id), 0);
   for (const { sql, params } of await request('/__queries')) {
     const plan = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...params).all();
@@ -244,13 +241,15 @@ try {
   assert.equal((await request(observationPath)).observation.message, revised.message);
   assert.equal((await request(observationPath)).observation.statusCode, 201);
 
-  for (const node of [agent, second]) await report(node, [...caps, 'probe_ssl', 'probe_domain', 'probe_dns', 'probe_tls', 'probe_http_chain']);
+  for (const node of [agent, second]) await report(node, [...caps, 'probe_ssl', 'probe_domain', 'probe_dns', 'probe_tls', 'probe_rdap', 'probe_http_chain']);
   const details = [
+    { type: 'http', target: 'https://example.test', result: { status: 0, status_code: 0, message: 'HTTP connection refused' } },
     { type: 'http', target: 'https://example.test', check_ssl: 1, check_domain: 1, check_dns: 1, result: { status: 0, addons: {
       ssl: { status: 2, message: 'untrusted', observed_at: fixture.now, tls_valid: false, days_left: 2 },
       domain: { status: 1, message: 'registered', observed_at: fixture.now, days_left: 300 },
       dns: { status: 1, message: 'resolved', observed_at: fixture.now, records: ['192.0.2.1'], rcode: 'NOERROR' },
     } } },
+    { type: 'rdap', target: 'example.test', result: { status_code: 200, days_left: 45, registration: { registrar: 'Example Registrar', statuses: ['ACTIVE','active'] } } },
     { type: 'tls', target: 'example.test:443', result: { days_left: 42 } },
     { type: 'dns', target: 'example.test', result: { records: ['192.0.2.2'] } },
     { type: 'http_chain', target: JSON.parse(readFileSync('test/fixtures/agent-probe-capabilities.json', 'utf8')).find(f => f.type === 'http_chain').target, options: JSON.parse(readFileSync('test/fixtures/agent-probe-capabilities.json', 'utf8')).find(f => f.type === 'http_chain').options,
@@ -272,9 +271,13 @@ try {
     const multiTarget = (await request(configPath)).monitor_targets.find(target => target.monitor_id === multiple.id);
     assert.equal((await request(path, 'POST', { samples: [{ ...input, monitor_id: multiple.id, source_version: multiTarget.source_version }] })).accepted, 1);
     const node = (await request(`/api/monitors/${multiple.id}`)).probe_nodes.find(node => node.node_id === agent.id);
-    assert.equal(stored.status_code, 201);
+    assert.equal(stored.status_code, input.status_code);
     assert.equal(stored.message, input.message);
-    assert.equal(observation.statusCode, 201);
+    assert.equal(observation.statusCode, input.status_code);
+    if (input.registration) {
+      assert.deepEqual(observation.registration,{registrar:'example registrar',statuses:['active']});
+      assert.deepEqual(node.registration,observation.registration);
+    }
     assert.equal(observation.message, input.message);
     if (input.steps) { assert.deepEqual(JSON.parse(stored.steps_json), input.steps); assert.deepEqual(observation.steps, input.steps); assert.deepEqual(node.steps, input.steps); }
     if (input.days_left !== undefined) { assert.equal(stored.days_left, input.days_left); assert.equal(observation.daysLeft, input.days_left); assert.equal(node.daysLeft, input.days_left); }

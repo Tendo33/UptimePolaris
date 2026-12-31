@@ -39,7 +39,7 @@ La démo en ligne s'exécute entièrement dans votre navigateur et enregistre to
 
 ## Fonctionnalités
 
-- **Contrôles de disponibilité et battements de cœur** : HTTP, TCP et battements Push, avec vérification facultative du certificat SSL, de l'expiration du domaine et des enregistrements DNS. Le backend Go sonde aussi nativement UDP, ICMP, DNS, TLS et WebSocket, et les services internes peuvent être contrôlés via un agent.
+- **Contrôles de disponibilité et battements de cœur** — HTTP / TCP / SSH / RDAP / DNS / WebSocket / Push
 - **Supervision par abonnement** : abonnez-vous aux statuts publics de sites web et de modèles publiés par d'autres sites et rassemblez-les sur votre page. Le [dépôt officiel d'abonnements](https://github.com/XingLingQAQ/UptimePolaris-Subscriptions) fournit des modèles pour Uptime Kuma, Polaris, Statuspage et JSON ; les dépôts tiers et les descripteurs JSON personnalisés sont également pris en charge.
 - **Agent hôte** : [polaris-agent](https://github.com/XingLingQAQ/Polaris-Agent) est un agent Rust léger pour Linux, macOS, Windows et Docker. Il remonte le CPU, la mémoire, le disque, la charge et le réseau, avec alertes sur seuil et comparaison de machines.
 - **Supervision de modèles IA** : protocoles OpenAI Chat Completions, OpenAI Responses, Anthropic Messages et Gemini, y compris les passerelles et les modèles locaux. Importez des modèles depuis un canal, envoyez des paramètres personnalisés et publiez une page dédiée.
@@ -54,7 +54,7 @@ Les deux backends partagent la même interface et la console `/admin` ; choisiss
 | --- | --- | --- |
 | Exécution | Cloudflare Workers | Serveur personnel / Docker |
 | Base de données | D1 ou PostgreSQL | SQLite ou PostgreSQL |
-| Protocoles sondés directement | HTTP, TCP (UDP et ICMP via un agent) | HTTP, TCP, UDP, ICMP, DNS, TLS, WebSocket |
+| Protocoles sondés directement | HTTP, chaîne HTTP, TCP, SSH, RDAP, DNS (DoH), WebSocket, Redis, SMTP, IMAP, MQTT, SOCKS5, HTTP Proxy, FTP, FTPS, SFTP, POP3, AMQP, LDAP, Memcached, MongoDB | Worker + UDP, ICMP, TLS, PostgreSQL, MySQL, gRPC, [QUIC, NTP, STUN, SNMP](docs/backends.md) |
 | Intervalle minimal | 60 secondes | 5 secondes |
 | Répartition à grande échelle | Cloudflare Queue en option | Ordonnanceur interne |
 | Stockage des thèmes | R2 (facultatif) | Répertoire de données local |

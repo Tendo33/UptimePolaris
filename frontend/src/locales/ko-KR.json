@@ -530,7 +530,11 @@
     "layoutBlockAiSpecializedChecks": "전용 점검 기능",
     "layoutBlockAiCheckHistory": "점검 기록",
     "layoutPreviewMaintenanceSlot": "예정된 점검 일정이 있으면 여기에 공지가 표시됩니다.",
-    "latencyJitter": "지터"
+    "latencyJitter": "지터",
+    "latencyLossWindow": "최근 {count}회 탐지의 손실률",
+    "latencyStatusWindow": "최근 {count}회 탐지 상태",
+    "latencyNoProbes": "아직 탐지 결과가 없습니다",
+    "latencyProbesPaused": "지연 시간 측정 일시 중지"
   },
   "ai": {
     "title": "AI 모델",

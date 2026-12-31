@@ -1,3 +1,4 @@
+import { addonWarnDays, type ExpiryOptions } from '../../../../../shared/expiry';
 import { UP, WARN, parseOptions, type AddonReading, type DnsAddonReading, type Monitor } from '../../types';
 import { addonTarget } from '../check/target';
 import { parseHostPort } from '../check/tcp';
@@ -18,23 +19,23 @@ function sslTarget(monitor: Monitor): { host: string; port: number; warn_days: n
   const target = addonTarget(monitor.type, monitor.target);
   if (!target) return undefined;
   const port = monitor.type === 'tcp' ? parseHostPort(monitor.target).port : Number(new URL(monitor.target).port || 443);
-  return { host: target.host, port, warn_days: monitor.warn_days };
+  return { host: target.host, port, warn_days: addonWarnDays(parseOptions<ExpiryOptions>(monitor.options_json), 'ssl', monitor.warn_days) };
 }
 
 export function reuseAgentSsl(monitor: Monitor, agentId: string, previous: AddonReading | undefined, now: number): AddonReading | undefined {
   const target = monitor.check_ssl ? sslTarget(monitor) : undefined;
   if (!target || !previous || previous.checkKey !== sslKey(agentId, target.host, target.port, now) ||
       !Number.isInteger(previous.ts) || previous.ts <= 0 || previous.ts > now || previous.days !== null && !Number.isFinite(previous.days)) return undefined;
-  return { ...previous, st: previous.days === null || previous.tls_valid === false || previous.revoked || previous.days <= monitor.warn_days ? WARN : UP };
+  return { ...previous, st: previous.days === null || previous.tls_valid === false || previous.revoked || previous.days <= target.warn_days ? WARN : UP };
 }
 
 export function probeAddonRequest(monitor: Monitor, agentId: string, previous: AddonReading | undefined, now: number): ProbeAddonRequest {
   const target = addonTarget(monitor.type, monitor.target);
   if (!target) return {};
-  const options = parseOptions<{ dns?: { recordType?: string; resolver?: string; expected?: string } }>(monitor.options_json);
+  const options = parseOptions<ExpiryOptions & { dns?: { recordType?: string; resolver?: string; expected?: string } }>(monitor.options_json);
   return {
     ...(monitor.check_ssl && !reuseAgentSsl(monitor, agentId, previous, now) ? { ssl: sslTarget(monitor) } : {}),
-    ...(monitor.check_domain ? { domain: { domain: target.domain, warn_days: monitor.warn_days } } : {}),
+    ...(monitor.check_domain ? { domain: { domain: target.domain, warn_days: addonWarnDays(options, 'domain', monitor.warn_days) } } : {}),
     ...(monitor.check_dns ? { dns: { hostname: target.host, record_type: options.dns?.recordType ?? 'A',
       resolver: options.dns?.resolver || 'https://cloudflare-dns.com/dns-query', expected: options.dns?.expected ?? '' } } : {}),
   };

@@ -24,7 +24,9 @@
 2. 在正式访问域名下复制对应平台的安装命令并在目标机器执行（系统级安装需管理员权限）。
 3. 运行 `pa status` 确认状态，回到控制台查看首次上报。
 
-**提示**：在控制台登记机器后，还需在监控页面新建 **Agent 主机** 监控才会统计在线率与触发资源告警，或在主动监控（覆盖全部 15 种协议：HTTP、HTTP 链路、TCP、UDP、ICMP、DNS、TLS、WebSocket 及 Redis/PostgreSQL/MySQL/gRPC/SMTP/IMAP/MQTT）中将其选为“检查来源”（支持单节点，或在多节点联合拨测中绑定 2–8 个节点参与共识判定）。删除监控不会删除机器与历史采样。
+**提示**：在控制台登记机器后，还需在监控页面新建 **Agent 主机** 监控才会统计在线率与触发资源告警，或在主动监控（支持 HTTP、HTTP 链路、TCP、SSH、RDAP、UDP、ICMP、DNS、TLS、WebSocket 及 Redis/PostgreSQL/MySQL/gRPC/SMTP/IMAP/MQTT，以及[服务协议检查](usage.md#服务协议与探测来源)）中将其选为“检查来源”（支持单节点，或在多节点联合拨测中绑定 2–8 个节点参与共识判定）。删除监控不会删除机器与历史采样。
+
+使用 SSH 或 RDAP 时，请选择分别上报 `probe_ssh` 或 `probe_rdap` 能力的在线 Agent。若缺少对应能力，请升级 Agent 并等待下一次上报。
 
 Linux / macOS 系统安装示例：
 
@@ -147,8 +149,9 @@ Docker 部署请在宿主机执行 `docker compose down`。也可使用原安装
   - 在 **Agent 管理** 编辑机器时可记录账单周期（月付、季付、半年付、年付、多年付或一次性）、金额与币种（如 USD、CNY、EUR 等）及到期日期，列表与详情页显示续费倒计时，临近到期时可触发提醒。
   - 支持按主机配置月度流量上限与每月重置日，可选 **仅入站**、**仅出站** 或 **双向合计** 三种统计口径，实时展示已用占比并在达到预警/超额阈值时触发告警。
 - **出向延迟探测**：
-  - 在后台 **设置** 的全局出向延迟预设模板库中，可统一维护常用的 TCP / ICMP / HTTP 探测目标（例如三网骨干节点或核心业务入口）；
-  - 在单台机器的编辑抽屉中，既可一键套用全局预设模板，也可追加或微调该机器专属的出向探测目标；探针上报后，机器详情页将展示各目标的延迟趋势曲线与丢包统计。
+  - 在后台 **设置** 的全局出向延迟预设模板库中，可统一维护常用的 TCP / ICMP 探测目标（例如三网骨干节点或核心业务入口）；
+  - 在机器编辑抽屉中套用预设或添加自定义目标。打开 **拨测节点** 开关并保存后才会采集新样本；关闭时，机器卡片和详情页会标明探测已暂停，并保留历史。
+  - 机器卡片的丢包率使用当前端点最近最多 20 个样本，状态方格最多显示最近 6 次。修改协议、主机或端口会开始一段新统计，不会删除历史样本；改名不会重置统计。
 
 ## 指标与连通说明
 
@@ -170,7 +173,9 @@ Before the first metrics report, the machine and its Agent host monitors remain 
 2. Copy the platform install command from your production origin and run it on the target host (elevated for `system` mode).
 3. Run `pa status` and confirm the first report in `/admin`.
 
-Adding a machine registers credentials only—create an **Agent** monitor for uptime and resource alerts, or select the machine as **Check source** on any of the 15 active probe monitor types (HTTP, HTTP chain, TCP, UDP, ICMP, DNS, TLS, WebSocket, Redis, PostgreSQL, MySQL, gRPC, SMTP, IMAP, MQTT) as a single source or within a 2–8 node multi-probe consensus check.
+Adding a machine registers credentials only—create an **Agent** monitor for uptime and resource alerts, or select the machine as **Check source** on a supported active monitor (HTTP, HTTP chain, TCP, SSH, RDAP, UDP, ICMP, DNS, TLS, WebSocket, Redis, PostgreSQL, MySQL, gRPC, SMTP, IMAP, MQTT and [service checks](usage.md#service-protocols-and-probe-sources)) as a single source or within a 2–8 node multi-probe consensus check.
+
+For SSH or RDAP, select an online Agent reporting `probe_ssh` or `probe_rdap` respectively. If the capability is missing, update the Agent and wait for its next report.
 
 Linux / macOS:
 
@@ -233,7 +238,8 @@ Requires **Settings → Security → Allow remote Agent commands** enabled and a
 - **Billing and monthly traffic quotas**:
   - In **Agent management**, record each host's billing cycle, price, currency (such as USD, CNY, EUR), and expiration date to track renewal countdowns and receive upcoming-expiry reminders.
   - Configure a monthly data allowance, reset day, and accounting mode (**inbound only**, **outbound only**, or **bidirectional total**) per host, with live usage bars and threshold alerts.
-- **Outbound latency checks**: maintain reusable TCP, ICMP, or HTTP target presets under **Settings**, then apply presets with one click or add per-host custom targets in the machine editor; host detail pages plot per-target latency trends and packet loss.
+- **Outbound latency checks**: apply a TCP or ICMP preset from **Settings**, or add a custom target in the machine editor. Enable probing and save to collect new samples. When probing is off, machine cards and detail pages show that probing is paused and keep the historical readings.
+- Machine cards calculate packet loss from up to 20 recent samples for the current endpoint and display up to six recent results in the status strip. Changing the protocol, host, or port starts a fresh series without deleting older samples. Renaming the target keeps the current series.
 
 ### Metrics & connectivity
 

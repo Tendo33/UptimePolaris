@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 
-import { Activity, Boxes, Cpu, Database, Globe, HardDrive, Inbox, Mail, Network, Radio, RadioTower, ShieldCheck, Webhook, Workflow, Zap } from 'lucide-react';
+import { Activity, Boxes, Cpu, Database, Globe, HardDrive, Inbox, KeyRound, Mail, Network, Radio, RadioTower, ShieldCheck, Webhook, Workflow, Zap } from 'lucide-react';
 import { useState } from 'react';
 import type { Tone } from '../../types/tone';
 import type { GlyphSize } from '../ui/GlyphTile';
@@ -24,6 +24,22 @@ const TYPE_GLYPH: Record<GlyphType, typeof Globe> = {
   http: Globe,
   http_chain: Workflow,
   tcp: Network,
+  ssh: KeyRound,
+  rdap: Globe,
+  quic: RadioTower,
+  ntp: Activity,
+  stun: Network,
+  socks5: Network,
+  http_proxy: Globe,
+  ftp: HardDrive,
+  ftps: HardDrive,
+  sftp: KeyRound,
+  pop3: Inbox,
+  amqp: Boxes,
+  ldap: Network,
+  memcached: Zap,
+  mongodb: Database,
+  snmp: Radio,
   udp: RadioTower,
   icmp: Activity,
   dns: Globe,

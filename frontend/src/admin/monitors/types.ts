@@ -47,6 +47,11 @@ export interface TcpOptions {
 }
 
 export interface DnsOptions {
+  transport?: 'udp' | 'tcp' | 'doh' | 'dot' | 'doq';
+  exact?: boolean;
+  requireAD?: boolean;
+  compareResolver?: string;
+  expectedSet?: string[];
   recordType: 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS';
   expected?: string;
   resolver?: string;
@@ -193,7 +198,8 @@ export interface OverviewMonitor extends Monitor {
   /** Null before a completed observation; 4 PENDING awaits retries, 2 WARN includes slow responses or add-on warnings. / 完成首次观测前为 null；4 PENDING 表示等待重试，2 WARN 包括响应缓慢或附加项警告。 */
   st: 0 | 1 | 2 | 4 | null;
   msg: string;
-  /** Latency in milliseconds; expiry days are carried by the add-on readings. / 延迟，单位为毫秒；到期天数保存在附加项读数中。 */
+  daysLeft?: number;
+  /** Latency in milliseconds. / 延迟，单位为毫秒。 */
   v: number;
   /** Unix seconds; 0 when the monitor has never been checked. / Unix 秒数；监控项从未检查时为 0。 */
   checked_at: number;

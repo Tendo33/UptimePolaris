@@ -1,3 +1,4 @@
+import { addonWarnDays } from './expiry';
 import { parseProbeResultDetails } from './probe-results';
 import type { ActiveProbeType } from './probe-capabilities';
 
@@ -72,7 +73,7 @@ export function directMonitorProbeStatus(sample: DirectMonitorProbeSample, targe
         if (value.rcode !== undefined && !text(value.rcode, 32)) return null;
       } else {
         if (value.days_left !== null && !finite(value.days_left, -365000, 365000)) return null;
-        warning ||= value.days_left === null || Number(value.days_left) <= target.warn_days;
+        warning ||= value.days_left === null || Number(value.days_left) <= addonWarnDays(target.options, key === 'ssl' ? 'ssl' : 'domain', target.warn_days);
         if (key === 'ssl') {
           if (typeof value.tls_valid !== 'boolean') return null;
           warning ||= !value.tls_valid;

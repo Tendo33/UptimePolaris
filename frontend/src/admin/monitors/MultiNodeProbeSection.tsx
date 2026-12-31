@@ -43,23 +43,7 @@ const CONSENSUS_DESC_KEY: Record<CheckConsensus, string> = {
   any_down: 'form.consensusAnyDownDesc',
 };
 
-const CAPABILITY_BADGE: Record<string, string> = {
-  probe_http: 'HTTP',
-  probe_http_chain: 'CHAIN',
-  probe_tcp: 'TCP',
-  probe_udp: 'UDP',
-  probe_icmp: 'ICMP',
-  probe_dns: 'DNS',
-  probe_tls: 'TLS',
-  probe_websocket: 'WS',
-  probe_redis: 'Redis',
-  probe_postgres: 'PostgreSQL',
-  probe_mysql: 'MySQL',
-  probe_grpc: 'gRPC',
-  probe_smtp: 'SMTP',
-  probe_imap: 'IMAP',
-  probe_mqtt: 'MQTT',
-};
+const EXTRA_LABELS: Record<string, string> = { probe_ssl: 'SSL', probe_domain: 'RDAP', probe_quic_vn: 'QUIC VN' };
 
 export function MultiNodeProbeSection({
   sources,
@@ -116,10 +100,10 @@ export function MultiNodeProbeSection({
           <p className="py-2 text-tiny text-default-500">{t('form.sourcesLoading')}</p>
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {!agentOnly && backendSource ? (() => {
+            {backendSource ? (() => {
               const localNode: CheckNode = { type: backendSource };
-              const checked = selectedIds.has(backendSource);
-              const disabled = !checked && atLimit;
+              const checked = !agentOnly && selectedIds.has(backendSource);
+              const disabled = agentOnly || (!checked && atLimit);
               return (
                 <label
                   key={backendSource}
@@ -135,7 +119,7 @@ export function MultiNodeProbeSection({
                     size="sm"
                     isSelected={checked}
                     isDisabled={disabled}
-                    onValueChange={() => onChangeSources(toggleMultiProbeNode(sources, localNode))}
+                    onValueChange={() => { if (!disabled) onChangeSources(toggleMultiProbeNode(sources, localNode)); }}
                     classNames={{ base: 'm-0 mt-0.5 p-0' }}
                   />
                   <div className="min-w-0 flex-1">
@@ -149,8 +133,8 @@ export function MultiNodeProbeSection({
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--polaris-ink-3)]">
                       <span className="inline-flex items-center gap-1">
-                        <StatusDot tone="up" size={5} />
-                        {t('form.agentReady')}
+                        <StatusDot tone={agentOnly ? 'idle' : 'up'} size={5} />
+                        {t(agentOnly ? 'form.sourceUnavailableBadge' : 'form.agentReady')}
                       </span>
                       <span className="rounded bg-[var(--polaris-active)] px-1.5 py-px font-mono text-[10px] text-[var(--polaris-ink-2)]">
                         {t('form.multiLocalBadge')}
@@ -203,9 +187,11 @@ export function MultiNodeProbeSection({
                         ? 'form.agentUpgrade'
                         : 'form.agentOffline',
               );
-              const protoBadges = agent.capabilities
-                .filter((cap) => Boolean(CAPABILITY_BADGE[cap]))
-                .map((cap) => ({ cap, label: CAPABILITY_BADGE[cap], matched: requiredCapabilities.includes(cap) }));
+              const protoBadges = requiredCapabilities.map(cap => ({
+                cap,
+                label: EXTRA_LABELS[cap] ?? t('type.' + cap.slice('probe_'.length)),
+                matched: agent.capabilities.includes(cap),
+              }));
 
               return (
                 <label
@@ -251,10 +237,10 @@ export function MultiNodeProbeSection({
                           <span
                             key={cap}
                             className={clsx(
-                              'rounded px-1.5 py-px font-mono text-[9.5px]',
+                              'rounded px-1.5 py-px text-[11px]',
                               matched
                                 ? 'bg-primary/15 font-semibold text-primary'
-                                : 'bg-[var(--polaris-active)] text-[var(--polaris-ink-3)]',
+                                : 'bg-danger/10 text-danger',
                             )}
                           >
                             {label}

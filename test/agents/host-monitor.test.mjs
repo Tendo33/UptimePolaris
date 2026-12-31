@@ -31,7 +31,7 @@ for (const { input, error } of invalidPresetRequests) {
 for (const field of ['port', 'interval_seconds', 'timeout_ms']) {
   for (const value of [NaN, Infinity, -Infinity]) assert.throws(() => shared.validateAgentLatencyPresets({ presets: [{ ...presetBase, [field]: value }] }));
 }
-const expectedPreset = { ...presetBase, name: presetBase.name.trim(), interval_seconds: 60, timeout_ms: 3000, is_public: true };
+const expectedPreset = { ...presetBase, name: presetBase.name.trim(), interval_seconds: 60, timeout_ms: 3000, expected_ms: null, is_public: true };
 assert.deepEqual(shared.validateAgentLatencyPresets({ presets: [presetBase] }), [expectedPreset]);
 assert.deepEqual(shared.validateAgentLatencyPresets({ presets: [] }), []);
 let nextPresetId = 0;
@@ -75,7 +75,7 @@ export default { async fetch(request,env,ctx) {
  if(url.pathname==='/__alerts'){await checkHostAlerts(env,Number(url.searchParams.get('now')));return Response.json({ok:true});}
  if(url.pathname==='/__prune'){const now=Number(url.searchParams.get('now'));await pruneAgentProbeJobs(env,now);await pruneLatency(env,now,7);return Response.json({ok:true});}
  if(url.pathname==='/__bootstrap')return Response.json(await bootstrapSchema(env));
- if(url.pathname==='/__latency-jobs'){await scheduleLatencyJobs(env,Math.floor(Date.now()/1000));return Response.json({ok:true});}
+ if(url.pathname==='/__latency-jobs'){await scheduleLatencyJobs(env,Number(url.searchParams.get('now') ?? Math.floor(Date.now()/1000)));return Response.json({ok:true});}
  if(url.pathname==='/__monitor-jobs'){const {getDB}=await import('./backends/worker/src/lib/db/factory');const rows=await getDB(env).query('SELECT * FROM monitors');await scheduleAgentProbeJobs(env,rows,Math.floor(Date.now()/1000));return Response.json({ok:true});}
  return api.fetch(request,env,ctx);
 }};` }, bundle: true, write: false, format: 'esm', target: 'es2022', logLevel: 'error', plugins: workerBundlePlugins() });
@@ -199,6 +199,41 @@ try {
   await db.batch(inserts);
   publicRow = (await ok(`/api/public/agents/${id}`, 'GET', undefined, false)).agent; assert.equal(publicRow.latency_summaries[0].points.length, 20);
   assert.equal((await ok(`/api/public/agents/${id}/latency?range=1h`, 'GET', undefined, false)).targets[0].points.length, 27);
+  const probePath = `/api/admin/agents/${id}/probe`;
+  const latencyPath = `/api/public/agents/${id}/latency?range=1h`;
+  await ok(probePath, 'POST', { enabled: false });
+  const pausedAgent = (await ok(`/api/public/agents/${id}`, 'GET', undefined, false)).agent;
+  assert.equal(pausedAgent.latency_probes_paused, true);
+  assert.equal((await ok('/api/public/servers?view=agent', 'GET', undefined, false)).servers.find(row => row.id === id).latency_probes_paused, true);
+  assert.equal(pausedAgent.latency_summaries[0].points.length, 20, 'pausing keeps historical samples');
+  assert.equal(Object.hasOwn(pausedAgent, 'probe_enabled'), false);
+  assert.equal((await ok(latencyPath, 'GET', undefined, false)).latency_probes_paused, true);
+  assert.deepEqual((await poll()).jobs, []);
+  await ok(probePath, 'POST', { enabled: true });
+  assert.equal((await ok(latencyPath, 'GET', undefined, false)).latency_probes_paused, undefined);
+  const editPath = `/api/admin/agent-latency-targets/${target.id}`;
+  const listed = (await ok('/api/public/servers?view=agent', 'GET', undefined, false)).servers;
+  assert.equal(listed.find(row => row.id === id).latency_probes_paused, undefined);
+  await ok(editPath, 'PUT', { is_public: false });
+  await ok(probePath, 'POST', { enabled: false });
+  const privateOnly = (await ok(latencyPath, 'GET', undefined, false));
+  assert.deepEqual(privateOnly.targets, []);
+  assert.equal(privateOnly.latency_probes_paused, undefined, 'private targets must not be disclosed');
+  assert.equal((await ok(`/api/public/agents/${id}`, 'GET', undefined, false)).agent.latency_probes_paused, undefined);
+  await ok(probePath, 'POST', { enabled: true });
+  await ok(editPath, 'PUT', { is_public: true });
+  await ok(editPath, 'PUT', { port: 22 });
+  assert.deepEqual((await ok(`/api/public/agents/${id}`, 'GET', undefined, false)).agent.latency_summaries[0].points, []);
+  await ok('/__latency-jobs?now=' + (now - 60));
+  const newJob = (await poll()).jobs.find(item => item.monitor_id === `latency:${target.id}`);
+  assert.equal(newJob.target, 'example.com:22');
+  await ok(`/api/public/agent/results/${agent.token}`, 'POST', { ...result, run_id: newJob.run_id, lease_token: newJob.lease_token, latency_ms: 7 }, false);
+  const changed = (await ok(`/api/public/agents/${id}/latency?range=1h`, 'GET', undefined, false)).targets[0];
+  assert.deepEqual(changed.points.map(point => point.latency_ms), [7]);
+  assert.equal(changed.loss_percent, 0);
+  assert.equal(changed.avg_ms, 7);
+  assert.equal(changed.baseline_sample_count, 1);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM agent_latency_samples WHERE target_id=?').bind(target.id).first()).n, 28);
   await db.prepare("INSERT INTO notifications(id,name,type,config_json,active,created_at,updated_at) VALUES ('host-notify','Host','webhook','{}',1,?,?)").bind(now,now).run();
   await Promise.all([ok('/__alerts?now=' + now), ok('/__alerts?now=' + now)]);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM agent_host_alerts WHERE agent_id=?').bind(id).first()).n, 2);

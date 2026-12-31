@@ -304,20 +304,7 @@ export function serializeHttpChainOptions(
     options.maxLatencyMs = Number(maxLatencyText);
   }
 
-  const hasExternalSource =
-    Array.isArray(options.check_sources) ||
-    (Boolean(options.check_source) && typeof options.check_source === 'object' && (options.check_source as { type?: string }).type === 'agent');
-  const validationCopy = hasExternalSource
-    ? (() => {
-        const copy = { ...options };
-        delete copy.check_sources;
-        delete copy.check_consensus;
-        copy.check_source = { type: localSource ?? 'server' };
-        return copy;
-      })()
-    : options;
-
-  const error = duplicateHeaderError ?? httpChainOptionsError(validationCopy, localSource ?? 'server');
+  const error = duplicateHeaderError ?? httpChainOptionsError(options, localSource ?? 'server');
   return {
     options,
     firstUrl: steps[0]?.url ?? '',

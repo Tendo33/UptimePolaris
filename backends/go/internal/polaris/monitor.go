@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var monitorTypes = []string{"http", "http_chain", "tcp", "udp", "icmp", "dns", "tls", "websocket", "push", "agent", "redis", "postgres", "mysql", "grpc", "smtp", "imap", "mqtt"}
+var monitorTypes = append([]string{"http", "http_chain", "tcp", "ssh", "rdap", "udp", "icmp", "dns", "tls", "websocket", "push", "agent", "redis", "postgres", "mysql", "grpc", "smtp", "imap", "mqtt"}, serverProbeTypes...)
 var hostnamePattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?\.?$`)
 var targetSchemePattern = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
@@ -129,6 +129,13 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 		}
 		return nil, failure("options_json_invalid", 400)
 	}
+	_, suppliedOptions := input["options_json"]
+	_, suppliedSecret := o["password"]
+	if enabled, exists := o["proxyHealth"]; exists {
+		if _, ok := enabled.(bool); !ok || (kind != "socks5" && kind != "http_proxy") || (enabled == true && (a.config.ProxyHealthURL == "" || o["tls"] == true)) {
+			return nil, failure("options_json_invalid", 400)
+		}
+	}
 	if kind == "udp" {
 		if err := validateUDPMonitor(o); err != nil {
 			return nil, err
@@ -136,7 +143,32 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 	} else if _, present := o[quicVNOption]; present {
 		return nil, failure("options_json_invalid", 400)
 	}
-	if isMiddleware(str(stored, "type")) && !isMiddleware(kind) {
+	if kind == "tls" {
+		m["check_ssl"] = 0
+	}
+	if kind == "dns" || kind == "rdap" {
+		m["check_ssl"], m["check_domain"], m["check_dns"] = 0, 0, 0
+	}
+	if kind == "rdap" {
+		if !knownFields(o, append([]string{"check_source", "check_sources", "check_consensus", "notificationChannelIds", "notificationEnabled"}, monitorAlertOptionFields...)) {
+			return nil, failure("options_json_invalid", 400)
+		}
+		if stored == nil && input["interval_sec"] == nil {
+			m["interval_sec"] = 86400
+		}
+		if stored == nil && input["warn_days"] == nil {
+			m["warn_days"] = 30
+		}
+	}
+	if kind == "ssh" {
+		if !validSSHOptions(o) {
+			return nil, failure("options_json_invalid", 400)
+		}
+		m["check_ssl"], m["check_domain"], m["check_dns"] = 0, 0, 0
+	} else if _, exists := o[sshFingerprintOption]; exists && kind != "sftp" {
+		return nil, failure("options_json_invalid", 400)
+	}
+	if isMiddleware(str(stored, "type")) && kind != str(stored, "type") && !suppliedOptions {
 		delete(o, "password")
 	}
 	if isMiddleware(kind) {
@@ -156,6 +188,23 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 		target, err := normalizeMiddlewareTarget(kind, str(m, "target"), o)
 		if err != nil {
 			return nil, err
+		}
+		if o["proxyHealth"] == true && !localHealthClient(target) {
+			return nil, failure("middleware_target_invalid", 400)
+		}
+		if stored != nil && kind == str(stored, "type") && (!suppliedOptions || !suppliedSecret) && str(options(stored), "password") != "" {
+			prior := options(stored)
+			if target != str(stored, "target") || str(o, "username") != str(prior, "username") ||
+				str(o, sshFingerprintOption) != str(prior, sshFingerprintOption) || str(o, "serverName") != str(prior, "serverName") ||
+				(prior["tls"] == true && o["tls"] != true) {
+				return nil, failure("middleware_credentials_invalid", 400)
+			}
+			for _, raw := range append(array(o["check_sources"]), o["check_source"]) {
+				node := object(raw)
+				if str(node, "type") == "agent" && !monitorUsesAgent(stored, str(node, "agent_id")) {
+					return nil, failure("middleware_credentials_invalid", 400)
+				}
+			}
 		}
 		m["target"] = target
 	}
@@ -233,6 +282,9 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 		return nil, err
 	}
 	m["target"] = target
+	if err := validateProtocolSelection(kind, target, o); err != nil {
+		return nil, err
+	}
 	switch kind {
 	case "http", "websocket":
 		u, e := url.Parse(target)
@@ -241,6 +293,16 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 			schemes = []string{"ws", "wss"}
 		}
 		if e != nil || !contains(schemes, u.Scheme) || u.Hostname() == "" || u.Fragment != "" {
+			return nil, failure("target_invalid", 400)
+		}
+	case "rdap":
+		domain := strings.ToLower(strings.TrimSuffix(target, "."))
+		if !validRegistration(domain) {
+			return nil, failure("target_invalid", 400)
+		}
+		m["target"] = domain
+	case "ssh":
+		if _, ok := sshAddress(target); !ok {
 			return nil, failure("target_invalid", 400)
 		}
 	case "tcp", "udp", "tls":
@@ -357,6 +419,11 @@ func validateMonitorFields(m Object) error {
 }
 
 func validateMonitorOptions(o Object) error {
+	for _, key := range []string{"sslWarnDays", "domainWarnDays"} {
+		if value, ok := o[key]; ok && (!resultNumber(value, 1, 365) || float64(integer(o, key)) != number(value)) {
+			return failure("options_json_invalid", 400)
+		}
+	}
 	for _, key := range []string{"send", "expect", "encoding", "body", "jsonPath", "jsonExpected", "headerName", "headerExpected", "serverName"} {
 		if v, exists := o[key]; exists {
 			if _, ok := v.(string); !ok || len(str(o, key)) > 16384 {
@@ -511,17 +578,7 @@ func validateDNSMonitor(o Object) error {
 			return err
 		}
 	}
-	if resolver := str(dnsOptions, "resolver"); resolver != "" {
-		if strings.HasPrefix(resolver, "https://") {
-			u, e := url.Parse(resolver)
-			if e != nil || u.Host == "" {
-				return failure("dns_options_invalid", 400)
-			}
-		} else if _, _, e := net.SplitHostPort(resolver); e != nil {
-			return failure("dns_options_invalid", 400)
-		}
-	}
-	return nil
+	return validateDNSSelection(dnsOptions)
 }
 
 func validateMonitorTaxonomy(t *transaction, m, input Object) error {
@@ -968,6 +1025,17 @@ func (a *App) persistCheck(ctx context.Context, m Object, primary CheckResult, a
 		for k, v := range checkResultDetails(primary) {
 			live[k] = v
 		}
+		change := updateRegistration(m, previous, live, primary.Registration)
+		eventMessage := message
+		if change != "" {
+			eventMessage = change
+			if integer(previous, "st") != status {
+				eventMessage += " · " + message
+			}
+			if runes := []rune(eventMessage); len(runes) > 512 {
+				eventMessage = string(runes[:512])
+			}
+		}
 		wantNotify := status != 4 && int64(status) != integer(live, "prev_st")
 		parentSuppressed, e := monitorParentSuppressesAlerts(t, current)
 		if e != nil {
@@ -1026,13 +1094,13 @@ func (a *App) persistCheck(ctx context.Context, m Object, primary CheckResult, a
 			}
 		}
 		old := integer(previous, "st")
-		if previous == nil && status != 1 || previous != nil && old != int64(status) {
+		if change != "" || previous == nil && status != 1 || previous != nil && old != int64(status) {
 			event = true
 			eid, e := t.next("event")
 			if e != nil {
 				return e
 			}
-			ev := Object{"id": eid, "monitor_id": id, "monitor_name": current["name"], "from_status": nil, "status": status, "message": message, "created_at": now}
+			ev := Object{"id": eid, "monitor_id": id, "monitor_name": current["name"], "from_status": nil, "status": status, "message": eventMessage, "created_at": now}
 			if previous != nil {
 				ev["from_status"] = old
 			}
@@ -1040,8 +1108,12 @@ func (a *App) persistCheck(ctx context.Context, m Object, primary CheckResult, a
 				return e
 			}
 		}
-		if !suppressed && wantNotify {
+		if !suppressed && (wantNotify || change != "" && !parentSuppressed) {
 			notification := clone(live)
+			if change != "" && !parentSuppressed {
+				notification["msg"] = eventMessage
+				notification["eventKey"] = "rdap-change"
+			}
 			notification["ts"] = now
 			notified, e = a.queueNotifications(t, current, notification)
 			if e != nil {

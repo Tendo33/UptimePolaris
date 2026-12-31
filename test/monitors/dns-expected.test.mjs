@@ -19,16 +19,17 @@ assert.equal(dnsExpectedError('AAAA', '192.0.2.10'), 'dns_expected_ipv6', 'switc
 
 const form = readFileSync('frontend/src/admin/monitors/MonitorForm.tsx', 'utf8');
 const expectedInputs = [...form.matchAll(/<Input\s+label=\{t\('form\.dnsExpected'\)\}[\s\S]*?\/>/g)];
-assert.equal(expectedInputs.length, 2, 'standalone DNS and DNS add-on inputs');
+assert.equal(expectedInputs.length, 1, 'shared DNS expected input');
+assert.equal(form.split('{dnsInputs}').length - 1, 2, 'both standalone DNS and add-ons use the same input');
 for (const [input] of expectedInputs) {
   assert.match(input, /isInvalid=\{Boolean\(dnsError\)\}/);
   assert.match(input, /errorMessage=\{dnsErrorMessage\}/);
   assert.match(input, /description=\{dnsExpectedHint\}/);
 }
 assert.match(form, /const dnsError = dnsEnabled \? dnsExpectedError\(dnsRecordType, formOptions\.dns\?\.expected\)/);
-assert.match(form, /!invalidUdp && !dnsError && canCreateWithSource/);
+assert.match(form, /!dnsError && canCreateWithSource/);
 assert.match(form, /if \(out\.type === 'dns' \|\| out\.check_dns === 1\)/, 'serialize the selected default A for DNS add-ons too');
-assert.match(form, /async function handleSave\(\) \{\s*if \(!canSubmit \|\| savedPush\) return;/);
+assert.match(form, /async function handleSave\(\) \{\s*if \(!canSubmit \|\| savedPush \|\| saving\) return;/);
 assert.match(form, /async function handleTest\(\) \{\s*if \(!canSubmit \|\| testRequest\.current\) return;/);
 
 const worker = await build({
