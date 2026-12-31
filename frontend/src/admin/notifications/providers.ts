@@ -10,7 +10,7 @@ export const NOTIFICATION_META: Record<
     fields: Array<{
       key: string;
       labelKey: string;
-      hintKey: string;
+      hintKey?: string;
       secret?: boolean;
       optional?: boolean;
       options?: Array<{ value: string; labelKey: string }>;
@@ -81,6 +81,29 @@ export const NOTIFICATION_META: Record<
     hintKey: 'notify.serverchanHint',
     fields: [
       { key: 'sendkey', labelKey: 'notify.sendKey', hintKey: 'notify.serverchanHintKey', secret: true },
+    ],
+  },
+  smtp: {
+    labelKey: 'notify.typeSmtp',
+    hintKey: 'notify.smtpHint',
+    fields: [
+      { key: 'host', labelKey: 'notify.smtpHost' },
+      { key: 'port', labelKey: 'notify.smtpPort', hintKey: 'notify.smtpPortHint' },
+      {
+        key: 'encryption',
+        labelKey: 'notify.smtpEncryption',
+        options: [
+          { value: 'auto', labelKey: 'notify.smtpAuto' },
+          { value: 'tls', labelKey: 'notify.smtpTls' },
+          { value: 'starttls', labelKey: 'notify.smtpStarttls' },
+        ],
+      },
+      { key: 'username', labelKey: 'notify.smtpUsername' },
+      { key: 'password', labelKey: 'notify.smtpPassword', secret: true },
+      { key: 'from', labelKey: 'notify.smtpFrom' },
+      { key: 'to', labelKey: 'notify.smtpTo' },
+      { key: 'cc', labelKey: 'notify.smtpCc', optional: true },
+      { key: 'subject', labelKey: 'notify.smtpSubject', optional: true },
     ],
   },
   qqbot: {

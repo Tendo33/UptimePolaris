@@ -9,13 +9,14 @@ export type NotificationType =
   | 'webhook'
   | 'apprise'
   | 'serverchan'
+  | 'smtp'
   | 'qqbot';
 
 export interface NotificationChannel extends ChannelScope {
   id: string;
   name: string;
   type: NotificationType;
-  /** Parsed from storage on the Worker side, so the form can edit it directly. / 由 Worker 从存储中解析，供表单直接编辑。 */
+  password_set?: boolean;
   config: Record<string, string>;
   /** Group UUIDs; an empty scope receives all monitors, including ungrouped monitors. / 分组 UUID；空范围接收所有监控项，包括未分组项。 */
   group_ids: string[];

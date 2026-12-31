@@ -199,5 +199,9 @@ export const POSTGRES_MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     "name": "0053_agent_latency_series_order.postgres.sql",
     "sql": "-- Put the tie-breaker next to the timestamp so the latest-samples read can stop at its limit.\n-- 将并列时间的排序键放在时间戳之后，使最近样本查询达到上限即可停止。\nDROP INDEX idx_agent_latency_samples_series;\nCREATE INDEX idx_agent_latency_samples_series\n  ON agent_latency_samples(agent_id, target_id, checked_at, id, success, latency_ms);\n"
+  },
+  {
+    "name": "0054_smtp_notification.postgres.sql",
+    "sql": "-- Allow SMTP channels. / 支持 SMTP 通知。\nALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;\nALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN (\n  'telegram','feishu','slack','discord','webhook','apprise','serverchan','qqbot','smtp'\n));\n"
   }
 ];

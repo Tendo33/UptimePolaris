@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -28,7 +29,7 @@ var notificationCopy = func() map[string]Object {
 	}
 	return copy
 }()
-var notificationTypes = []string{"telegram", "feishu", "slack", "discord", "webhook", "apprise", "serverchan", "qqbot"}
+var notificationTypes = []string{"telegram", "feishu", "slack", "discord", "webhook", "apprise", "serverchan", "qqbot", "smtp"}
 var (
 	qqBotTokenURL   = "https://bots.qq.com/app/getAppAccessToken"
 	qqBotAPIBaseURL = "https://api.sgroup.qq.com"
@@ -46,6 +47,11 @@ func notificationConfigError(kind string, config Object) string {
 		return ""
 	}
 	switch kind {
+	case "smtp":
+		if !validMailConfig(config) {
+			return "smtp_invalid"
+		}
+		return ""
 	case "telegram":
 		if code := required("bot_token", "telegram_token_required"); code != "" {
 			return code
@@ -111,6 +117,13 @@ func (a *App) notificationRoutes() {
 				if value, exists := row[field]; exists {
 					channel[field] = value
 				}
+			}
+			if str(row, "type") == "smtp" {
+				cfg := clone(object(row["config"]))
+				channel["password_set"] = str(cfg, "password_ciphertext") != ""
+				delete(cfg, "password")
+				delete(cfg, "password_ciphertext")
+				channel["config"] = cfg
 			}
 			channels = append(channels, channel)
 		}
@@ -182,10 +195,12 @@ func deleteNotification(t *transaction, id string) error {
 	return nil
 }
 
-func writeNotification(t *transaction, id string, row, input Object) error {
+func writeNotification(t *transaction, id string, row, input Object, material []byte) error {
 	if !knownFields(input, []string{"name", "type", "config", "group_ids", "active", "event_kinds", "source_types"}) {
 		return failure("invalid_request", 400)
 	}
+	previousType := str(row, "type")
+	previous := object(row["config"])
 	if row == nil {
 		row = Object{"id": id, "name": "", "type": "", "config": Object{}, "group_ids": []string{}, "active": 1, "created_at": time.Now().Unix()}
 	}
@@ -226,14 +241,43 @@ func writeNotification(t *transaction, id string, row, input Object) error {
 	if _, exists := config["language"]; exists && notificationCopy[str(config, "language")] == nil {
 		return failure("notification_language_invalid", 400)
 	}
+	smtpChannel := str(row, "type") == "smtp"
 	clean := Object{}
 	for k, v := range config {
 		if s, ok := v.(string); ok {
 			clean[k] = s
+		} else if smtpChannel {
+			port, numeric := v.(float64)
+			if k != "port" || !numeric {
+				return failure("smtp_invalid", 400)
+			}
+			clean[k] = strconv.FormatFloat(port, 'f', -1, 64)
 		}
+	}
+	if previousType != "" && (previousType == "smtp") != smtpChannel {
+		return failure("invalid_type", 400)
+	}
+	if smtpChannel {
+		if !smtpAllowed(str(clean, "host"), smtpPort(clean)) {
+			return failure("smtp_host_not_allowed", 400)
+		}
+		if _, provided := input["config"]; !provided || str(clean, "password") == "" {
+			if smtpEndpoint(clean) != smtpEndpoint(previous) || str(clean, "username") != str(previous, "username") {
+				return failure("smtp_password_required", 400)
+			}
+			password, err := openSMTP(id, previous, material)
+			if err != nil {
+				return failure("smtp_password_required", 400)
+			}
+			clean["password"] = password
+		}
+		delete(clean, "password_ciphertext")
 	}
 	if code := notificationConfigError(str(row, "type"), clean); code != "" {
 		return failure(code, 400)
+	}
+	if smtpChannel && sealSMTP(id, clean, material) != nil {
+		return failure("smtp_key_unavailable", 503)
 	}
 	row["config"] = clean
 	if e := validateNotificationGroups(t, stringsOf(row["group_ids"])); e != nil {
@@ -270,6 +314,15 @@ func (a *App) notificationWrite(w http.ResponseWriter, r *http.Request) error {
 			return e
 		}
 	}
+	// Key creation checks other credential stores before the write transaction.
+	// 在写事务之前检查其他凭据并初始化密钥。
+	var material []byte
+	if created && str(input, "type") == "smtp" {
+		material, e = a.aiKey(r.Context(), true)
+		if e != nil {
+			return failure("smtp_key_unavailable", 503)
+		}
+	}
 	e = a.store.mutateDomain(r.Context(), domainNotifications, func(t *transaction) error {
 		row, e := t.getForUpdate("notification", id)
 		if e != nil {
@@ -281,7 +334,19 @@ func (a *App) notificationWrite(w http.ResponseWriter, r *http.Request) error {
 		if r.Method == "DELETE" {
 			return deleteNotification(t, id)
 		}
-		return writeNotification(t, id, row, input)
+		if !created && str(row, "type") == "smtp" {
+			// A missing key must not prevent pausing a channel.
+			if len(input) == 1 && input["active"] == float64(0) {
+				row["active"] = 0
+				row["updated_at"] = time.Now().Unix()
+				return t.put("notification", id, row)
+			}
+			material, e = a.aiKey(r.Context(), false)
+			if e != nil {
+				return failure("smtp_key_unavailable", 503)
+			}
+		}
+		return writeNotification(t, id, row, input, material)
 	})
 	if e != nil {
 		return e
@@ -470,11 +535,11 @@ func scrubProviderError(message string, config Object) string {
 // 通知正文清理监控目标中的凭据；提供商错误在写入投递记录前脱敏。
 // Scrub monitored-target credentials from messages and provider errors from delivery records.
 func (a *App) sendNotification(ctx context.Context, channel, event Object) (Object, error) {
-	result, delivery := notificationAttempt(ctx, channel, event)
+	result, delivery := a.notificationAttempt(ctx, channel, event)
 	return result, a.store.put(ctx, "delivery", str(delivery, "id"), delivery)
 }
 
-func notificationAttempt(ctx context.Context, channel, event Object) (Object, Object) {
+func (a *App) notificationAttempt(ctx context.Context, channel, event Object) (Object, Object) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -487,7 +552,19 @@ func notificationAttempt(ctx context.Context, channel, event Object) (Object, Ob
 	title, message := notificationMessage(event, config)
 	result := Object{"ok": false}
 	var e error
-	if kind == "qqbot" {
+	if kind == "smtp" {
+		material, keyErr := a.aiKey(ctx, false)
+		if keyErr != nil {
+			e = errors.New("smtp_key_unavailable")
+		} else if password, err := openSMTP(str(channel, "id"), config, material); err != nil {
+			e = err
+		} else {
+			smtpConfig := clone(config)
+			smtpConfig["password"] = password
+			delete(smtpConfig, "password_ciphertext")
+			e = deliverSMTP(ctx, smtpConfig, title, message)
+		}
+	} else if kind == "qqbot" {
 		e = sendQQBotNotification(ctx, config, message)
 	} else {
 		target := ""

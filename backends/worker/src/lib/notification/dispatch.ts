@@ -84,7 +84,7 @@ export async function dispatch(
       return;
     }
     const startedAt = Date.now();
-    const r = await sendToChannel(channel, event, timeoutMs, budget);
+    const r = await sendToChannel(channel, event, timeoutMs, budget, env);
     const elapsed = Date.now() - startedAt;
 
     /** Delivery-log failures must not turn a successful send into a retry. / 投递日志失败不能使已成功发送的通知被重试。 */
@@ -258,7 +258,7 @@ export async function retryPending(env: Env, now: number, budget?: ExternalReque
       return;
     }
     const startedAt = Date.now();
-    const result = await sendToChannel(channel, payload.event, SEND_TIMEOUT_MS, budget);
+    const result = await sendToChannel(channel, payload.event, SEND_TIMEOUT_MS, budget, env);
     const elapsed = Date.now() - startedAt;
 
     // A retry is an attempt like any other, so it lands in the same log. Its

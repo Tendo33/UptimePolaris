@@ -1,7 +1,8 @@
 import { readBoundedBody } from '../http/binary';
 import type { ExternalRequestBudget } from '../http/request-budget';
 import { budgetedFetch } from '../http/request-budget';
-import type { MonitorType } from '../../types';
+import { openPassword, smtpAllowed } from './smtp-credentials';
+import type { Env, MonitorType } from '../../types';
 import { publicTarget } from '../public/redaction';
 import { errMsg } from '../util';
 import type { NotificationChannel } from './channels';
@@ -115,6 +116,7 @@ export async function sendToChannel(
   event: NotifyEvent,
   timeoutMs = SEND_TIMEOUT_MS,
   budget?: ExternalRequestBudget,
+  env?: Env,
 ): Promise<{ ok: boolean; error?: string }> {
   let result: { ok: boolean; error?: string };
   try {
@@ -143,6 +145,17 @@ export async function sendToChannel(
       case 'serverchan':
         result = await sendServerChan(channel, event, timeoutMs, budget);
         break;
+      case 'smtp': {
+        const { deliverSMTP } = await import('./smtp');
+        budget?.reserve();
+        if (!env || !smtpAllowed(env, channel.config.host, channel.config.port)) return { ok: false, error: 'smtp_host_not_allowed' };
+        let password: string;
+        try { password = await openPassword(env, channel.id, channel.config); }
+        catch { return { ok: false, error: 'smtp_credential_unavailable' }; }
+        result = await deliverSMTP({ ...channel.config, password }, buildTitle(event, channel.config.language),
+          buildMessage(event, channel.config.language), timeoutMs);
+        break;
+      }
       case 'qqbot':
         result = await sendQQBot(channel, event, timeoutMs, budget);
         break;

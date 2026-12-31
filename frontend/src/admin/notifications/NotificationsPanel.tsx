@@ -166,7 +166,11 @@ export function NotificationsPanel({ header = 'panel' }: { header?: 'panel' | 't
     try {
       const r = await notificationsApi.testNotification(c.id);
       if (r.ok) toast.success(t('notify.testOk', { name: c.name }));
-      else toast.error(t('notify.testFailed', { name: c.name, error: r.error ?? '' }));
+      else {
+        const error = r.error ?? '';
+        const key = `notify.error.${error}`;
+        toast.error(t('notify.testFailed', { name: c.name, error: c.type === 'smtp' && t.has(key) ? t(key) : error }));
+      }
     } catch (e) {
       toast.error(apiErrorMessage(e));
     } finally {
@@ -544,7 +548,7 @@ function ChannelForm({
     if (!open) return;
     setSaving(false);
     const nextType = channel?.type ?? initialType ?? 'telegram';
-    const defaults: Record<string, string> = {};
+    const defaults: Record<string, string> = nextType === 'smtp' ? { port: '465' } : {};
     for (const f of NOTIFICATION_META[nextType].fields) {
       if (f.options?.length) defaults[f.key] = f.options[0].value;
     }
@@ -559,8 +563,14 @@ function ChannelForm({
   }, [open, channel, initialType, locale, session]);
 
   const meta = NOTIFICATION_META[type];
-  const missing = meta.fields.filter((f) => notificationFieldRequired(type, f.key, config) && !(config[f.key] ?? '').trim());
-  const canSave = Boolean(name.trim()) && missing.length === 0 && !saving;
+  const keepPassword = type === 'smtp' && channel?.password_set &&
+    config.host === channel.config.host && config.port === (channel.config.port || '465') &&
+    config.encryption === (channel.config.encryption || 'auto') && config.username === channel.config.username;
+  const required = (key: string) => !(key === 'password' && keepPassword) && notificationFieldRequired(type, key, config);
+  const missing = meta.fields.filter((f) => required(f.key) && !(config[f.key] ?? '').trim());
+  const invalidPort = type === 'smtp' && (!/^[1-9][0-9]{0,4}$/.test(config.port ?? '') ||
+    Number(config.port) > 65535 || config.port === '25');
+  const canSave = !invalidPort && Boolean(name.trim()) && missing.length === 0 && !saving;
 
   async function save() {
     setSaving(true);
@@ -627,7 +637,7 @@ function ChannelForm({
             description={channel ? undefined : t('notify.typeLocked')}
             onChange={(e) => {
               const nextType = e.target.value as NotificationType;
-              const defaults: Record<string, string> = {};
+              const defaults: Record<string, string> = nextType === 'smtp' ? { port: '465' } : {};
               for (const f of NOTIFICATION_META[nextType].fields) {
                 if (f.options?.length) defaults[f.key] = f.options[0].value;
               }
@@ -650,9 +660,9 @@ function ChannelForm({
                 key={f.key}
                 items={f.options.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
                 variant="bordered"
-                isRequired={notificationFieldRequired(type, f.key, config)}
+                isRequired={required(f.key)}
                 label={t(f.labelKey)}
-                description={t(f.hintKey)}
+                description={f.hintKey ? t(f.hintKey) : undefined}
                 selectedKeys={config[f.key] ? [config[f.key]] : []}
                 disallowEmptySelection
                 isDisabled={saving}
@@ -664,10 +674,15 @@ function ChannelForm({
               <Input
                 key={f.key}
                 variant="bordered"
-                isRequired={notificationFieldRequired(type, f.key, config)}
+                isRequired={required(f.key)}
                 type={f.secret ? 'password' : 'text'}
+                inputMode={f.key === 'port' ? 'numeric' : undefined}
+                isInvalid={f.key === 'port' && invalidPort}
+                errorMessage={f.key === 'port' && invalidPort ? t('notify.smtpPortError') : undefined}
+                autoComplete={type === 'smtp' && f.secret ? 'new-password' : undefined}
+                placeholder={f.key === 'password' && keepPassword ? t('notify.smtpKeep') : undefined}
                 label={t(f.labelKey)}
-                description={t(f.hintKey)}
+                description={f.hintKey ? t(f.hintKey) : undefined}
                 value={config[f.key] ?? ''}
                 onValueChange={(v) => setConfig((c) => ({ ...c, [f.key]: v }))}
                 isDisabled={saving}

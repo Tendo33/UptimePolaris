@@ -403,6 +403,7 @@ export interface Env {
   USAGE_PLAN?: 'free' | 'paid';
   /** Management credential accepted as `Authorization: Bearer <token>`; browsers use a session cookie. / 管理凭据通过 `Authorization: Bearer <token>` 提供；浏览器使用会话 Cookie。 */
   ADMIN_TOKEN: string;
+  SMTP_ALLOWED_HOSTS?: string;
   /** PBKDF2 iteration count as a Worker variable; defaults are defined in auth.ts. / 作为 Worker 变量配置的 PBKDF2 迭代次数；默认值定义在 auth.ts 中。 */
   PBKDF2_ITERATIONS?: string;
   /** External admin auth mode: 'disabled' (default) or 'cloudflare-access'. / 外部管理员认证模式：'disabled'（默认）或 'cloudflare-access'。 */

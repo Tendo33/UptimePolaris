@@ -16,7 +16,14 @@
 | Discord | `webhook_url` | 频道 HTTPS Webhook |
 | Webhook | `url` | 发送 JSON；可选 `secret` 发送 `Authorization: Bearer <secret>` |
 | Apprise | `url`，加 `key` 或 `urls` | `url` 为 Apprise 服务地址；有状态填 `key`，无状态填目标列表 `urls` |
+| SMTP | `host`、`username`、`password`、`from`、`to` | 可选 `port`（默认 465）及 `encryption`（默认 `auto`）。支持 PLAIN 和 LOGIN。可选 `cc` 和 `subject`。 |
 | Server酱 | `sendkey` | 格式为 `sctp<数字>t<令牌>` |
+
+SMTP 主机只填域名。收件人和抄送使用英文逗号分隔的纯邮箱地址，合计最多 20 个，地址彼此可见。主题可用 `[Ops] {{title}}` 插入本地化标题。加密方式默认自动（465、2465 使用隐式 TLS，其他端口强制 STARTTLS），也可手动选择 TLS 或 STARTTLS。仅在加密连接上认证，不支持明文。请使用专用应用密码。密码使用 AES-256-GCM 加密保存，接口不返回密码或密文。编辑时留空会保留密码，更改主机、端口、加密方式或用户名时须重新输入。测试成功表示服务器已接收，请另行确认收件。
+
+在管理界面选择 SMTP，填写主机、用户名、密码、发件人和收件人，保存后发送测试通知。无需单独设置 SMTP 密钥。Worker 使用现有的 `ADMIN_TOKEN` 派生专用密钥；Go 使用现有凭据密钥，SQLite 默认首次使用时自动生成，PostgreSQL 需配置共享的 `POLARIS_AI_KEY_FILE`。未配置共享密钥不会阻止 Go 启动，也不影响其他通知渠道。此时无法保存 SMTP 配置或发送邮件。请妥善备份原有密钥，更换后需重新输入密码。
+
+可选环境变量 `SMTP_ALLOWED_HOSTS` 可限制允许访问的主机，多个完整主机名用英文逗号分隔，不支持通配符。留空时仅允许 465、587、2465、2525、2587。其他端口（1–65535，25 除外）需要明确列出主机和端口，如 `smtp.example.org:1465`。Go 拒绝包含非公网地址的 DNS 结果；Worker 遵循 Cloudflare TCP 套接字的目标地址限制。
 
 HTTP 投递目标必须为合法 HTTPS URL；勿把渠道凭据写进公开监控名或维护文案。
 
@@ -61,7 +68,20 @@ Add channels under `/admin` Notifications, configure language and group scope, r
 | Discord | `webhook_url` | Channel HTTPS webhook |
 | Webhook | `url` | JSON POST; optional `secret` sends `Authorization: Bearer <secret>` |
 | Apprise | `url` + (`key` or `urls`) | `url` is the Apprise service; use `key` (stateful) or `urls` (stateless) |
+| SMTP | `host`, `username`, `password`, `from`, `to` | Optional `port` (default `465`), `encryption` (default `auto`), `cc` and `subject`. |
 | ServerChan | `sendkey` | `sctp<number>t<token>` format |
+
+For SMTP, enter a DNS hostname without a scheme or port. Use bare ASCII addresses separated by commas, with up to 20 recipients across To and Cc. Recipients see both lists. The default subject is the localized event title. A template such as `[Ops] {{title}}` adds a prefix. Enter a decimal port (1–65535 except 25). The API accepts an integer or a decimal string and stores it as a string. With `encryption: "auto"` (default), ports 465 and 2465 use implicit TLS and all others require STARTTLS. Select `tls` or `starttls` explicitly to override the port convention. A failed upgrade stops delivery before authentication. Authentication prefers PLAIN and also supports LOGIN. Use an app password if your provider requires one. Plaintext, port 25, OAuth-only providers and unauthenticated relays are unsupported.
+
+Use a dedicated app password. Passwords are stored using AES-256-GCM. The API returns only a password presence flag for this field. Leave the password blank to retain it when editing the same host, port, encryption setting and username. Changing any of these requires a fresh password. Protect database exports and keep the key separate. On Workers the destination must accept outbound TCP connections from Cloudflare. A successful test means the SMTP server accepted the message. Check inbox delivery separately.
+
+In the admin dashboard, select **Notifications → Add notification → SMTP**. Enter the relay hostname, username, app password, sender and recipients. Save and send a test. No SMTP-specific key is required.
+
+Polaris derives a separate SMTP key from the existing credential source. Workers use `ADMIN_TOKEN`. Go uses the shared credential file used for AI and two-factor authentication. SQLite creates the file on first use by default. On PostgreSQL, set `POLARIS_AI_KEY_FILE` to use SMTP. An unavailable credential key prevents SMTP configuration and delivery. Go can still start and use other notification channels. Back up the credential source separately from the database. After rotating it, re-enter the SMTP passwords.
+
+By default only 465, 587, 2465, 2525 and 2587 are available. For custom ports set `SMTP_ALLOWED_HOSTS` to a comma-separated list, e.g. `smtp.example.org,relay.example.org:1465`. A bare hostname permits the five common ports on that host. A host:port pair permits only that endpoint. Once set, the list excludes unlisted hosts. Wildcards and IP literals are unsupported. Go rejects mixed private/public DNS answers and connects to a validated address with hostname verification. Workers use Cloudflare TCP socket destination restrictions.
+
+Maximum UTF-8 byte lengths are 256 for the username, 1024 for the password, 512 for the subject template, and 5500 for To and Cc combined.
 
 HTTP targets require valid HTTPS URLs. Keep channel credentials out of public monitor names and maintenance text.
 
