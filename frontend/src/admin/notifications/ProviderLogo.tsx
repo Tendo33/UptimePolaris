@@ -1,4 +1,4 @@
-import { Bird, Megaphone, Webhook } from 'lucide-react';
+import { Bird, Mail, Megaphone, Webhook } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import type { ReactNode } from 'react';
 import { siDiscord, siTelegram, siWechat, type SimpleIcon } from 'simple-icons';
@@ -163,6 +163,9 @@ export function ProviderLogo({ type, size = 'md', className }: { type: string; s
       break;
     case 'serverchan':
       mark = <SimpleMark icon={siWechat} px={px} />;
+      break;
+    case 'smtp':
+      mark = <Mail size={px} />;
       break;
     case 'qqbot':
       mark = <QQMark px={px} />;

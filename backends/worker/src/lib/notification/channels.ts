@@ -1,3 +1,4 @@
+import { validMailConfig } from './smtp';
 import type { Env, NotificationScope } from '../../types';
 import { D1Adapter } from '../db/d1';
 import { getDB } from '../db/factory';
@@ -16,6 +17,7 @@ export type NotificationType =
   | 'webhook'
   | 'apprise'
   | 'serverchan'
+  | 'smtp'
   | 'qqbot';
 
 /** Runtime provider allow-list, checked for completeness against NotificationType below. / 运行时提供商白名单，下方与 NotificationType 比较以检查完整性。 */
@@ -27,6 +29,7 @@ export const NOTIFICATION_TYPES = [
   'webhook',
   'apprise',
   'serverchan',
+  'smtp',
   'qqbot',
 ] as const;
 
@@ -143,8 +146,9 @@ export async function createChannel(
     group_ids?: string[];
     active?: number;
   },
+  channelId?: string,
 ): Promise<string> {
-  const id = crypto.randomUUID();
+  const id = channelId ?? crypto.randomUUID();
   const now = Math.floor(Date.now() / 1000);
   const db = getDB(env);
   const scopeDefaults = { event_kinds: input.event_kinds ?? ['monitor_state', 'ai_state', 'agent_resource'], source_types: input.source_types ?? ['local'] };
@@ -340,6 +344,7 @@ export function validateConfig(
       if (!config.sendkey?.trim()) return 'serverchan_key_required';
       return /^sctp\d+t[A-Za-z0-9_-]+$/.test(config.sendkey.trim()) ? null : 'serverchan_key_invalid';
 
+    case 'smtp': return validMailConfig(config) ? null : 'smtp_invalid';
     case 'qqbot': {
       if (!config.app_id?.trim()) return 'qqbot_app_id_required';
       if (!config.client_secret?.trim()) return 'qqbot_client_secret_required';

@@ -166,7 +166,9 @@ export function NotificationsPanel({ header = 'panel' }: { header?: 'panel' | 't
     try {
       const r = await notificationsApi.testNotification(c.id);
       if (r.ok) toast.success(t('notify.testOk', { name: c.name }));
-      else toast.error(t('notify.testFailed', { name: c.name, error: r.error ?? '' }));
+      else {
+        toast.error(t('notify.testFailed', { name: c.name, error: deliveryError(r.error ?? '', t) }));
+      }
     } catch (e) {
       toast.error(apiErrorMessage(e));
     } finally {
@@ -360,6 +362,11 @@ function ProviderTile({ type, size = 'md' }: { type: string; size?: 'sm' | 'md' 
   return <ProviderLogo type={type} size={size === 'sm' ? 'xs' : 'lg'} />;
 }
 
+function deliveryError(error: string, t: ReturnType<typeof useTranslations>): string {
+  const key = `notify.error.${error}`;
+  return error.startsWith('smtp_') && t.has(key) ? t(key) : error;
+}
+
 function typeLabel(type: string, t: ReturnType<typeof useTranslations>): string {
   const meta = NOTIFICATION_META[type as NotificationType];
   return meta ? t(meta.labelKey) : type;
@@ -488,7 +495,7 @@ function DeliveryLog({ channels, revision }: { channels: NotificationChannel[]; 
                   <span className="text-default-500">{t(verb)}</span>
                   <span className="text-default-400"> → {channel?.name ?? '—'}</span>
                 </span>
-                {row.error ? <span className="block truncate text-[11px] text-danger-600">{row.error}</span> : null}
+                {row.error ? <span className="block truncate text-[11px] text-danger-600">{deliveryError(row.error, t)}</span> : null}
               </span>
               <span className="text-[11px] text-default-400 tabular-nums">{row.latency_ms}ms</span>
               <StatusPill tone={row.ok ? 'up' : 'down'} label={row.ok ? t('notify.delivered') : t('notify.failed')} />
@@ -544,7 +551,7 @@ function ChannelForm({
     if (!open) return;
     setSaving(false);
     const nextType = channel?.type ?? initialType ?? 'telegram';
-    const defaults: Record<string, string> = {};
+    const defaults: Record<string, string> = nextType === 'smtp' ? { port: '465' } : {};
     for (const f of NOTIFICATION_META[nextType].fields) {
       if (f.options?.length) defaults[f.key] = f.options[0].value;
     }
@@ -559,8 +566,14 @@ function ChannelForm({
   }, [open, channel, initialType, locale, session]);
 
   const meta = NOTIFICATION_META[type];
-  const missing = meta.fields.filter((f) => notificationFieldRequired(type, f.key, config) && !(config[f.key] ?? '').trim());
-  const canSave = Boolean(name.trim()) && missing.length === 0 && !saving;
+  const keepPassword = type === 'smtp' && channel?.password_set &&
+    config.host === channel.config.host && config.port === (channel.config.port || '465') &&
+    config.encryption === (channel.config.encryption || 'auto') && config.username === channel.config.username;
+  const required = (key: string) => !(key === 'password' && keepPassword) && notificationFieldRequired(type, key, config);
+  const missing = meta.fields.filter((f) => required(f.key) && !(config[f.key] ?? '').trim());
+  const invalidPort = type === 'smtp' && (!/^[1-9][0-9]{0,4}$/.test(config.port ?? '') ||
+    Number(config.port) > 65535 || config.port === '25');
+  const canSave = !invalidPort && Boolean(name.trim()) && missing.length === 0 && !saving;
 
   async function save() {
     setSaving(true);
@@ -627,7 +640,7 @@ function ChannelForm({
             description={channel ? undefined : t('notify.typeLocked')}
             onChange={(e) => {
               const nextType = e.target.value as NotificationType;
-              const defaults: Record<string, string> = {};
+              const defaults: Record<string, string> = nextType === 'smtp' ? { port: '465' } : {};
               for (const f of NOTIFICATION_META[nextType].fields) {
                 if (f.options?.length) defaults[f.key] = f.options[0].value;
               }
@@ -642,7 +655,7 @@ function ChannelForm({
               the provider that is currently selected, so it reads as the
               explanation of that choice and of the fields below it.
               说明放在类型选择器下方而非表单上方，因为它解释当前服务商选择及下方字段。 */}
-          <p className="text-small text-default-500">{t(meta.hintKey)}</p>
+          <p className="text-small text-default-500">{type === 'smtp' ? t(meta.hintKey, { title: '{{title}}' }) : t(meta.hintKey)}</p>
 
           {meta.fields.map((f) => (
             f.options ? (
@@ -650,9 +663,9 @@ function ChannelForm({
                 key={f.key}
                 items={f.options.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
                 variant="bordered"
-                isRequired={notificationFieldRequired(type, f.key, config)}
+                isRequired={required(f.key)}
                 label={t(f.labelKey)}
-                description={t(f.hintKey)}
+                description={f.hintKey ? t(f.hintKey) : undefined}
                 selectedKeys={config[f.key] ? [config[f.key]] : []}
                 disallowEmptySelection
                 isDisabled={saving}
@@ -664,10 +677,15 @@ function ChannelForm({
               <Input
                 key={f.key}
                 variant="bordered"
-                isRequired={notificationFieldRequired(type, f.key, config)}
+                isRequired={required(f.key)}
                 type={f.secret ? 'password' : 'text'}
+                inputMode={f.key === 'port' ? 'numeric' : undefined}
+                isInvalid={f.key === 'port' && invalidPort}
+                errorMessage={f.key === 'port' && invalidPort ? t('notify.smtpPortError') : undefined}
+                autoComplete={type === 'smtp' && f.secret ? 'new-password' : undefined}
+                placeholder={f.key === 'password' && keepPassword ? t('notify.smtpKeep') : undefined}
                 label={t(f.labelKey)}
-                description={t(f.hintKey)}
+                description={f.hintKey ? t(f.hintKey) : undefined}
                 value={config[f.key] ?? ''}
                 onValueChange={(v) => setConfig((c) => ({ ...c, [f.key]: v }))}
                 isDisabled={saving}

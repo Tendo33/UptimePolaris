@@ -126,6 +126,9 @@ for (const [n, total, expected] of [[0, 0, '0 de 0 verificações falharam'], [1
 }
 for (const locale of ['en-US', 'fr-FR', 'ja-JP', 'ko-KR', 'pt-BR', 'ru-RU', 'zh-CN', 'zh-HK', 'zh-TW']) {
   const catalog = JSON.parse(readFileSync(`frontend/src/locales/${locale}.json`, 'utf8'));
+  const { notify } = JSON.parse(readFileSync(`frontend/src/locales/admin/${locale}.json`, 'utf8'));
+  const smtpHint = new IntlMessageFormat(notify.smtpHint, locale).format({ title: '{{title}}' });
+  assert.ok(smtpHint.includes('{{title}}'), `${locale}: SMTP subject placeholder`);
   const tag = (chunks) => chunks;
   const warning = new IntlMessageFormat(catalog.statusPage.unavailablePages, locale).format({ pages: 'north', strong: tag });
   assert.ok(String(warning).includes('north'), `${locale}: unavailable page`);

@@ -77,8 +77,17 @@ try {
     'INSERT INTO agent_probe_jobs(run_id,monitor_id,agent_id,target,probe_type,method,options_json,expected_status,timeout_ms,interval_sec,scheduled_at,source_version,state,lease_token,lease_until) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1000,60,1,$9,$10,$11,120)',
     [id, monitorId, 'migration-agent', 'ssh.example.com:22', type, 'GET', '{}', '200-299', 'fixture-v1', 'leased', 'migration-lease'],
   );
+  const addChannel = type => db.execute(
+    `INSERT INTO notifications(id,name,type,config_json,active,created_at,updated_at,event_kinds)
+     VALUES ($1,'Alerts',$1,'{}',0,10,20,'["ai_state"]')`, [type],
+  );
+  const invalidChannel = { code: '23514', constraint_name: 'notifications_type_check' };
   const sshMigration = '0054_ssh_monitors.postgres.sql';
   for (const migration of readdirSync('database/schema/postgres').filter((file) => file.endsWith('.postgres.sql')).sort()) {
+    if (migration === '0056_smtp_notification.postgres.sql') {
+      await addChannel('qqbot');
+      await assert.rejects(addChannel('smtp'), invalidChannel);
+    }
     if (migration === sshMigration) {
       await addMonitor('before-ssh', 'tcp');
       await addJob('before-ssh-job', 'before-ssh', 'tcp');
@@ -91,6 +100,11 @@ try {
     if (['0041_middleware.postgres.sql', '0043_agent_probe_capabilities.postgres.sql'].includes(migration)) await db.execute(sql);
     await db.execute('INSERT INTO schema_migrations (name, applied_at) VALUES ($1, $2)', [migration, Math.floor(Date.now() / 1000)]);
   }
+  const oldChannel = await db.queryOne("SELECT type, active, event_kinds FROM notifications WHERE id='qqbot'");
+  assert.deepEqual({ ...oldChannel }, { type: 'qqbot', active: 0, event_kinds: '["ai_state"]' });
+  await addChannel('smtp');
+  await assert.rejects(addChannel('unknown'), invalidChannel);
+  await db.execute("DELETE FROM notifications WHERE id IN ('qqbot','smtp')");
   assert.equal((await db.queryOne("SELECT type FROM monitors WHERE id='before-ssh'")).type, 'tcp');
   const oldLease = await db.queryOne("SELECT probe_type, state, lease_token, lease_until FROM agent_probe_jobs WHERE run_id='before-ssh-job'");
   assert.deepEqual({ ...oldLease }, { probe_type: 'tcp', state: 'leased', lease_token: 'migration-lease', lease_until: '120' });

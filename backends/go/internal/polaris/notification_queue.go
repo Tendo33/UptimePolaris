@@ -101,7 +101,7 @@ func (a *App) deliverNextNotification(ctx context.Context) (found bool, err erro
 			row["next_at"] = now + 30
 		default:
 			var result Object
-			result, delivery = notificationAttempt(ctx, channel, event)
+			result, delivery = a.notificationAttempt(ctx, channel, event)
 			if a.ctx.Err() != nil {
 				return true, a.ctx.Err()
 			}

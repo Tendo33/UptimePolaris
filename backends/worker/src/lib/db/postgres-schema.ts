@@ -207,5 +207,9 @@ export const POSTGRES_MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     "name": "0055_agent_latency_endpoint.postgres.sql",
     "sql": "-- Keep observations from different endpoints in separate series without deleting history.\nALTER TABLE agent_latency_targets ADD COLUMN endpoint_epoch TEXT NOT NULL DEFAULT '';\nALTER TABLE agent_latency_samples ADD COLUMN endpoint_epoch TEXT NOT NULL DEFAULT '';\nCREATE INDEX idx_agent_latency_samples_endpoint\n  ON agent_latency_samples(agent_id, target_id, endpoint_epoch, checked_at, id, success, latency_ms);\n"
+  },
+  {
+    "name": "0056_smtp_notification.postgres.sql",
+    "sql": "-- Allow SMTP channels. / 支持 SMTP 通知。\nALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;\nALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN (\n  'telegram','feishu','slack','discord','webhook','apprise','serverchan','qqbot','smtp'\n));\n"
   }
 ];

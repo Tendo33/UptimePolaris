@@ -80,9 +80,23 @@ try {
   await seed(upgrade, plan.slice(0, -1));
   await upgrade.prepare('CREATE TABLE fixture_data (value TEXT)').run();
   await upgrade.prepare("INSERT INTO fixture_data VALUES ('preserved')").run();
+  const insertChannel = type => upgrade.prepare(
+    `INSERT INTO notifications(id,name,type,config_json,active,created_at,updated_at,event_kinds,source_types,ai_channel_ids,subscription_ids)
+     VALUES (?, 'Alerts', ?, '{}', 0, 10, 20, '["ai_state"]', '["subscription"]', '["model"]', '["sub"]')`,
+  ).bind(type, type).run();
+  await insertChannel('qqbot');
+  await upgrade.prepare("INSERT INTO notification_groups VALUES ('qqbot', 'ops')").run();
+  const readScoped = () => upgrade.prepare(
+    "SELECT n.*, g.group_id FROM notifications n JOIN notification_groups g ON g.notification_id=n.id WHERE n.id='qqbot'",
+  ).first();
+  const before = await readScoped();
+  assert.equal(before.group_id, 'ops');
   const upgrading = track(upgrade);
   assert.deepEqual(await bootstrapSchema(upgrading.env), { created: true, applied: [plan.at(-1).name] });
   assert.equal(upgrading.calls.batches, 1);
+  assert.deepEqual(await readScoped(), before);
+  await insertChannel('smtp');
+  await assert.rejects(insertChannel('unknown'), /CHECK constraint failed/i);
   assert.deepEqual(await names(upgrade), plan.map(file => file.name));
   assert.equal((await upgrade.prepare('SELECT value FROM fixture_data').first()).value, 'preserved');
 

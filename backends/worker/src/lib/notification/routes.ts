@@ -1,16 +1,12 @@
-/**
- * Notification channel routes.
- *
- * Authentication is handled by the admin gate in `src/api.ts`; that gate is
- * also why GET can return each channel's full config, which the edit form
- * needs. Every refusal is a code.
- * 认证由管理入口处理，因此 GET 可以返回完整配置；拒绝一律返回错误码。
+/** Admin-only notification routes. SMTP passwords are write-only.
+ * 仅管理员可访问通知接口。SMTP 密码只写不读。
  */
 
 import { Hono } from 'hono';
 import type { Env } from '../../types';
 import { groupExists } from '../group/groups';
 import type { NotificationChannel, NotificationType } from './channels';
+import { openPassword, publicMailConfig, sealPassword, smtpAllowed } from './smtp-credentials';
 import { createChannel, deleteChannel, loadChannels, NOTIFICATION_TYPES, sanitizeConfig, updateChannel, validateConfig } from './channels';
 import { loadDeliveryStats, loadRecentDeliveries, recordDelivery } from './delivery-history';
 import type { NotifyEvent } from './message';
@@ -62,6 +58,19 @@ function isType(v: unknown): v is NotificationType {
   return typeof v === 'string' && (TYPES as readonly string[]).includes(v);
 }
 
+const SMTP_FIELDS = new Set(['host', 'port', 'encryption', 'username', 'password', 'from', 'to', 'cc', 'subject', 'language']);
+function smtpInput(value: unknown): Record<string, string> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const result: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!SMTP_FIELDS.has(key)) return null;
+    const field = key === 'port' && typeof raw === 'number' ? String(raw) : raw;
+    if (typeof field !== 'string') return null;
+    result[key] = field;
+  }
+  return result;
+}
+
 function invalidLanguage(config: unknown): boolean {
   return config !== null && typeof config === 'object' && 'language' in config && !isNotificationLanguage(config.language);
 }
@@ -111,7 +120,9 @@ async function readGroupIds(env: Env, raw: unknown): Promise<Field<string[]>> {
 
 notifyRoutes.get('/api/notifications', async (c) => {
   const channels = await loadChannels(c.env);
-  return c.json({ channels });
+  return c.json({ channels: channels.map(ch => ch.type === 'smtp'
+    ? { ...ch, config: publicMailConfig(ch.config), password_set: !!ch.config.password_ciphertext }
+    : ch) });
 });
 
 // ---------------------------------------------------------------- create
@@ -139,7 +150,9 @@ notifyRoutes.post('/api/notifications', async (c) => {
 
   /** Validate before writing so a rejected request leaves no partial channel. / 写入前校验，拒绝的请求不会留下半成品渠道。 */
   if (invalidLanguage(body.config)) return c.json({ error: 'notification_language_invalid' }, 400);
-  const config = sanitizeConfig(body.config);
+  const config = body.type === 'smtp' ? smtpInput(body.config) : sanitizeConfig(body.config);
+  if (!config) return c.json({ error: 'smtp_invalid' }, 400);
+  if (body.type === 'smtp' && !config.password) return c.json({ error: 'smtp_password_required' }, 400);
   const bad = validateConfig(body.type, config);
   if (bad) return c.json({ error: bad }, 400);
 
@@ -156,17 +169,24 @@ notifyRoutes.post('/api/notifications', async (c) => {
 
   const scope = routingScope(body);
   if (scope === null) return c.json({ error: 'notification_scope_invalid' }, 400);
-  const id = await createChannel(c.env, {
+  const id = crypto.randomUUID();
+  let persisted = config;
+  if (body.type === 'smtp') {
+    if (!smtpAllowed(c.env, config.host, config.port)) return c.json({ error: 'smtp_host_not_allowed' }, 400);
+    try { persisted = await sealPassword(c.env, id, config); }
+    catch { return c.json({ error: 'smtp_key_unavailable' }, 503); }
+  }
+  await createChannel(c.env, {
     ...scope,
     name,
     type: body.type,
-    config,
+    config: persisted,
     // Absent means active: creating a channel and then having to enable it is a
     // step nobody expects, and the console's toggle is right there.
     // 省略表示启用：创建渠道后还须手动启用是用户不会预期的额外步骤，控制台本身也有开关。
     active: body.active === undefined ? 1 : body.active ? 1 : 0,
     ...(groupIds.kind === 'ok' ? { group_ids: groupIds.value } : {}),
-  });
+  }, id);
 
   return c.json({ id }, 201);
 });
@@ -205,7 +225,27 @@ notifyRoutes.put('/api/notifications/:id', async (c) => {
   /** Validate config against the type the row will have after this update. / 按更新后的类型校验配置。 */
   const type = body.type ?? stored.type;
   if (invalidLanguage(body.config)) return c.json({ error: 'notification_language_invalid' }, 400);
-  const config = body.config === undefined ? stored.config : sanitizeConfig(body.config);
+  if (stored.type !== type && (stored.type === 'smtp' || type === 'smtp')) return c.json({ error: 'invalid_type' }, 400);
+  // Pausing never needs a working relay, an allowed destination or a decryption key.
+  if (type === 'smtp' && body.active === 0 && Object.keys(body).length === 1) {
+    const paused = await updateChannel(c.env, id, { active: 0 });
+    return paused ? c.json({ ok: true }) : c.json({ error: 'not_found' }, 404);
+  }
+  let config = body.config === undefined ? { ...stored.config }
+    : type === 'smtp' ? smtpInput(body.config) : sanitizeConfig(body.config);
+  if (!config) return c.json({ error: 'smtp_invalid' }, 400);
+  if (type === 'smtp') {
+    if (!smtpAllowed(c.env, config.host, config.port)) return c.json({ error: 'smtp_host_not_allowed' }, 400);
+    if (body.config === undefined || !config.password) {
+      if (config.host !== stored.config.host || (config.port || '465') !== (stored.config.port || '465') ||
+          (config.encryption ?? 'auto') !== (stored.config.encryption ?? 'auto') ||
+          config.username !== stored.config.username) {
+        return c.json({ error: 'smtp_password_required' }, 400);
+      }
+      try { config.password = await openPassword(c.env, id, stored.config); }
+      catch { return c.json({ error: 'smtp_password_required' }, 400); }
+    }
+  }
 
   const bad = validateConfig(type, config);
   if (bad) return c.json({ error: bad }, 400);
@@ -224,6 +264,10 @@ notifyRoutes.put('/api/notifications/:id', async (c) => {
 
   const scope = routingScope(body);
   if (scope === null) return c.json({ error: 'notification_scope_invalid' }, 400);
+  if (type === 'smtp' && body.config !== undefined) {
+    try { config = await sealPassword(c.env, id, config); }
+    catch { return c.json({ error: 'smtp_key_unavailable' }, 503); }
+  }
   const ok = await updateChannel(c.env, id, {
     ...scope,
     ...(body.name !== undefined ? { name: body.name.trim() } : {}),
@@ -300,7 +344,7 @@ notifyRoutes.post('/api/notifications/:id/test', async (c) => {
   // result, which is what the body reports either way.
   // `sendToChannel` 不抛错，因此这里不需要 try/catch；响应体按结果报告成功或失败。
   const startedAt = Date.now();
-  const result = await sendToChannel(channel, event);
+  const result = await sendToChannel(channel, event, undefined, undefined, c.env);
   /** A test send is a delivery attempt and is recorded like one. / 测试发送也会写入投递记录。 */
   await recordDelivery(c.env, {
     channelId: channel.id,

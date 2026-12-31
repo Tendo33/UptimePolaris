@@ -73,7 +73,7 @@
     "test:worker-native-probes": "node --test test/monitors/worker-native-probes.test.mjs",
     "test:monitor-check": "node test/monitors/monitor-check.test.mjs",
     "test:addons": "node test/helpers/build.mjs test/monitors/addons.test.mjs artifacts/tmp/addons.mjs && node artifacts/tmp/addons.mjs",
-    "test:notify": "node test/notifications/notify.test.mjs",
+    "test:notify": "node test/notifications/notify.test.mjs && node --test test/notifications/smtp.test.mjs test/notifications/smtp-storage.test.mjs",
     "test:types": "node test/monitors/monitor-types.test.mjs",
     "test:groups": "node test/monitors/groups-tags.test.mjs",
     "test:scope": "node test/notifications/notify-scope.test.mjs",

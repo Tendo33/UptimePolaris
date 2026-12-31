@@ -32,6 +32,17 @@ func (a *App) aiKey(ctx context.Context, create bool) ([]byte, error) {
 		if e != nil || len(channels) != 0 {
 			return nil, failure("ai_key_material_unavailable", 503)
 		}
+		// Never replace a lost key while encrypted SMTP credentials still exist.
+		// 已有加密的 SMTP 凭据时，不得重新生成丢失的密钥。
+		notifications, e := a.store.list(ctx, "notification")
+		if e != nil {
+			return nil, failure("ai_key_material_unavailable", 503)
+		}
+		for _, row := range notifications {
+			if str(row, "type") == "smtp" && str(object(row["config"]), "password_ciphertext") != "" {
+				return nil, failure("ai_key_material_unavailable", 503)
+			}
+		}
 		totpRows, e := a.store.list(ctx, "user_totp")
 		if e != nil || len(totpRows) != 0 {
 			return nil, failure("ai_key_material_unavailable", 503)

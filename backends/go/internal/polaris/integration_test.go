@@ -615,6 +615,7 @@ func TestAgentRPCQueuesConfigurationAndRedaction(t *testing.T) {
 }
 
 func TestAllNotificationProviders(t *testing.T) {
+	t.Setenv("SMTP_ALLOWED_HOSTS", "")
 	s := newTestServer(t)
 	var mu sync.Mutex
 	received := []Object{}
@@ -649,7 +650,15 @@ func TestAllNotificationProviders(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}}
 	defer func() { http.DefaultTransport = oldTransport }()
+	httpProviders := 0
 	for _, kind := range notificationTypes {
+		if kind == "smtp" {
+			// SMTP delivery uses a separate wire fixture in TestSMTPSubmit.
+			code, channel := s.request(t, "POST", "/api/notifications", Object{"name": kind, "type": kind, "config": smtpFixture(), "group_ids": []string{}}, true)
+			expectStatus(t, code, 201, channel)
+			continue
+		}
+		httpProviders++
 		config := Object{"language": "zh-CN", "url": "https://webhook.example/notify", "webhook_url": "https://" + kind + ".example/notify", "bot_token": "123456:fixture-not-real", "chat_id": "1", "sendkey": "sctp123tfixture", "key": "stored-config", "urls": "tgram://fixture", "app_id": "102030405", "client_secret": "qq-fixture-secret", "target_type": "group", "target_id": "GROUP_OPENID_1"}
 		code, channel := s.request(t, "POST", "/api/notifications", Object{"name": kind, "type": kind, "config": config, "group_ids": []string{}}, true)
 		expectStatus(t, code, 201, channel)
@@ -715,7 +724,7 @@ func TestAllNotificationProviders(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(received) != 2*len(notificationTypes) {
+	if len(received) != 2*httpProviders {
 		t.Fatal("providers not sent", len(received))
 	}
 }
