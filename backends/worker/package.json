@@ -13,7 +13,7 @@
   "dependencies": {
     "@dnsquery/dns-packet": "6.1.1",
     "hono": "^4.13.28",
-    "postgres": "^3.4.11"
+    "postgres": "^3.4.12"
   },
   "devDependencies": {
     "cf": "^1.4.0",
