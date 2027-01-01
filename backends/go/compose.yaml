@@ -10,6 +10,7 @@ services:
     secrets:
       - updater-token
     environment:
+      POLARIS_BASE_PATH: ${POLARIS_BASE_PATH:-/}
       POLARIS_UPDATER_URL: http://updater:8091
       POLARIS_UPDATER_TOKEN_FILE: /run/secrets/updater-token
     networks:
@@ -28,9 +29,9 @@ services:
     secrets:
       - updater-token
     environment:
+      POLARIS_BASE_PATH: ${POLARIS_BASE_PATH:-/}
       POLARIS_UPDATE_CONTAINER: uptime-polaris
       POLARIS_UPDATE_IMAGE: ${POLARIS_IMAGE:-ghcr.io/XingLingQAQ/uptimepolaris}
-      POLARIS_UPDATE_HEALTH_URL: http://uptime-polaris:8080/api/public/health
 
 secrets:
   updater-token:

@@ -91,7 +91,7 @@ func validSSHOptions(o Object) bool {
 	if _, ok := sshFingerprint(o); !ok {
 		return false
 	}
-	return knownFields(o, append([]string{sshFingerprintOption, "check_source", "check_sources", "check_consensus", "notificationChannelIds", "notificationEnabled"}, monitorAlertOptionFields...))
+	return knownFields(o, append([]string{sshFingerprintOption, "outboundProxy", "check_source", "check_sources", "check_consensus", "notificationChannelIds", "notificationEnabled"}, monitorAlertOptionFields...))
 }
 
 func probeSSH(ctx context.Context, target string, o Object) error {

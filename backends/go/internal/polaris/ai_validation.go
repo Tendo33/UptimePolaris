@@ -214,7 +214,7 @@ func aiModelInput(b Object, create bool) (Object, error) {
 	return input, nil
 }
 
-func aiHTTPClient() *http.Client {
+func aiHTTPClient(route *outboundRoute) *http.Client {
 	transport := &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 60 * time.Second, DisableKeepAlives: true}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -232,7 +232,7 @@ func aiHTTPClient() *http.Client {
 		}
 		var last error
 		for _, ip := range ips {
-			conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			conn, err := route.dialPinned(ctx, network, net.JoinHostPort(ip.String(), port), host)
 			if err == nil {
 				return conn, nil
 			}

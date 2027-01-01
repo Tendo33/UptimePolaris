@@ -35,13 +35,13 @@ export function isSetupAsset(path: string): boolean {
   return path.startsWith('/assets/') || path === '/favicon.ico';
 }
 
-export function setupRequiredResponse(request: Request, error = 'setup_required'): Response | null {
+export function setupRequiredResponse(request: Request, error = 'setup_required', base = ''): Response | null {
   const path = new URL(request.url).pathname;
   if (isSetupEndpoint(request.method, path)) return null;
   if (request.method === 'GET' || request.method === 'HEAD') {
     if (path === '/setup' || path === '/setup/' || isSetupAsset(path)) return null;
     if (path !== '/metrics' && path !== '/api' && !path.startsWith('/api/')) {
-      return new Response(null, { status: 302, headers: { location: '/setup', 'cache-control': 'no-store' } });
+      return new Response(null, { status: 302, headers: { location: base + '/setup', 'cache-control': 'no-store' } });
     }
   }
   return Response.json({ error }, { status: 503, headers: { 'cache-control': 'private, no-store' } });

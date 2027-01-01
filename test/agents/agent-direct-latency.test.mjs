@@ -109,6 +109,20 @@ try {
   for (const [method, path] of [['GET', '/api/public/agent/config/bad'], ['POST', '/api/public/agent/latency-results/bad']]) assert.equal((await request(path, method, method === 'POST' ? {} : undefined, 401)).error, 'invalid token');
 
   const path = `/api/public/agent/latency-results/${agent.token}`;
+  const group = await request('/api/admin/agent-groups', 'POST', { name: 'Direct group', weight: 0 }, 201);
+  const scoped = await target({ group_ids: [group.id] });
+  const membership = group_id => request(`/api/admin/agents/${agent.id}/taxonomy`, 'PUT', { group_id, tag_ids: [] });
+  const inherited = async () => (await request(configPath)).latency_targets.find(item => item.id === scoped.id);
+  assert.equal(await inherited(), undefined);
+  await membership(group.id);
+  const inheritedTarget = await inherited();
+  assert.ok(inheritedTarget);
+  assert.equal(inheritedTarget.group_ids, undefined);
+  await membership(null);
+  assert.equal(await inherited(), undefined);
+  const oldSample = { ...fixture.base, target_id: scoped.id, target_version: inheritedTarget.target_version };
+  assert.equal((await request(path, 'POST', { samples: [oldSample] }, 403)).error, 'latency_target_forbidden');
+  await request(`/api/admin/agent-latency-targets/${scoped.id}`, 'DELETE');
   const versions = new Map((await request(configPath)).latency_targets.map(target => [target.id, target.target_version]));
   const sample = { ...fixture.base, target_id: tcp.id, target_version: versions.get(tcp.id) };
   const frame = samples => ({ jsonrpc: '2.0', id: 1, method: 'latency_results', params: { samples } });

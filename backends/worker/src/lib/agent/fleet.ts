@@ -199,7 +199,7 @@ export async function loadFleet(env: Env, now: number): Promise<FleetAgent[]> {
   const tags = await loadAgentTagLinks(env);
 
   const hosts = await hostViews(env, rows, now, false);
-  const summaries = await latencySummaries(env, rows.map(row => String(row.id)), false, undefined, now);
+  const summaries = await latencySummaries(env, rows.map(row => ({ id: String(row.id), group_id: row.group_id as string | null })), false, undefined, now);
   return rows.map((row) => {
     const reportedAt = toNumber(row.reported_at);
     const online = agentIsOnline(reportedAt, now, agentStaleAfterSec(toNumber(row.report_interval_secs)));

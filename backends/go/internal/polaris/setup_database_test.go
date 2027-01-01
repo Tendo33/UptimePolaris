@@ -105,6 +105,10 @@ func TestSetupDatabasePostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if _, err := previous.db.Exec("ALTER TABLE agent_latency_targets DROP COLUMN group_ids, DROP COLUMN excluded_agent_ids"); err != nil {
+			previous.Close()
+			t.Fatal(err)
+		}
 		previous.Close()
 		upgraded, err := openStore(ctx, target, true)
 		if err != nil {

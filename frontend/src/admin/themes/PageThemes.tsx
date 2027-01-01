@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { useEffect, useState } from 'react';
 import { Button, Skeleton } from '@heroui/react';
 import {
@@ -314,7 +315,7 @@ export function PageThemes({
                         size="sm"
                         variant="light"
                         className="h-7 px-2 text-[12px]"
-                        href={'/?preview=' + kind}
+                        href={appPath('/?preview=' + kind)}
                         target="_blank"
                         rel="noopener noreferrer"
                         startContent={<Eye size={13} />}

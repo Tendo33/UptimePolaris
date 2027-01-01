@@ -38,11 +38,15 @@ func TestNativeProcessUpdateAndRollback(t *testing.T) {
 			}
 			address := listener.Addr().String()
 			listener.Close()
-			env := append(os.Environ(), "POLARIS_MANAGED=1", "UPDATE_TEST_ADDR="+address)
+			base := "/ops/polaris/"
+			if fail {
+				base = "/"
+			}
+			env := append(os.Environ(), "POLARIS_MANAGED=1", "UPDATE_TEST_ADDR="+address, "UPDATE_TEST_HEALTH="+base+"api/public/health")
 			if fail {
 				env = append(env, "UPDATE_TEST_FAIL=1.1.0")
 			}
-			n := &native{dir: t.TempDir(), releases: source, env: env, journal: nativeJournal{Active: nativeSlot{binaries["1.0.0"], "1.0.0"}}}
+			n := &native{basePath: base, dir: t.TempDir(), releases: source, env: env, journal: nativeJournal{Active: nativeSlot{binaries["1.0.0"], "1.0.0"}}}
 			n.running, e = n.launch(context.Background(), n.journal.Active)
 			if e != nil {
 				t.Fatal(e)

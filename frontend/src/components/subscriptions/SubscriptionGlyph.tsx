@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { publicApiUrl } from '@/api/public-url';
 import { GlyphTile, TILE, type GlyphSize } from '@/components/ui/GlyphTile';
 import type { Tone } from '@/types/tone';
@@ -7,7 +8,7 @@ import type { SubscriptionCategory } from '../../../../shared/subscriptions';
 
 export function SubscriptionGlyph({ id, category, publicView = false, pageId, size = 'md', badge }: { id: string; category: SubscriptionCategory; publicView?: boolean; pageId?: string; size?: GlyphSize; badge?: Tone }) {
   const path = publicView ? `/api/public/subscriptions/icons/${encodeURIComponent(id)}` : `/api/admin/subscriptions/${encodeURIComponent(id)}/icon`;
-  const src = publicView ? publicApiUrl(path, pageId) : path;
+  const src = publicView ? publicApiUrl(path, pageId) : appPath(path);
   return <SiteGlyph key={src} src={src} category={category} size={size} badge={badge} />;
 }
 

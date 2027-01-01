@@ -46,7 +46,8 @@ func run() error {
 	if len(token) < 32 {
 		return fmt.Errorf("updater token must contain at least 32 characters")
 	}
-	docker := updates.NewDocker(env("POLARIS_DOCKER_SOCKET", "/var/run/docker.sock"), env("POLARIS_UPDATE_CONTAINER", "uptime-polaris"), env("POLARIS_UPDATE_IMAGE", updates.ImageRepository), env("POLARIS_UPDATE_HEALTH_URL", "http://uptime-polaris:8080/api/public/health"), dir)
+	basePath := strings.TrimSuffix(os.Getenv("POLARIS_BASE_PATH"), "/")
+	docker := updates.NewDocker(env("POLARIS_DOCKER_SOCKET", "/var/run/docker.sock"), env("POLARIS_UPDATE_CONTAINER", "uptime-polaris"), env("POLARIS_UPDATE_IMAGE", updates.ImageRepository), env("POLARIS_UPDATE_HEALTH_URL", "http://uptime-polaris:8080"+basePath+"/api/public/health"), dir)
 	startup, cancelStartup := context.WithTimeout(ctx, 90*time.Second)
 	defer cancelStartup()
 	if e = docker.Negotiate(startup); e != nil {

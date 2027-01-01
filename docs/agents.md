@@ -28,6 +28,8 @@
 
 使用 SSH 或 RDAP 时，请选择分别上报 `probe_ssh` 或 `probe_rdap` 能力的在线 Agent。若缺少对应能力，请升级 Agent 并等待下一次上报。
 
+[子路径部署](deployment.md#子路径部署)时，安装命令会自动填入完整端点，例如 `https://status.example.com/polaris/api/public/agent`。手动配置 `endpoint` 时也要保留 `/api/public/agent`，不能只填 `/polaris/`。
+
 Linux / macOS 系统安装示例：
 
 ```sh
@@ -151,6 +153,8 @@ Docker 部署请在宿主机执行 `docker compose down`。也可使用原安装
 - **出向延迟探测**：
   - 在后台 **设置** 的全局出向延迟预设模板库中，可统一维护常用的 TCP / ICMP 探测目标（例如三网骨干节点或核心业务入口）；
   - 在机器编辑抽屉中套用预设或添加自定义目标。打开 **拨测节点** 开关并保存后才会采集新样本；关闭时，机器卡片和详情页会标明探测已暂停，并保留历史。
+  - 新目标默认只绑定当前主机。要让新成员自动继承，清空 **指定主机** 并选择 **指定分组**。同时选择主机和分组时，两者都会执行；**排除主机** 优先。打开 **全部主机** 可覆盖整个机群。
+  - 对共享目标使用 **排除本机** 或 **恢复本机**，不会改变其他机器的绑定。打开 **管理全部目标** 可调整未分配给当前主机的目标，也可删除共享目标。编辑共享目标会影响所有绑定主机。
   - 机器卡片的丢包率使用当前端点最近最多 20 个样本，状态方格最多显示最近 6 次。修改协议、主机或端口会开始一段新统计，不会删除历史样本；改名不会重置统计。
 
 ## 指标与连通说明
@@ -172,6 +176,8 @@ Before the first metrics report, the machine and its Agent host monitors remain 
 1. Enable the machine page under **Settings → Presentation**, then add a machine under **Agent management**.
 2. Copy the platform install command from your production origin and run it on the target host (elevated for `system` mode).
 3. Run `pa status` and confirm the first report in `/admin`.
+
+For a [subpath deployment](deployment.md#deploy-under-a-subpath), the console supplies the full endpoint, e.g. `https://status.example.com/polaris/api/public/agent`. When setting `endpoint` manually, include `/api/public/agent` rather than stopping at `/polaris/`.
 
 Adding a machine registers credentials only—create an **Agent** monitor for uptime and resource alerts, or select the machine as **Check source** on a supported active monitor (HTTP, HTTP chain, TCP, SSH, RDAP, UDP, ICMP, DNS, TLS, WebSocket, Redis, PostgreSQL, MySQL, gRPC, SMTP, IMAP, MQTT and [service checks](usage.md#service-protocols-and-probe-sources)) as a single source or within a 2–8 node multi-probe consensus check.
 
@@ -239,6 +245,8 @@ Requires **Settings → Security → Allow remote Agent commands** enabled and a
   - In **Agent management**, record each host's billing cycle, price, currency (such as USD, CNY, EUR), and expiration date to track renewal countdowns and receive upcoming-expiry reminders.
   - Configure a monthly data allowance, reset day, and accounting mode (**inbound only**, **outbound only**, or **bidirectional total**) per host, with live usage bars and threshold alerts.
 - **Outbound latency checks**: apply a TCP or ICMP preset from **Settings**, or add a custom target in the machine editor. Enable probing and save to collect new samples. When probing is off, machine cards and detail pages show that probing is paused and keep the historical readings.
+  - New targets default to this agent. To follow group membership, clear **Selected agents** and choose **Groups**. Selecting both includes individual agents and group members. **All agents** covers the entire fleet. Exclusions always take priority.
+  - Use **Exclude here** or **Restore here** to change only this agent. **Manage all targets** shows unassigned targets and allows shared targets to be deleted. Editing a shared target affects all assigned agents.
 - Machine cards calculate packet loss from up to 20 recent samples for the current endpoint and display up to six recent results in the status strip. Changing the protocol, host, or port starts a fresh series without deleting older samples. Renaming the target keeps the current series.
 
 ### Metrics & connectivity

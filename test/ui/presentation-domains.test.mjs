@@ -32,7 +32,7 @@ function fixture(initial = []) {
   const useAutoSave = compile(hook, 'useAutoSave', { useState, useRef, useEffect, useCallback });
   const React = { createElement: (type, props, ...children) => typeof type === 'function' ? type({ ...props, children }) : ({ type, props: { ...props, children } }) };
   const updatePresentation = async edit => { const next = edit(structuredClone(config)); writes.push(next.domains); if (failed) throw Error('fixture failure'); config = next; };
-  const env = { React, useState, useEffect, useAutoSave, updatePresentation, normalizeDomain, usePresentation: () => ({ data: { config } }), useTranslations: () => key => key, useApiErrorMessage: () => String };
+  const env = { appPath: path => path, React, useState, useEffect, useAutoSave, updatePresentation, normalizeDomain, usePresentation: () => ({ data: { config } }), useTranslations: () => key => key, useApiErrorMessage: () => String };
   Object.assign(env,{clsx:(...values)=>values.filter(Boolean).join(' '),ICON:{monitor:'Monitor',agent:'Server',ai:'Bot'},PATH:{monitor:'/',agent:'/servers',ai:'/ai'}});
   for (const name of ['Button', 'Input', 'Skeleton', 'Switch', 'MotionDisclosure', 'AutoSaveStatus', 'StatusBadgeEmbed', 'Globe', 'Monitor', 'Plus', 'Server', 'Trash2','IconTile','Link','Palette','ExternalLink','Info','Bot','ArrowRight']) env[name] = name;
   const Panel = compile(panelSource, 'PresentationPanel', env);

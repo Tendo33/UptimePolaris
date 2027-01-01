@@ -8,6 +8,7 @@ import { ensureSchemaReady } from './lib/db/schema-guard';
 import { postgresIsEmpty } from './lib/db/setup-postgres';
 import { DatabaseConfigurationError, databaseType, pendingDatabase, requireReadyDatabase } from './lib/db/setup-control';
 import { internalErrorResponse } from './lib/http/errors';
+import { basePath, fetchAsset, unmount } from './lib/http/base-path';
 import { pageErrorResponse } from './lib/http/page-errors';
 import { maybeRunDailySync } from './lib/jobs/daily-sync';
 import { CRON_TICK } from './lib/jobs/schedules';
@@ -60,7 +61,7 @@ function schemaBlocked(check: { error: string; missing?: string[]; message: stri
 // Apply the same gate during database selection before business-table handlers can run.
 // 选库未完成时也执行同一门禁，不能进入依赖业务表的处理器。
 async function routeBeforeReady(request: Request, env: Env, ctx: ExecutionContext, error: 'setup_in_progress' | 'setup_required' | 'deployment_incomplete'): Promise<Response> {
-  const blocked = setupRequiredResponse(request, error);
+  const blocked = setupRequiredResponse(request, error, basePath(env));
   if (blocked) return blocked;
   const path = new URL(request.url).pathname;
   if (path === '/api/public/icon') {
@@ -71,14 +72,11 @@ async function routeBeforeReady(request: Request, env: Env, ctx: ExecutionContex
   if (path.startsWith('/api/')) {
     return api.fetch(request, env, ctx);
   }
-  return env.ASSETS?.fetch(request) ?? new Response('not found', { status: 404 });
+  return fetchAsset(request, env);
 }
 
 async function handleDatabaseRequest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const path = new URL(request.url).pathname;
-  if ((request.method === 'GET' || request.method === 'HEAD') && isSetupAsset(path)) {
-    return env.ASSETS?.fetch(request) ?? new Response('not found', { status: 404 });
-  }
   // Initialize D1 before schema and session checks; pending setup must resume first.
   // 在结构与会话检查前初始化 D1；未完成的选库须先恢复。
   const pending = await pendingDatabase(env);
@@ -104,7 +102,7 @@ async function handleDatabaseRequest(request: Request, env: Env, ctx: ExecutionC
   const page = await handlePageRequest(request, env);
   if (page) return page;
   if ((request.method === 'GET' || request.method === 'HEAD') && path !== '/api' && !path.startsWith('/api/')) {
-    return env.ASSETS?.fetch(request) ?? new Response('not found', { status: 404 });
+    return fetchAsset(request, env);
   }
 
   return api.fetch(request, env, ctx);
@@ -112,7 +110,9 @@ async function handleDatabaseRequest(request: Request, env: Env, ctx: ExecutionC
 
 /** 在请求数据库作用域内处理初始化和结构检查，再进入页面或 API 路由。 / Handle setup and schema checks in the request database scope before page or API routing. */
 async function handleWorkerFetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  if (env.THEMES && request.method === 'GET' && new URL(request.url).pathname === '/api/public/status.json') {
+  const path = new URL(request.url).pathname;
+  if ((request.method === 'GET' || request.method === 'HEAD') && isSetupAsset(path)) return fetchAsset(request, env);
+  if (env.THEMES && request.method === 'GET' && path === '/api/public/status.json') {
     const snapshot = await readPublicStatusSnapshot(env, { ifNoneMatch: request.headers.get('if-none-match') });
     if (snapshot) return snapshot;
   }
@@ -137,17 +137,20 @@ async function handleWorkerFetch(request: Request, env: Env, ctx: ExecutionConte
 
 export class PublicApi extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
-    return handleWorkerFetch(request, this.env, this.ctx);
+    const routed = unmount(request, this.env);
+    return routed instanceof Response ? routed : handleWorkerFetch(routed, this.env, this.ctx);
   }
 }
 
 export default {
   async queue(batch:MessageBatch<unknown>,env:Env,ctx:ExecutionContext){await consumeCheckQueue(batch,env,ctx);},
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    if (publicCacheKey(request) !== null && typeof ctx?.exports?.PublicApi?.fetch === 'function') {
+    const routed = unmount(request, env);
+    if (routed instanceof Response) return routed;
+    if (typeof ctx?.exports?.PublicApi?.fetch === 'function' && publicCacheKey(routed) !== null) {
       return ctx.exports.PublicApi.fetch(request);
     }
-    return handleWorkerFetch(request, env, ctx);
+    return handleWorkerFetch(routed, env, ctx);
   },
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {

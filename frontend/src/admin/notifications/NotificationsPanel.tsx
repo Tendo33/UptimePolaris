@@ -1,5 +1,6 @@
 import { useMotionList } from '@/lib/useMotionList';
 import { Drawer, Modal, Select } from '@/components/ui/MotionOverlays';
+import { OutboundProxySelect } from '../components/OutboundProxySelect';
 import { notificationsApi } from '@/admin/notifications/api';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
 import { locales } from '@/i18n/config';
@@ -535,6 +536,7 @@ function ChannelForm({
   const [name, setName] = useState('');
   const [type, setType] = useState<NotificationType>('telegram');
   const [config, setConfig] = useState<Record<string, string>>({});
+  const [outboundProxy, setOutboundProxy] = useState('');
   const [language, setLanguage] = useState<NotificationLanguage>(defaultNotificationLanguage);
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const [scope, setScope] = useState(defaultChannelScope);
@@ -558,6 +560,7 @@ function ChannelForm({
     setName(channel?.name ?? '');
     setType(nextType);
     setConfig(channel ? { ...defaults, ...channel.config } : defaults);
+    setOutboundProxy(channel?.outbound_proxy ?? '');
     setLanguage(resolveNotificationLanguage(channel ? channel.config.language : locale));
     setGroupIds(channel ? scopeIds(channel) : []);
     setScope({ event_kinds: channel?.event_kinds ?? ['monitor_state', 'ai_state', 'agent_resource'], source_types: channel?.source_types ?? ['local'] });
@@ -583,6 +586,7 @@ function ChannelForm({
         name: name.trim(),
         type,
         config: { ...config, language },
+        ...(outboundProxy || channel?.outbound_proxy ? { outbound_proxy: outboundProxy } : {}),
         // Always sent, empty array included - see `NotificationInput.group_ids`
         // for why omitting it is not the same submission.
         // 始终发送范围，包括空数组；省略字段的含义不同，详见 `NotificationInput.group_ids`。
@@ -692,6 +696,8 @@ function ChannelForm({
               />
             )
           ))}
+
+          {open ? <OutboundProxySelect value={outboundProxy} onChange={setOutboundProxy} disabled={saving} /> : null}
 
           <Select
             items={messageLanguages}

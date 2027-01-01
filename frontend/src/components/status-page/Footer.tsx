@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { APP_VERSION as packageJsonVersion } from '@/lib/version';
 import { PROJECT_NAME, PROJECT_REPOSITORY_URL } from '@/lib/project';
 import type { SiteConfig } from '@/types/config';
@@ -22,7 +23,7 @@ export function Footer({ config }: FooterProps) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--polaris-ink-4)] sm:ml-auto">
           <div className="inline-flex items-center gap-2.5">
             <a
-              href="/api/public/feed.rss"
+              href={appPath('/api/public/feed.rss')}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[var(--polaris-ink-3)] transition-colors hover:text-[var(--polaris-ink)]"
@@ -32,7 +33,7 @@ export function Footer({ config }: FooterProps) {
             </a>
             <span aria-hidden="true" className="text-[var(--polaris-line-strong)]">·</span>
             <a
-              href="/api/public/feed.atom"
+              href={appPath('/api/public/feed.atom')}
               target="_blank"
               rel="noopener noreferrer"
               className="text-[var(--polaris-ink-3)] transition-colors hover:text-[var(--polaris-ink)]"

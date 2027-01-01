@@ -122,12 +122,12 @@ func middlewareOptionsError(kind string, o Object) string {
 		}
 		return code
 	}
-	allowed := append([]string{"tls", "serverName", "maxLatencyMs", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)
+	allowed := append([]string{"tls", "serverName", "maxLatencyMs", "outboundProxy", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)
 	if spec, ok := serverProbes[kind]; ok {
 		if o["proxyHealth"] == true && (str(object(o["check_source"]), "type") == "agent" || o["check_sources"] != nil) {
 			return "middleware_source_unsupported"
 		}
-		allowed = append([]string{"maxLatencyMs", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)
+		allowed = append([]string{"maxLatencyMs", "outboundProxy", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)
 		allowed = append(allowed, spec.Fields...)
 		if code := serverOptionsError(kind, o); code != "" {
 			return code

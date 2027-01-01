@@ -100,11 +100,13 @@ Docker 托管更新要求固定宿主机端口，并关闭容器自动删除。�
 
 | 环境变量 | 命令行参数 | 默认值 |
 | --- | --- | --- |
+| `POLARIS_BASE_PATH` | `--base-path` | `/`；例如 `/polaris/`，见[子路径部署](../../docs/deployment.md#子路径部署) |
 | `POLARIS_ADDR` | `--addr` | `127.0.0.1:8080` |
 | `POLARIS_DATA_DIR` | `--data-dir` | `./data` |
 | `POLARIS_FRONTEND_DIR` | `--frontend-dir` | 空；默认使用内置界面，设置后使用指定目录 |
 | `POLARIS_DATABASE_URL` | `--database-url` | 数据目录中的 SQLite 文件 |
 | `POLARIS_CONCURRENCY` | `--concurrency` | `32`，允许 1～1024 |
+| `POLARIS_OUTBOUND_PROXY_FILE` | `--outbound-proxy-file` | 空；[出站代理、单项覆盖和绕过规则](../../docs/configuration.md#go-出站代理) |
 | `POLARIS_PROXY_HEALTH_URL` | `--proxy-health-url` | 空；设置后可[通过本机代理检查业务路径](../../docs/usage.md#检查本机代理的端到端可用性) |
 | `POLARIS_TRUST_PROXY` | `--trust-proxy` | `false` |
 | `POLARIS_TRUSTED_PROXIES` | `--trusted-proxies` | 空；不信任转发的客户端 IP |
@@ -207,11 +209,13 @@ Choose SQLite or PostgreSQL during first setup. An explicit selection is saved i
 
 | Environment variable | Flag | Default or purpose |
 | --- | --- | --- |
+| `POLARIS_BASE_PATH` | `--base-path` | `/`; see [Deploy under a subpath](../../docs/deployment.md#deploy-under-a-subpath) for `/polaris/` |
 | `POLARIS_ADDR` | `--addr` | `127.0.0.1:8080` |
 | `POLARIS_DATA_DIR` | `--data-dir` | `./data` |
 | `POLARIS_FRONTEND_DIR` | `--frontend-dir` | Empty; use the built-in interface unless a directory is specified |
 | `POLARIS_DATABASE_URL` | `--database-url` | SQLite file in the data directory |
 | `POLARIS_CONCURRENCY` | `--concurrency` | `32`; range 1–1024 |
+| `POLARIS_OUTBOUND_PROXY_FILE` | `--outbound-proxy-file` | Empty; [outbound proxies, overrides and bypass rules](../../docs/configuration.md#go-outbound-proxies) |
 | `POLARIS_PROXY_HEALTH_URL` | `--proxy-health-url` | Empty; set to [verify forwarding through a local proxy](../../docs/usage.md#verify-a-local-proxy-end-to-end) |
 | `POLARIS_TRUST_PROXY` | `--trust-proxy` | `false` |
 | `POLARIS_TRUSTED_PROXIES` | `--trusted-proxies` | Empty; ignore forwarded client IPs |

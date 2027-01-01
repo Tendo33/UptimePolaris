@@ -24,7 +24,7 @@ func (a *App) agentDownload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	manifest, err := latestAgentReleaseWithMirror(mirror)
+	manifest, err := a.readAgentRelease(false, mirror)
 	if err != nil {
 		return err
 	}
@@ -45,7 +45,7 @@ func (a *App) agentTransportRoutes() {
 		if err != nil {
 			return err
 		}
-		manifest, err := latestAgentReleaseWithMirror(mirror)
+		manifest, err := a.readAgentRelease(false, mirror)
 		if err != nil {
 			return err
 		}

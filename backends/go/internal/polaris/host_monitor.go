@@ -11,7 +11,7 @@ import (
 func (a *App) logHostError(phase string, err error) { log.Printf("host_monitor %s: %v", phase, err) }
 
 func (a *App) hostView(ctx context.Context, agent, live Object, public bool) (Object, error) {
-	summaries, err := a.latencySummaries(ctx, str(agent, "id"), public, 0, time.Now().Unix())
+	summaries, err := a.latencySummaries(ctx, agent, public, 0, time.Now().Unix())
 	if err != nil {
 		return nil, err
 	}

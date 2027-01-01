@@ -65,6 +65,8 @@ const EXPECTED_PG_MIGRATIONS = [
   '0054_ssh_monitors.postgres.sql',
   '0055_agent_latency_endpoint.postgres.sql',
   '0056_smtp_notification.postgres.sql',
+  '0057_latency_scope.postgres.sql',
+  '0058_admin_api_tokens.postgres.sql',
 ] as const;
 
 export interface MigrateProbeResult {
@@ -108,7 +110,7 @@ export async function probeSchema(
   const required = [
     'runtime_settings.id', 'runtime_settings.json', 'runtime_settings.revision',
     ...['has_ipv4','has_ipv6','billing_amount','billing_currency','billing_cycle','billing_expires_at','billing_auto_renew','billing_alert_days','billing_public','traffic_quota_bytes','traffic_quota_mode','traffic_reset_day','traffic_alert_percent'].map(column => `agents.${column}`),
-    ...['id','name','protocol','host','port','agent_ids','is_public','enabled','interval_seconds','timeout_ms','expected_ms','sort_order','created_at','updated_at','endpoint_epoch'].map(column => `agent_latency_targets.${column}`),
+    ...['id','name','protocol','host','port','agent_ids','group_ids','excluded_agent_ids','is_public','enabled','interval_seconds','timeout_ms','expected_ms','sort_order','created_at','updated_at','endpoint_epoch'].map(column => `agent_latency_targets.${column}`),
     ...['id','target_id','agent_id','latency_ms','success','error','checked_at','target_version','endpoint_epoch'].map(column => `agent_latency_samples.${column}`),
     'agent_probe_jobs.latency_target_id', 'agent_traffic_state.last_observed_at', 'agent_host_alerts.event_key',
     ...['id','title','status','impact','is_public','monitor_ids','created_at','updated_at','resolved_at'].map(column => `incidents.${column}`),
@@ -132,6 +134,7 @@ export async function probeSchema(
     ...['agent_id', 'tag_id'].map(column => `agent_tag_links.${column}`),
     ...['id', 'owner', 'lease_until', 'completed_minute'].map((column) => `cron_tick_lease.${column}`),
     ...['key_hash', 'attempts', 'window_started', 'locked_until'].map((column) => `auth_login_limits.${column}`),
+    ...['id', 'token_hash', 'name', 'scopes', 'created_at', 'expires_at', 'last_used_at'].map((column) => `admin_api_tokens.${column}`),
     ...['user_id', 'enabled', 'secret_ciphertext', 'recovery_codes_json', 'last_used_step', 'enabled_at', 'created_at', 'updated_at'].map((column) => `user_totp.${column}`),
     ...['token_hash', 'user_id', 'created_at', 'expires_at', 'attempts'].map((column) => `auth_two_factor_challenges.${column}`),
     ...['agent_id', 'version', 'public_ipv6', 'report_interval_secs', 'probe_capabilities', 'gpus_json', 'sensors_json', 'containers_json'].map((column) => `machine_live.${column}`),

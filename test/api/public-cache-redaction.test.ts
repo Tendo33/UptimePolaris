@@ -138,6 +138,16 @@ equal('a fractional second is preserved', beatsAt(1760882400.5), 1760882400500);
   deleted.length = 0;
   await invalidateMonitorDetail(fakeCache, 'https://status.example', {});
   equal('no ids evicts nothing', deleted.length, 0);
+
+  const site = 'https://status.example/ops/polaris';
+  await invalidatePublicCache(fakeCache, site);
+  await invalidateMonitorDetail(fakeCache, site, { uuid: 'mon-1', numId: 7 });
+  equal('mounted invalidation covers all known keys', deleted.length, 8);
+  truthy('mounted invalidation leaves other sites alone', deleted.every(url => url.startsWith(site + '/api/')));
+  const config = new Request('https://status.example/api/public/config');
+  const mounted = publicCacheKey(config, undefined, '/ops/polaris')!;
+  truthy('mounted cache reads and evictions agree', deleted.includes(mounted.url));
+  equal('mounted read keeps its visibility revision', publicCacheKey(config, 'v1', '/ops/polaris')?.url, site + '/api/public/config?pageId=default&__visibility=v1');
 }
 
 {

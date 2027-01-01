@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { ArrowUpRight, CalendarClock, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Outlet } from 'react-router';
@@ -34,7 +35,7 @@ export function PublicMaintenance() {
       inFlight = true;
       let delay = 15_000;
       try {
-        const response = await fetch('/api/public/maintenance', {
+        const response = await fetch(appPath('/api/public/maintenance'), {
           cache: 'no-store',
         });
         if (!response.ok) throw new Error('maintenance request failed');
@@ -45,7 +46,7 @@ export function PublicMaintenance() {
         );
         if (state.active && (preview === 'monitor' || preview === 'agent' || preview === 'ai')) {
           const previewResponse = await fetch(
-            `/api/public/config?preview=${preview}`,
+            appPath(`/api/public/config?preview=${preview}`),
             { cache: 'no-store' },
           ).catch(() => null);
           if (stopped) return;
@@ -56,8 +57,8 @@ export function PublicMaintenance() {
             return;
           }
         }
-        if (state.active && window.location.pathname !== '/') {
-          window.location.replace('/');
+        if (state.active && window.location.pathname !== appPath('/')) {
+          window.location.replace(appPath('/'));
           return;
         }
         setState(state);
@@ -223,7 +224,7 @@ export function MaintenancePage({ state }: { state: MaintenanceState }) {
             <MaintenanceMark size={28} />
             Uptime Polaris
           </span>
-          <a href="/login" className="maintenance-login">
+          <a href={appPath('/login')} className="maintenance-login">
             {t('signIn')}
             <ArrowUpRight size={15} aria-hidden="true" />
           </a>

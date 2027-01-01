@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import clsx from 'clsx';
 
 import { Activity, Boxes, Cpu, Database, Globe, HardDrive, Inbox, KeyRound, Mail, Network, Radio, RadioTower, ShieldCheck, Webhook, Workflow, Zap } from 'lucide-react';
@@ -94,7 +95,7 @@ export function MonitorGlyph({
   scope?: 'public' | 'admin';
 }) {
   const host = faviconHost(type, target);
-  const source = !host || !monitorId ? '' : scope === 'admin' ? `/api/monitors/${monitorId}/icon` : publicApiUrl(`/api/public/monitor-icon?id=${monitorId}`);
+  const source = !host || !monitorId ? '' : scope === 'admin' ? appPath(`/api/monitors/${monitorId}/icon`) : publicApiUrl(`/api/public/monitor-icon?id=${monitorId}`);
   const imageKey = `${source}:${target}`;
   const [image, setImage] = useState<{ key: string; state: 'ok' | 'failed' }>();
   const state = image?.key === imageKey ? image.state : 'loading';

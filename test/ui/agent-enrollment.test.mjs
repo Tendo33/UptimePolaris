@@ -38,6 +38,7 @@ function load(path, modules = {}, window = {}) {
   return module.exports;
 }
 const install = load('shared/agent-install.ts', {
+  './github-mirror': load('shared/github-mirror.ts'),
   './agent-release-repository.json': JSON.parse(readFileSync('shared/agent-release-repository.json', 'utf8')),
 });
 
@@ -67,6 +68,7 @@ function fixture(component = 'AddAgentPanel') {
   const window = { location: { origin: 'http://preview.test' }, setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {} };
   const errorMessage = error => `api:${error.message}`;
   const modules = {
+    '../../lib/base-path': load('frontend/src/lib/base-path.ts'),
     react: { useState, useEffect, useMemo, useRef, useCallback: (fn, deps) => useMemo(() => fn, deps) },
     'use-intl': { useTranslations, useLocale: () => 'en-US' },
     '@/api/useApiErrorMessage': { useApiErrorMessage: () => errorMessage },
@@ -80,6 +82,10 @@ function fixture(component = 'AddAgentPanel') {
     clsx: (...values) => values.filter(Boolean).join(' '),
     '../../../../shared/agent-install': install,
     './Taxonomy': { useAgentTaxonomy: () => taxonomy, TaxonomyFields: 'TaxonomyFields' },
+    '../settings/panel-layouts-api': { usePanelLayout: () => ({ list: { blocks: [{ id: 'table', type: 'agent_table', visible: true }] } }) },
+    '@/lib/page-layout': { normalizePageLayout: (_, layout) => layout },
+    '@/config/preview-draft': { usePreviewInteraction: () => ({ isPreview: false }) },
+    '@/admin/settings/api': { settingsApi: { listSettings: async () => ({ values: {} }) } },
     '../useConsoleData': { useFleet: () => ({ data: { agents: [], summary: null }, error: null, mutate: async () => {} }) },
     './api': {
       agentsApi: { createAgent: async input => { creations.push(input); return { id: 'regression-agent', token: 'fixture-token' }; }, listAgents: async () => ({ agents: [], summary: null }),
@@ -100,10 +106,23 @@ function fixture(component = 'AddAgentPanel') {
     '../settings/presentation-api': { usePresentation: () => ({ data: { config: { agentEnabled: true } } }), updatePresentation: async () => {} },
     'react-router': { useNavigate: () => () => {}, useSearchParams: () => [new URLSearchParams(), () => {}] },
   };
+  const targets = [];
+  if (component === 'AgentLatencySection') {
+    modules.swr = key => ({ data: key.endsWith('targets') ? targets : [], mutate: async () => {} });
+    modules['../../../../shared/latency-scope'] = load('shared/latency-scope.ts');
+    modules['@/types/agent-telemetry'] = { latencyTargetSignature: target => target.host };
+    modules['./api'].latencyTargetsApi = {
+      create: async input => creations.push(input),
+      update: async (id, patch) => requests.push({ id, patch }),
+    };
+  }
   const Component = load(`frontend/src/admin/agents/${component === 'TaxonomyFields' ? 'Taxonomy' : component}.tsx`, modules, window)[component];
   const props = { open: true, onClose: () => { props.open = false; closes++; }, onCreated: async () => {} };
   if (component === 'AgentCommandsDialog') Object.assign(props, { agent: { id: 'fixture', name: 'Fixture', capabilities: [], active: true, online: false, version_state: 'behind' }, onUpdated() {}, onCommandsLoaded() {} });
   if (component === 'AgentEditDrawer') Object.assign(props, { agent: { id: 'fixture', name: 'Fixture', active: true, probe_enabled: true, is_public: 1, last_reported_at: null }, onUpdated() {} });
+  if (component === 'AgentLatencySection') Object.assign(props, {
+    agentId: 'fixture', groupId: 'g1', groups: taxonomy.groups, probeEnabled: true,
+  });
   if (component === 'TaxonomyFields') Object.assign(props, {
     groups: taxonomy.groups, tags: taxonomy.tags, groupId: null, tagIds: [],
     onGroupChange: id => { props.groupId = id; }, onTagsChange: ids => { props.tagIds = ids; },
@@ -120,7 +139,7 @@ function fixture(component = 'AddAgentPanel') {
     throw Error('fixture render did not settle');
   };
   const dispose = () => slots.forEach(slot => slot?.cleanup?.());
-  return { render, props, requests, creations, taxonomy, commandState, updateState, detailState, dispose, get closes() { return closes; } };
+  return { render, props, requests, creations, targets, taxonomy, commandState, updateState, detailState, dispose, get closes() { return closes; } };
 }
 
 test('pausing an Agent confirms active host monitors and sends the chosen pause flag', async () => {
@@ -293,4 +312,47 @@ test('Docker selection produces a Linux-only command without querying releases',
     assert.equal(commands.length, 1);
     assert.match(text(commands[0]), /--mode 'docker'/);
   } finally { f.dispose(); }
+});
+
+test('latency editor shows inherited targets, excludes only this agent and preserves group-only assignments', async () => {
+  const f = fixture('AgentLatencySection');
+  const base = { agent_ids: [], group_ids: [], excluded_agent_ids: [], protocol: 'tcp', port: 443, interval_seconds: 60,
+    timeout_ms: 3000, expected_ms: null, is_public: true, enabled: true, sort_order: 1, host: 'example.com' };
+  f.targets.push({ ...base, id: 'global', name: 'Global edge' }, { ...base, id: 'group', name: 'Group edge', group_ids: ['g1'] },
+    { ...base, id: 'other', name: 'Other edge', group_ids: ['g2'] });
+  let tree = f.render();
+  assert.match(text(tree), /Global edge/);
+  assert.match(text(tree), /Group edge/);
+  assert.match(text(tree), /latencyGroups: Fleet/);
+  assert.doesNotMatch(text(tree), /Other edge/);
+  assert.equal(findAll(tree, node => node.type === 'Button' && node.props['aria-label'] === 'admin.action.delete').length, 0);
+  find(tree, 'Button', 'admin.agents.latencyExclude').props.onPress();
+  await settle();
+  assert.deepEqual(f.requests.shift(), { id: 'global', patch: { excluded_agent_ids: ['fixture'] } });
+  f.targets[0].excluded_agent_ids = ['fixture'];
+  find(f.render(), 'Button', 'admin.agents.latencyRestore').props.onPress();
+  await settle();
+  assert.deepEqual(f.requests.shift(), { id: 'global', patch: { excluded_agent_ids: [] } });
+  findAll(f.render(), node => node.type === 'Button' && node.props['aria-label'] === 'admin.action.edit')[1].props.onPress();
+  tree = f.render();
+  const groups = find(tree, 'Select', 'admin.agents.latencyGroups');
+  assert.deepEqual(groups.props.selectedKeys, ['g1']);
+  groups.props.onSelectionChange(new Set());
+  find(f.render(), 'Button', 'admin.action.save').props.onPress();
+  await settle();
+  assert.equal(f.requests.length, 0, 'clearing groups must not promote a target to global');
+  assert.match(text(f.render()), /latencyScopeRequired/);
+  groups.props.onSelectionChange(new Set(['g1']));
+  find(f.render(), 'Button', 'admin.action.save').props.onPress();
+  await settle();
+  assert.deepEqual(f.requests.shift(), { id: 'group', patch: { ...base, name: 'Group edge', group_ids: ['g1'] } });
+  f.props.groupId = null;
+  assert.doesNotMatch(text(f.render()), /Group edge/);
+  findAll(f.render(), node => node.type === 'Switch' && text(node).includes('latencyShowAll'))[0].props.onValueChange(true);
+  assert.match(text(f.render()), /Other edge/);
+  const remove = findAll(f.render(), node => node.type === 'Button' && node.props['aria-label'] === 'admin.action.delete')[0];
+  remove.props.onPress();
+  assert.match(text(f.render()), /latencySharedDelete/);
+  assert.equal(f.requests.length, 0);
+  f.dispose();
 });

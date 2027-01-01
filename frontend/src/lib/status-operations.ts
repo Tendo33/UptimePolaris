@@ -132,17 +132,19 @@ export function generateMetricsToken(length = 40): string {
 export function buildPrometheusConfig(origin: string, tokenConfigured: boolean, tokenValue?: string): string {
   let scheme = 'https';
   let target = 'status.example.com';
+  let base = '';
   try {
     const parsed = new URL(origin);
     scheme = parsed.protocol.replace(':', '') || 'https';
     target = parsed.host || target;
+    base = parsed.pathname.replace(/\/$/, '');
   } catch {
     // Keep fallback host when origin is unavailable.
   }
   const lines = [
     'scrape_configs:',
     '  - job_name: uptime-polaris',
-    '    metrics_path: /metrics',
+    `    metrics_path: ${base}/metrics`,
     `    scheme: ${scheme}`,
   ];
   if (tokenConfigured || (tokenValue && tokenValue.trim())) {

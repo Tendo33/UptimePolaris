@@ -48,6 +48,9 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const env = {React,useState,useRef,useEffect,notificationFieldRequired:()=>true,useTranslations:()=>key=>key,useLocale:()=>({locale:'en-US'}),useApiErrorMessage:()=>String,defaultNotificationLanguage:'en-US',resolveNotificationLanguage:()=> 'en-US',isNotificationLanguage:()=>true,messageLanguages:[],NOTIFICATION_META:{telegram:{fields:[],labelKey:'provider',hintKey:'hint'}},scopeIds:()=>[],notificationsApi:{createNotification:()=>pending}};
   env.defaultChannelScope = () => ({ event_kinds: ['monitor_state', 'ai_state', 'agent_resource'], source_types: ['local'] });
   env.NotificationScope = 'NotificationScope';
+  env.OutboundProxySelect = 'OutboundProxySelect';
+  const writes = [];
+  env.notificationsApi.updateNotification = async (id, input) => { writes.push({ id, input }); };
   for (const name of ['Drawer','DrawerBody','DrawerContent','DrawerFooter','DrawerHeader','Input','Select','SelectItem','Switch','Button','ProviderTile','Loader2']) env[name]=name;
   const Form = Function(...Object.keys(env),code)(...Object.values(env));
   let currentSession = 1, open = true;
@@ -57,9 +60,17 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   render(); let tree=render(); find(tree,n=>n.type==='Input'&&n.props.label==='notify.name').props.onValueChange('first'); tree=render();
   find(tree,n=>n.type==='Button'&&n.props.children.includes('action.save')).props.onPress();
   open=false; currentSession++; render();
-  props.channel={id:'second',name:'second',type:'telegram',config:{},active:1};props.isCreate=false;open=true;currentSession++;render();tree=render();
+  props.channel={id:'second',name:'second',type:'telegram',config:{},active:1,outbound_proxy:'mail'};props.isCreate=false;open=true;currentSession++;render();tree=render();
   const toggle=find(tree,n=>n.type==='Switch'); assert.equal(toggle.props.isDisabled,false);toggle.props.onValueChange(false);render();resolve({});await wait(0);tree=render();
   assert.equal(open,true,'old save must not close newer form'); assert.equal(find(tree,n=>n.type==='Switch').props.isSelected,false,'new draft remains intact');
+  const proxy = find(tree, n => n.type === 'OutboundProxySelect');
+  assert.equal(proxy.props.value, 'mail');
+  proxy.props.onChange('');
+  find(render(), n => n.type === 'Button' && n.props.children.includes('action.save')).props.onPress();
+  await wait(0);
+  assert.equal(writes[0].id, 'second');
+  assert.equal(writes[0].input.outbound_proxy, '', 'returning to the global proxy must clear the override');
+  assert.ok(!('outbound_proxy' in writes[0].input.config));
 }
 console.log('frontend recovery: autosave cancellation/retry and notification session race passed');
 
@@ -83,13 +94,13 @@ function compile(part, name, env) {
   const part=extractFunction(src,'function normalizeForSubmit(');
   const policy = extractFunction(source('frontend/src/admin/monitors/alert-policy.ts'), 'function pickMonitorAlertOptions(');
   const normalize = compile(policy + '\n' + part, 'normalizeForSubmit', {
-    service: undefined, addonsDisabled: false, selectedSource: '', backendSource: 'server',
+    service: undefined, canRouteOutbound: false, addonsDisabled: false, selectedSource: '', backendSource: 'server',
     isProbeMonitorType: () => false, isMiddlewareType: () => false, parseOptions: JSON.parse,
   });
   const tcp={type:'tcp',target:'example:1',options_json:'{"send":"PING"}'};
   const push=normalize({...tcp,type:'push'});
   assert.equal(push.target,'');assert.deepEqual(JSON.parse(push.options_json),{notificationChannelIds:[],notificationEnabled:true});assert.equal(tcp.options_json,'{"send":"PING"}');
-  const configured=normalize({...tcp,type:'push',options_json:JSON.stringify({send:'PING',alert_fail_threshold:3,notificationEnabled:false,notificationChannelIds:['mail']})});
+  const configured=normalize({...tcp,type:'push',options_json:JSON.stringify({send:'PING',outboundProxy:'branch',alert_fail_threshold:3,notificationEnabled:false,notificationChannelIds:['mail']})});
   assert.deepEqual(JSON.parse(configured.options_json),{notificationChannelIds:['mail'],notificationEnabled:false,alert_fail_threshold:3});
 }
 {

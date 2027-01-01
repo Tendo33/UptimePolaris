@@ -1,3 +1,4 @@
+import { appPath } from './lib/base-path';
 import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router';
@@ -51,7 +52,7 @@ function RootErrorView() {
 
 const router = createBrowserRouter([{
   path: '*', element: <App httpStatus={Number(root.dataset.httpStatus) || undefined} />, errorElement: <RootErrorView />,
-}]);
+}], { basename: appPath('/') });
 
 class RootErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };

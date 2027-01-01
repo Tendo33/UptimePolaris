@@ -72,15 +72,15 @@ func TestAgentReleaseContract(t *testing.T) {
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(string(body))), Header: headers, Request: r}, nil
 	})
-	if _, err := latestAgentRelease(); err == nil || err.Error() != "github_rate_limited" {
+	if _, err := (&App{}).readAgentRelease(false, ""); err == nil || err.Error() != "github_rate_limited" {
 		t.Fatalf("rate limit: %v", err)
 	}
 	mode = "missing"
-	if _, err := latestAgentRelease(); err == nil || err.Error() != "release_not_found" {
+	if _, err := (&App{}).readAgentRelease(false, ""); err == nil || err.Error() != "release_not_found" {
 		t.Fatalf("missing release: %v", err)
 	}
 	mode = "bad"
-	if _, err := latestAgentRelease(); err == nil || err.Error() != "invalid_release_manifest" {
+	if _, err := (&App{}).readAgentRelease(false, ""); err == nil || err.Error() != "invalid_release_manifest" {
 		t.Fatalf("manifest: %v", err)
 	}
 	mode = "good"
@@ -90,7 +90,7 @@ func TestAgentReleaseContract(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got, err := latestAgentRelease()
+			got, err := (&App{}).readAgentRelease(false, "")
 			if err != nil || str(got, "version") != version {
 				t.Errorf("release: %v", err)
 			}
@@ -101,7 +101,7 @@ func TestAgentReleaseContract(t *testing.T) {
 		t.Fatalf("concurrent cache miss fetched %d times", calls-beforeLoad)
 	}
 	before := calls
-	if _, err := latestAgentRelease(); err != nil || calls != before {
+	if _, err := (&App{}).readAgentRelease(false, ""); err != nil || calls != before {
 		t.Fatalf("cache: %v", err)
 	}
 }

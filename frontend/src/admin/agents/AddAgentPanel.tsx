@@ -1,3 +1,4 @@
+import { basePath } from '../../lib/base-path';
 import { Drawer, Select } from '@/components/ui/MotionOverlays';
 import { Segmented } from '@/components/ui/Segmented';
 import { requestJson } from '@/api/client';
@@ -189,7 +190,7 @@ export function AddAgentPanel({
     onClose();
   };
 
-  const endpoint = window.location.origin;
+  const endpoint = window.location.origin + basePath;
   const cadenceInvalid =
     !/^\d+$/.test(sampleInterval) ||
     !/^\d+$/.test(reportInterval) ||

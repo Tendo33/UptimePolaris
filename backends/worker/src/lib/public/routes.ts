@@ -17,7 +17,8 @@ export const publicRoutes = new Hono<{ Bindings: Env }>();
 import { Hono } from 'hono';
 import type { Env, Monitor } from '../../types';
 import { agentIsOnline, agentStaleAfterSec } from '../agent/liveness';
-import { brandIconSvg } from '../brand';
+import { BRAND_ICON_PATH, brandIconSvg } from '../brand';
+import { basePath } from '../http/base-path';
 import { getDB } from '../db/factory';
 import { agentSQL } from '../db/sql/agent';
 import { monitorSQL } from '../db/sql/monitors';
@@ -101,7 +102,7 @@ publicRoutes.get('/api/public/agent/detail/:numId', async (c) => {
   const staleAfterSec = agentStaleAfterSec(live?.report_interval_secs as number | string | null);
   const agent = await db.queryOne<Record<string, unknown>>(`SELECT * FROM agents WHERE id=${db.type === 'postgres' ? '$1' : '?'}`, [monitor.agent_id]);
   const host = agent ? (await hostViews(c.env, [agent], now, true)).get(String(agent.id)) : {};
-  const summaries = await latencySummaries(c.env, [monitor.agent_id!], true, undefined, now);
+  const summaries = await latencySummaries(c.env, [{ id: monitor.agent_id!, group_id: agent?.group_id as string | null }], true, undefined, now);
   const latency = publicLatencyFields(agent, summaries.get(monitor.agent_id!) ?? []);
   const online = live && Number(live.agent_active) === 0 ? false : agentIsOnline(
     live?.reported_at as number | string | null,
@@ -171,10 +172,11 @@ publicRoutes.get('/api/public/config', async (c) => {
   const context = await requestPage(c.env, c.req.raw);
   const page = context.page;
   const site = await readSiteMetadata(c.env);
+  const icon = page.logo || site.icon;
   const body = buildPublicConfig(pageId, {
     title: page.title || site.title,
     description: page.description || site.description,
-    icon: page.logo || site.icon,
+    icon: icon === BRAND_ICON_PATH || icon.startsWith(BRAND_ICON_PATH + '?') ? basePath(c.env) + icon : icon,
   }, maintenanceList);
   const selected = context.enabled && context.configured ? await pageTheme(c.env, context.kind, page) : null;
   const visibleIds = new Set((context.kind === 'agent'

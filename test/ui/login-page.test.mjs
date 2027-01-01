@@ -38,7 +38,7 @@ const LoginPage = Function(
   'Navigate', 'AuthSplash', 'AuthProductPanel', 'PasswordInput', 'ThemeSwitch', 'LocaleSwitch', 'Button', 'Input',
   'motion', 'ApiError', 'PROJECT_NAME', 'CONTENT_TRANSITION',
   'AlertCircle', 'ArrowRight', 'ArrowUpRight', 'Loader2', 'Lock', 'ShieldCheck', 'UserRound',
-  code,
+  'appPath', code,
 )(React, useState, noop, () => ({ current: null }),
   () => ({
     session,
@@ -48,7 +48,7 @@ const LoginPage = Function(
   }),
   () => key => key, () => noop, () => ({ state: null }), 'Navigate', 'AuthSplash', 'AuthProductPanel',
   'PasswordInput', 'ThemeSwitch', 'LocaleSwitch', 'Button', 'Input', { div: 'motion.div' }, ApiError, 'Polaris', {},
-  'AlertCircle', 'ArrowRight', 'ArrowUpRight', 'Loader2', 'Lock', 'ShieldCheck', 'UserRound');
+  'AlertCircle', 'ArrowRight', 'ArrowUpRight', 'Loader2', 'Lock', 'ShieldCheck', 'UserRound', path => '/ops' + path);
 
 const walk = (node, out = []) => {
   if (!node || typeof node !== 'object') return out;
@@ -66,6 +66,7 @@ function render(mode) {
 
 {
   const nodes = render('cloudflare-access');
+  assert.ok(nodes.some(node => node.type === 'a' && node.props.href === '/ops/'));
   const form = nodes.find(node => node.type === 'form');
   const buttons = nodes.filter(node => node.type === 'Button' || node.type === 'button');
   const external = buttons.find(button => text(button).includes('login.externalSubmitCloudflare'));

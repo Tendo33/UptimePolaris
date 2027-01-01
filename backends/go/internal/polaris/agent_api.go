@@ -137,7 +137,7 @@ func (a *App) agentRoutes() {
 		if err != nil {
 			return err
 		}
-		release, err := readAgentReleaseWithMirror(true, mirror)
+		release, err := a.readAgentRelease(true, mirror)
 		if err != nil {
 			respond(w, 502, Object{"error": "agent_update_unavailable", "reason": agentReleaseFailureReason(err)})
 			return nil
@@ -159,12 +159,8 @@ func (a *App) agentRoutes() {
 		if err != nil {
 			return err
 		}
-		refreshAgentReleaseWithMirror(mirror)
-		ids := make([]string, 0, len(agents))
-		for _, agent := range agents {
-			ids = append(ids, str(agent, "id"))
-		}
-		latencyMap, err := a.latencySummariesBatch(r.Context(), ids, false, 0, time.Now().Unix())
+		a.refreshAgentReleaseWithMirror(mirror)
+		latencyMap, err := a.latencySummariesBatch(r.Context(), agents, false, 0, time.Now().Unix())
 		if err != nil {
 			return err
 		}
@@ -178,7 +174,6 @@ func (a *App) agentRoutes() {
 			if err != nil {
 				return err
 			}
-			rows = append(rows, row)
 			key := "neverReported"
 			if !boolean(row["active"]) {
 				key = "paused"
@@ -193,6 +188,10 @@ func (a *App) agentRoutes() {
 			if str(row, "version_state") == "behind" {
 				summary["behind"] = integer(summary, "behind") + 1
 			}
+			if apiScopes(r) != nil {
+				row = tokenFields(row, "id", "name", "active", "group_id", "online", "last_reported_at", "probe_enabled")
+			}
+			rows = append(rows, row)
 		}
 		respond(w, 200, Object{"agents": rows, "summary": summary})
 		return nil
@@ -270,6 +269,9 @@ func (a *App) agentRoutes() {
 				}
 			}
 			if action == "active" {
+				if scopes := apiScopes(r); b["pause_monitors"] == true && scopes != nil && !contains(scopes, "monitors:write") {
+					return failure("insufficient_scope", 403)
+				}
 				if value, exists := b["pause_monitors"]; exists {
 					if _, ok := value.(bool); !ok {
 						return failure("invalid_request", 400)

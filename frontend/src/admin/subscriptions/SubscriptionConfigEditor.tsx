@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { Select } from '@/components/ui/MotionOverlays';
 import { Button, Checkbox, SelectItem, Textarea } from '@heroui/react';
 import { stateTone } from '@/components/subscriptions/observation';
@@ -62,7 +63,7 @@ function Editor({ id, config, revision, onSaved }: { id: string; config: Subscri
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="bordered" isDisabled={busy || !config.sourceUrl} startContent={<RefreshCw size={14} />} onPress={() => void act(async () => setUpdate(await subscriptionsApi.checkUpdate(id)))}>{t('checkUpdate')}</Button>
-          <Button size="sm" as="a" variant="bordered" href={`/api/admin/subscriptions/${encodeURIComponent(id)}/config/export`} download startContent={<Download size={14} />}>{t('export')}</Button>
+          <Button size="sm" as="a" variant="bordered" href={appPath(`/api/admin/subscriptions/${encodeURIComponent(id)}/config/export`)} download startContent={<Download size={14} />}>{t('export')}</Button>
           <Button size="sm" variant="light" isDisabled={busy} startContent={<History size={14} />} onPress={() => void readPreview(true)}>{t('rollbackPreview')}</Button>
         </div>
       </section>

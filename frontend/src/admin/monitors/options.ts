@@ -1,3 +1,4 @@
+import { basePath } from '../../lib/base-path';
 import type { MonitorTag } from './types';
 
 /** Default resolver shared with the Worker's DNS add-on and shown in the form placeholder. / 与 Worker 的 DNS 附加项共用的默认解析器，也显示在表单占位符中。 */
@@ -21,5 +22,5 @@ export function tagKey(tag: MonitorTag): string {
 }
 
 export function pushEndpointUrl(id: string): string {
-  return `${window.location.origin}/api/public/push/${encodeURIComponent(id)}`;
+  return `${window.location.origin}${basePath}/api/public/push/${encodeURIComponent(id)}`;
 }

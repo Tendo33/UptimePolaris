@@ -93,7 +93,7 @@ func (a *App) agentLatencyConfig(ctx context.Context, agent Object, capabilities
 			return nil, err
 		}
 		for _, target := range all {
-			if !boolean(target["enabled"]) || !latencyAssigned(target, str(agent, "id")) || !contains(capabilities, "probe_"+str(target, "protocol")) {
+			if !boolean(target["enabled"]) || !latencyAssigned(target, agent) || !contains(capabilities, "probe_"+str(target, "protocol")) {
 				continue
 			}
 			row := project(target, []string{"id", "protocol", "host", "port", "interval_seconds", "timeout_ms"})
@@ -176,7 +176,7 @@ func (a *App) submitDirectLatencyResults(ctx context.Context, agent, input Objec
 			return failure("latency_target_forbidden", 403)
 		}
 		for _, target := range targets {
-			if !boolean(target["enabled"]) || !latencyAssigned(target, str(agent, "id")) || !contains(stringsOf(live["capabilities"]), "probe_"+str(target, "protocol")) {
+			if !boolean(target["enabled"]) || !latencyAssigned(target, current) || !contains(stringsOf(live["capabilities"]), "probe_"+str(target, "protocol")) {
 				return failure("latency_target_forbidden", 403)
 			}
 		}

@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { AnimatePresence, LayoutGroup, motion, useIsPresent } from 'framer-motion';
 import { CustomLayoutBlock } from '@/components/layout/CustomLayoutBlocks';
 import { LayoutBlockWrapper } from '@/components/layout/LayoutBlockWrapper';
@@ -1081,7 +1082,7 @@ function MonitorRow({
                 key="public"
                 isDisabled={m.is_public === 0}
                 startContent={<ArrowUpRight size={15} />}
-                href={`/monitor/${m.num_id}`}
+                href={appPath(`/monitor/${m.num_id}`)}
               >
                 {t('quick.openPublic')}
               </DropdownItem>

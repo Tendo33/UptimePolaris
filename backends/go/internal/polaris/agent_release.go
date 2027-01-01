@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -34,6 +35,7 @@ var releaseRepository = func() string {
 	}
 	return v.Repository
 }()
+
 type agentReleaseCacheEntry struct {
 	value     Object
 	until     time.Time
@@ -50,17 +52,13 @@ var releaseCache struct {
 var releaseFetchLock sync.Mutex
 var releaseRefreshRunning atomic.Bool
 
-func refreshAgentRelease() {
-	refreshAgentReleaseWithMirror("")
-}
-
-func refreshAgentReleaseWithMirror(mirror string) {
+func (a *App) refreshAgentReleaseWithMirror(mirror string) {
 	if !releaseRefreshRunning.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		defer releaseRefreshRunning.Store(false)
-		_, _ = latestAgentReleaseWithMirror(mirror)
+		_, _ = a.readAgentRelease(false, mirror)
 	}()
 }
 
@@ -88,11 +86,27 @@ func agentReleaseFailureReason(err error) string {
 	}
 }
 
-func requestAgentManifest() (Object, string, error) {
-	return requestAgentManifestWithMirror("")
+func agentReleaseTransport(route *outboundRoute) *http.Transport {
+	transport := githubmirror.NewSafeTransport()
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		return githubmirror.DialPublic(ctx, network, addr, func(ctx context.Context, network, pinned string) (net.Conn, error) {
+			return route.dialPinned(ctx, network, pinned, host)
+		})
+	}
+	return transport
 }
 
-func requestAgentManifestWithMirror(mirror string) (Object, string, error) {
+func requestAgentManifestWithMirror(mirror string, route *outboundRoute) (Object, string, error) {
+	client := *releaseClient
+	if route != nil {
+		client.Transport = agentReleaseTransport(route)
+		defer client.CloseIdleConnections()
+	}
 	normalizedMirror, ok := githubmirror.Normalize(mirror)
 	if !ok {
 		normalizedMirror = ""
@@ -134,7 +148,7 @@ func requestAgentManifestWithMirror(mirror string) (Object, string, error) {
 		}
 		req.Header.Set("User-Agent", "Uptime-Polaris")
 		req.Header.Set("Accept", "application/json")
-		res, err := releaseClient.Do(req)
+		res, err := client.Do(req)
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 				return nil, "", failure("github_timeout", 502)
@@ -189,19 +203,7 @@ func requestAgentManifestWithMirror(mirror string) (Object, string, error) {
 	return nil, "", failure("invalid_release_redirect", 502)
 }
 
-func latestAgentRelease() (Object, error) {
-	return readAgentReleaseWithMirror(false, "")
-}
-
-func latestAgentReleaseWithMirror(mirror string) (Object, error) {
-	return readAgentReleaseWithMirror(false, mirror)
-}
-
-func readAgentRelease(refresh bool) (Object, error) {
-	return readAgentReleaseWithMirror(refresh, "")
-}
-
-func readAgentReleaseWithMirror(refresh bool, mirror string) (Object, error) {
+func (a *App) readAgentRelease(refresh bool, mirror string) (Object, error) {
 	normalizedMirror, ok := githubmirror.Normalize(mirror)
 	if !ok {
 		normalizedMirror = ""
@@ -215,7 +217,7 @@ func readAgentReleaseWithMirror(refresh bool, mirror string) (Object, error) {
 		return value, nil
 	}
 	releaseCache.Unlock()
-	manifest, tag, err := requestAgentManifestWithMirror(normalizedMirror)
+	manifest, tag, err := requestAgentManifestWithMirror(normalizedMirror, a.outbound.global())
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ Worker 运行在 Cloudflare，支持 D1 或 PostgreSQL。内置状态页和管�
 
 历史图表和每日归档使用部署配置自带的 `ANALYTICS_SQL` 绑定，无需添加账号 ID 或 API Token。直接使用 Wrangler 部署时，版本需为 4.145.0 或更高。
 
+- [子路径部署和反向代理](../../docs/deployment.md#子路径部署)
 - [配置参考](../../docs/configuration.md)
 - [运维指南](../../docs/operations.md)
 - [常见问题](../../docs/troubleshooting.md)
@@ -26,6 +27,7 @@ D1 is available when bound as `DB`; otherwise setup offers PostgreSQL only. The 
 
 History charts and daily archives use the `ANALYTICS_SQL` binding included in the deployment configuration. No account ID or API Token is needed. Direct Wrangler deployments require version 4.145.0 or later.
 
+- [Subpaths and reverse proxies](../../docs/deployment.md#deploy-under-a-subpath)
 - [Configuration](../../docs/configuration.md#english)
 - [Operations](../../docs/operations.md#english)
 - [Troubleshooting](../../docs/troubleshooting.md#english)

@@ -32,7 +32,7 @@ export async function publicServersForPage(env: Env, page: PageView = DEFAULT_PA
     LEFT JOIN machine_live ml ON ml.agent_id=a.id WHERE a.active=1 AND a.is_public=1 AND ml.reported_at IS NOT NULL ORDER BY CASE WHEN g.id IS NULL THEN 1 ELSE 0 END,g.weight,g.name,g.id,a.sort_order,a.name,a.id`);
   const links = await loadAgentTagLinks(env);
   const hosts = await hostViews(env, rows, now, true);
-  const summaries = await latencySummaries(env, rows.map(row => String(row.id)), true, undefined, now);
+  const summaries = await latencySummaries(env, rows.map(row => ({ id: String(row.id), group_id: row.group_id as string | null })), true, undefined, now);
   return rows.map(row => {
     const has = (metric: string) => page.metrics.includes(metric);
     const result: PublicServer = {
@@ -64,7 +64,7 @@ serverRoutes.get('/api/public/agents/:id/latency', async c => {
   const id = c.req.param('id'), now = Math.floor(Date.now()/1000);
   const agent = (await publicServers(c.env,c.req.raw)).find(row => row.id === id);
   if (!agent) return c.json({ error: 'not_found' }, 404);
-  const targets = await latencySummaries(c.env, [id], true, now - LATENCY_RANGES[range as keyof typeof LATENCY_RANGES], now);
+  const targets = await latencySummaries(c.env, [{ id, group_id: agent.group?.id ?? null }], true, now - LATENCY_RANGES[range as keyof typeof LATENCY_RANGES], now);
   return c.json({ agent_id: id, range, targets: targets.get(id) ?? [], now,
     ...(agent.latency_probes_paused ? { latency_probes_paused: true } : {}),
   });

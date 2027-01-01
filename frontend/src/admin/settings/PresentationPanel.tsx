@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { MotionDisclosure } from '@/components/ui/MotionDisclosure';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
 import { Button, Input, Skeleton, Switch } from '@heroui/react';
@@ -178,7 +179,7 @@ function PageCard({
   children: ReactNode;
 }) {
   const t = useTranslations('admin.presentation');
-  const path = PATH[kind];
+  const path = appPath(PATH[kind]);
   return (
     <section aria-label={title} className={clsx('rounded-xl border bg-[var(--polaris-card)] transition-colors', open ? 'border-[var(--polaris-line)]' : 'border-[var(--polaris-line-soft)]')}>
       <div className="flex items-start gap-3 px-4 py-3.5">
@@ -244,7 +245,7 @@ function DomainList({ rows, kind, onChange, onBlur, onAdd }: { rows: DomainDraft
               onBlur={onBlur}
             />
             {host ? (
-              <Button as="a" href={`https://${host}`} target="_blank" rel="noopener noreferrer" isIconOnly size="sm" variant="light" aria-label={t('openDomain', { host })} className="text-[var(--polaris-ink-3)]">
+              <Button as="a" href={`https://${host}${appPath('/')}`} target="_blank" rel="noopener noreferrer" isIconOnly size="sm" variant="light" aria-label={t('openDomain', { host })} className="text-[var(--polaris-ink-3)]">
                 <ExternalLink size={14} />
               </Button>
             ) : null}

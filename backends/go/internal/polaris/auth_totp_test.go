@@ -201,6 +201,31 @@ func TestTwoFactorEndToEnd(t *testing.T) {
 		t.Fatal("expected session cookie after 2FA verify")
 	}
 
+	rec, issued := doReq("POST", apiTokenPath, Object{"name": "TOTP automation", "scopes": []string{"read"}, "expires_at": time.Now().Unix() + 3600}, sessionCookie)
+	if rec.Code != 201 || rec.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("session could not create API token")
+	}
+	for _, example := range []struct {
+		path, secret string
+		want         int
+	}{
+		{"/api/monitors", str(issued, "token"), 200},
+		{apiTokenPath, str(issued, "token"), 403},
+		{apiTokenPath, "invalid", 401},
+	} {
+		path, want := example.path, example.want
+		req := httptest.NewRequest("GET", "http://polaris.test"+path, nil)
+		req.Header.Set("Authorization", "Bearer "+example.secret)
+		if path == apiTokenPath {
+			req.AddCookie(sessionCookie)
+		}
+		response := httptest.NewRecorder()
+		s.app.Handler().ServeHTTP(response, req)
+		if response.Code != want || len(response.Result().Cookies()) > 0 {
+			t.Fatal("script identity must stay separate from web login")
+		}
+	}
+
 	// 5. Login + verify with recovery code consumes it
 	rec, ch2 := doReq("POST", "/api/auth/login", Object{"username": username, "password": password}, nil)
 	if rec.Code != 200 || str(ch2, "challengeToken") == "" {

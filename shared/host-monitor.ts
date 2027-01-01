@@ -1,3 +1,4 @@
+import type { LatencyScope } from './latency-scope';
 export const BILLING_CYCLES = ['monthly', 'quarterly', 'semiannual', 'annual', 'biennial', 'triennial', 'one_time', 'free'] as const;
 export interface HostConfig {
   billing_amount: number | null;
@@ -121,10 +122,10 @@ export function billingDue(config: HostConfig, now: number): boolean {
     Date.parse(config.billing_expires_at) / 1000 - now <= config.billing_alert_days! * 86400;
 }
 
-export interface LatencyTarget { id: string; name: string; protocol: 'tcp' | 'icmp'; host: string; port: number | null; interval_seconds: number; timeout_ms: number; expected_ms: number | null; agent_ids: string[]; is_public: boolean; enabled: boolean; sort_order: number; created_at: string; updated_at: string }
+export interface LatencyTarget extends LatencyScope { id: string; name: string; protocol: 'tcp' | 'icmp'; host: string; port: number | null; interval_seconds: number; timeout_ms: number; expected_ms: number | null; is_public: boolean; enabled: boolean; sort_order: number; created_at: string; updated_at: string }
 export function validateLatencyTarget(input: unknown, previous?: LatencyTarget): Omit<LatencyTarget, 'id' | 'created_at' | 'updated_at'> {
   if (!record(input)) throw new HostValidationError('invalid_request');
-  const defaults = { name: '', protocol: 'tcp', host: '', port: null, interval_seconds: 60, timeout_ms: 3000, expected_ms: null, agent_ids: [], is_public: true, enabled: true, sort_order: 0 };
+  const defaults = { name: '', protocol: 'tcp', host: '', port: null, interval_seconds: 60, timeout_ms: 3000, expected_ms: null, agent_ids: [], group_ids: [], excluded_agent_ids: [], is_public: true, enabled: true, sort_order: 0 };
   for (const key of Object.keys(input)) if (!Object.hasOwn(defaults, key)) throw new HostValidationError('invalid_request', key);
   const row = { ...defaults, ...previous, ...input };
   const check = (valid: boolean, field: string) => { if (!valid) throw new HostValidationError(`invalid_latency_${field}`, field); };
@@ -135,10 +136,14 @@ export function validateLatencyTarget(input: unknown, previous?: LatencyTarget):
   check(numeric(row.interval_seconds, 15, 3600, true), 'interval_seconds');
   check(numeric(row.timeout_ms, 500, 15000, true), 'timeout_ms');
   check(row.expected_ms === null || (numeric(row.expected_ms, 1, 15000, true) && row.expected_ms <= row.timeout_ms), 'expected_ms');
-  check(Array.isArray(row.agent_ids) && row.agent_ids.length <= 500 && row.agent_ids.every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)), 'agent_ids');
+  for (const key of ['agent_ids', 'group_ids', 'excluded_agent_ids'] as const) {
+    const ids = row[key];
+    check(Array.isArray(ids) && ids.length <= 500 && ids.every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)), key);
+    row[key] = [...new Set(ids)];
+  }
   check(typeof row.is_public === 'boolean', 'is_public'); check(typeof row.enabled === 'boolean', 'enabled');
   check(numeric(row.sort_order, -2147483648, 2147483647, true), 'sort_order');
-  return { ...row, name: row.name.trim(), agent_ids: [...new Set(row.agent_ids)] } as Omit<LatencyTarget, 'id' | 'created_at' | 'updated_at'>;
+  return { ...row, name: row.name.trim() } as Omit<LatencyTarget, 'id' | 'created_at' | 'updated_at'>;
 }
 export interface LatencyPoint { checked_at: string; latency_ms: number | null; success: boolean }
 export interface AgentLatencyPreset {

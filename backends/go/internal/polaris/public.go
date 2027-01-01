@@ -311,6 +311,9 @@ func (a *App) overview(w http.ResponseWriter, r *http.Request) error {
 			points = points[len(points)-120:]
 		}
 		row["ring"] = ringOf(points, false, str(m, "type"))
+		if apiScopes(r) != nil {
+			row = tokenMonitorView(row)
+		}
 		rows = append(rows, row)
 		key := ""
 		if !boolean(m["active"]) {
@@ -541,7 +544,11 @@ func (a *App) publicConfig(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
-	meta := Object{"title": s["site.title"], "description": s["site.description"], "icon": s["site.icon"], "iconCandidates": []any{s["site.icon"]}}
+	icon := str(s, "site.icon")
+	if icon == "/api/public/icon" || strings.HasPrefix(icon, "/api/public/icon?") {
+		icon = a.config.BasePath + icon
+	}
+	meta := Object{"title": s["site.title"], "description": s["site.description"], "icon": icon, "iconCandidates": []any{icon}}
 	for _, field := range []string{"title", "description"} {
 		if value := str(page, field); value != "" {
 			meta[field] = value
@@ -562,7 +569,7 @@ func (a *App) publicConfig(w http.ResponseWriter, r *http.Request) error {
 	for _, key := range []string{"layout", "density", "columns", "width", "radius", "accent", "colorMode", "showHistory", "showLatency", "showAvailability", "showExpiry", "showCountry", "locale", "pageLayout"} {
 		view[key] = page[key]
 	}
-	result := Object{"pageId": pageID, "pageIds": []string{pageID}, "defaultPageId": pageID, "siteMeta": meta, "pages": []Object{{"id": pageID, "siteMeta": meta}}, "isPlaceholder": false, "isEditThisPage": false, "isShowStarButton": false, "config": Object{"slug": pageID, "title": s["site.title"], "description": s["site.description"], "icon": s["site.icon"], "theme": "system", "published": true, "showTags": true, "customCSS": "", "footerText": "", "showPoweredBy": false, "googleAnalyticsId": nil, "showCertificateExpiry": page["showExpiry"]}, "publicGroupList": []any{}, "maintenanceList": notices, "maintenance": maintenance, "incidents": []any{}, "success": true, "status": "ok", "pageTabs": []any{}, "matrixStatus": "ok", "timestamp": time.Now().UnixMilli(), "presentation": view}
+	result := Object{"pageId": pageID, "pageIds": []string{pageID}, "defaultPageId": pageID, "siteMeta": meta, "pages": []Object{{"id": pageID, "siteMeta": meta}}, "isPlaceholder": false, "isEditThisPage": false, "isShowStarButton": false, "config": Object{"slug": pageID, "title": s["site.title"], "description": s["site.description"], "icon": icon, "theme": "system", "published": true, "showTags": true, "customCSS": "", "footerText": "", "showPoweredBy": false, "googleAnalyticsId": nil, "showCertificateExpiry": page["showExpiry"]}, "publicGroupList": []any{}, "maintenanceList": notices, "maintenance": maintenance, "incidents": []any{}, "success": true, "status": "ok", "pageTabs": []any{}, "matrixStatus": "ok", "timestamp": time.Now().UnixMilli(), "presentation": view}
 	result["theme"] = nil
 	object(result["config"])["title"] = meta["title"]
 	object(result["config"])["description"] = meta["description"]
@@ -833,8 +840,16 @@ func (a *App) monitorIcon(w http.ResponseWriter, r *http.Request, admin bool) er
 			u.RawQuery = ""
 			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 			defer cancel()
-			req, _ := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
-			transport := &http.Transport{DisableKeepAlives: true, DialContext: publicAddressDialer(net.DefaultResolver.LookupNetIP, (&net.Dialer{Timeout: 5 * time.Second}).DialContext)}
+			route, routeErr := a.outbound.selectRoute(options(m), "outboundProxy")
+			if routeErr != nil {
+				return failure("not_found", 404)
+			}
+			req, _ := http.NewRequestWithContext(withOutbound(ctx, route), "GET", u.String(), nil)
+			transport := &http.Transport{DisableKeepAlives: true, DialContext: publicAddressDialer(net.DefaultResolver.LookupNetIP, func(dialCtx context.Context, network, addr, host string) (net.Conn, error) {
+				dialCtx, stop := context.WithTimeout(dialCtx, 5*time.Second)
+				defer stop()
+				return dialPinnedOutbound(dialCtx, network, addr, host)
+			})}
 			client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) > 3 || req.URL.Scheme != "http" && req.URL.Scheme != "https" || req.URL.User != nil {
 					return fmt.Errorf("unsafe redirect")

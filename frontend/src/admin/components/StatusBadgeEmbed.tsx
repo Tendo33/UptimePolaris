@@ -1,3 +1,4 @@
+import { basePath } from '../../lib/base-path';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
 import { Segmented } from '@/components/ui/Segmented';
 import { toast } from '@/components/ui/toast';
@@ -36,7 +37,7 @@ export function StatusBadgeEmbed({
   const [label, setLabel] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin = typeof window !== 'undefined' ? window.location.origin + basePath : '';
   const labelInvalid = validateBadgeLabel(label) === 'invalid';
 
   const snippets = useMemo(
@@ -84,7 +85,7 @@ export function StatusBadgeEmbed({
 
       <div className="polaris-well flex min-h-14 items-center justify-center rounded-xl px-4 py-3">
         <img
-          src={snippets.path}
+          src={snippets.svgUrl}
           alt={label.trim() || defaultAlt || t('badges.defaultAlt')}
           className="h-5 max-w-full"
         />

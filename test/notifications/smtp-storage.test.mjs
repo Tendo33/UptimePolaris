@@ -57,6 +57,7 @@ test('SMTP credentials stay out of API responses and cannot move to another logi
     };
     const config = { host: 'smtp.example.org', username: 'fixture', from: 'from@example.org', to: 'to@example.org' };
     const input = { type: 'smtp', name: 'SMTP', config: { ...config, password: 'fixture-secret' } };
+    await call('POST', '', { ...input, outbound_proxy: 'edge' }, 400);
     const missing = await call('POST', '', { ...input, config }, 400);
     assert.equal(missing.error, 'smtp_password_required');
     for (const invalid of [{ bcc: 'extra@example.org' }, { password_ciphertext: 'ignored' }, { port: 25 }, { port: 65536 }, { encryption: false }, { cc: 123 }]) {

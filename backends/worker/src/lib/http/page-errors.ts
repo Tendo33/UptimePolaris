@@ -1,3 +1,4 @@
+import { fetchAsset } from './base-path';
 import type { Env } from '../../types';
 
 export async function pageErrorResponse(request: Request, env: Env, response: Response): Promise<Response> {
@@ -11,7 +12,7 @@ export async function pageErrorResponse(request: Request, env: Env, response: Re
   const status = response.status === 404 ? 404 : response.status === 500 ? 500 : 503;
   try {
     const url = new URL('/' + status, request.url);
-    const page = await env.ASSETS.fetch(new Request(url, { method: request.method }));
+    const page = await fetchAsset(new Request(url, { method: request.method }), env);
     if (!page.ok || !page.headers.get('content-type')?.includes('text/html')) return response;
     const headers = new Headers(response.headers);
     headers.delete('content-length');

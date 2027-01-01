@@ -6,6 +6,7 @@ import { requestPage } from '../presentation/context';
 import { publicServersForPage } from '../presentation/servers';
 import { resolvePage } from '../presentation/store';
 import { loadPublicMonitors } from '../monitor/store';
+import { basePath } from '../http/base-path';
 import { invalidatePublicCache } from '../public/cache';
 import { checkThemeUpdate, installFromUpload, installFromUrl, MAX_INSTALL_REQUEST_BYTES, readBoundedStream } from './install';
 import { readSetting } from '../settings/store';
@@ -106,10 +107,10 @@ themeRoutes.get('/api/themes/:short/update-check', async c => {
 themeRoutes.delete('/api/themes/:short', async c => {
   const short = c.req.param('short'), result = await removeTheme(c.env, short);
   if (!result.ok) {
-    if (result.deactivated) { try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin); } catch { } }
+    if (result.deactivated) { try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin + basePath(c.env)); } catch { } }
     const status = result.error === 'theme_not_found' ? 404 : result.error === 'theme_delete_invalid_path' || result.error === 'theme_busy' ? 409 : 503;
     return c.json({ error: result.error }, status);
   }
-  try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin); } catch { }
+  try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin + basePath(c.env)); } catch { }
   return c.json({ ok: true, short });
 });

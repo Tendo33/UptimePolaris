@@ -204,7 +204,7 @@ func billingDue(config Object, now int64) bool {
 	return ok && !boolean(config["billing_auto_renew"]) && number(config["billing_alert_days"]) > 0 && float64(date.UnixMilli())/1000-float64(now) <= number(config["billing_alert_days"])*86400
 }
 func validateLatencyTarget(input, previous Object) (Object, error) {
-	defaults := Object{"name": "", "protocol": "tcp", "host": "", "port": nil, "interval_seconds": float64(60), "timeout_ms": float64(3000), "expected_ms": nil, "agent_ids": []any{}, "is_public": true, "enabled": true, "sort_order": float64(0)}
+	defaults := Object{"name": "", "protocol": "tcp", "host": "", "port": nil, "interval_seconds": float64(60), "timeout_ms": float64(3000), "expected_ms": nil, "agent_ids": []any{}, "group_ids": []any{}, "excluded_agent_ids": []any{}, "is_public": true, "enabled": true, "sort_order": float64(0)}
 	if input == nil {
 		return nil, failure("invalid_request", 400)
 	}
@@ -239,25 +239,28 @@ func validateLatencyTarget(input, previous Object) (Object, error) {
 	valid["interval_seconds"] = hostNumeric(out["interval_seconds"], 15, 3600, true)
 	valid["timeout_ms"] = hostNumeric(out["timeout_ms"], 500, 15000, true)
 	valid["expected_ms"] = out["expected_ms"] == nil || (hostNumeric(out["expected_ms"], 1, 15000, true) && number(out["expected_ms"]) <= number(out["timeout_ms"]))
-	ids, ok := out["agent_ids"].([]any)
-	valid["agent_ids"] = ok && len(ids) <= 500
-	unique := []string{}
-	for _, value := range ids {
-		id, ok := value.(string)
-		valid["agent_ids"] = valid["agent_ids"] && ok && latencyIDPattern.MatchString(id)
-		if !contains(unique, id) {
-			unique = append(unique, id)
+	for _, key := range []string{"agent_ids", "group_ids", "excluded_agent_ids"} {
+		ids, ok := out[key].([]any)
+		valid[key] = ok && len(ids) <= 500
+		unique := []string{}
+		for _, value := range ids {
+			id, ok := value.(string)
+			valid[key] = valid[key] && ok && latencyIDPattern.MatchString(id)
+			if !contains(unique, id) {
+				unique = append(unique, id)
+			}
 		}
+		out[key] = unique
 	}
 	_, valid["is_public"] = out["is_public"].(bool)
 	_, valid["enabled"] = out["enabled"].(bool)
 	valid["sort_order"] = hostNumeric(out["sort_order"], -2147483648, 2147483647, true)
-	for _, key := range []string{"name", "protocol", "host", "port", "interval_seconds", "timeout_ms", "expected_ms", "agent_ids", "is_public", "enabled", "sort_order"} {
+	for _, key := range []string{"name", "protocol", "host", "port", "interval_seconds", "timeout_ms", "expected_ms", "agent_ids", "group_ids", "excluded_agent_ids", "is_public", "enabled", "sort_order"} {
 		if !valid[key] {
 			return nil, failure("invalid_latency_"+key, 400)
 		}
 	}
-	out["name"], out["agent_ids"] = name, unique
+	out["name"] = name
 	return out, nil
 }
 

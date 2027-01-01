@@ -56,13 +56,22 @@ hostRoutes.on(['POST', 'PUT'], ['/api/admin/agent-latency-targets', '/api/admin/
   let parsed;
   try { parsed = validateLatencyTarget(await c.req.json().catch(() => null), priorConfig); }
   catch (error) { if (error instanceof HostValidationError) return c.json({ error: error.code }, 400); throw error; }
-  for (const agentId of parsed.agent_ids) {
-    if (!await db.queryOne(hostSQL(db, 'SELECT id FROM agents WHERE id=?'), [agentId])) return c.json({ error: 'agent_not_found' }, 404);
+  // Keep retired IDs until explicitly replaced: dropping the last binding would make a target global.
+  // 保留已下线的绑定，避免移除最后一个 ID 时把目标变成全局目标。
+  for (const key of ['group_ids', 'agent_ids', 'excluded_agent_ids'] as const) {
+    const existing = new Set(priorConfig?.[key]);
+    const ids = parsed[key].filter(id => !existing.has(id));
+    const table = key === 'group_ids' ? 'agent_groups' : 'agents';
+    for (let i = 0; i < ids.length; i += 90) {
+      const batch = ids.slice(i, i + 90);
+      const matches = await db.query(hostSQL(db, `SELECT id FROM ${table} WHERE id IN (${batch.map(() => '?').join(',')})`), batch);
+      if (matches.length !== batch.length) return c.json({ error: key === 'group_ids' ? 'group_not_found' : 'agent_not_found' }, 404);
+    }
   }
   const now = new Date(Math.max(Date.now(), previous ? Date.parse(String(previous.updated_at)) + 1 : 0)).toISOString();
   const target = { ...parsed, id: id ?? crypto.randomUUID(), created_at: previous ? String(previous.created_at) : now, updated_at: now };
-  const fields = ['name','protocol','host','port','interval_seconds','timeout_ms','expected_ms','agent_ids','is_public','enabled','sort_order','created_at','updated_at'] as const;
-  const params = fields.map(key => key === 'agent_ids' ? JSON.stringify(target[key]) : typeof target[key] === 'boolean' ? Number(target[key]) : target[key]);
+  const fields = ['name','protocol','host','port','interval_seconds','timeout_ms','expected_ms','agent_ids','group_ids','excluded_agent_ids','is_public','enabled','sort_order','created_at','updated_at'] as const;
+  const params = fields.map(key => Array.isArray(target[key]) ? JSON.stringify(target[key]) : typeof target[key] === 'boolean' ? Number(target[key]) : target[key]);
   // Compare against the row at write time, not the earlier validation snapshot.
   const write = id ? { sql: hostSQL(db, `UPDATE agent_latency_targets SET
       endpoint_epoch=CASE WHEN protocol<>? OR host<>? OR COALESCE(port,0)<>? THEN ? ELSE endpoint_epoch END,

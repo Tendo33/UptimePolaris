@@ -4,6 +4,7 @@ import { Segmented } from '@/components/ui/Segmented';
 import { useMotionList } from '@/lib/useMotionList';
 import { ApiError } from '@/api/errors';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
+import { OutboundProxySelect } from '../components/OutboundProxySelect';
 import { useBackendCapabilities } from '@/api/backend';
 import serverProbes from '../../../../shared/server-probes.json';
 import { isProbeMonitorType } from '../../../../shared/backend-capabilities';
@@ -188,6 +189,7 @@ const TYPE_SELECT_ICON: Record<MonitorType, typeof Globe> = {
 type FormOptions = import('../../../../shared/expiry').ExpiryOptions & Partial<HttpOptions> & Partial<TcpOptions> & MonitorAlertOptions & {
   maxOffsetMs?: number;
   proxyHealth?: boolean;
+  outboundProxy?: string;
   username?: string;
   password?: string;
   tls?: boolean;
@@ -688,6 +690,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
   const agentOnly = isProbeMonitorType(form.type) && (!nativeType(form.type) || portBlocked ||
     backendSource === 'worker' && (goExtraChecks || dnsEnabled && Boolean(dns?.resolver?.trim() && !dns.resolver.trim().startsWith('https://'))));
   const localSource = agentOnly ? undefined : backendSource;
+  const canRouteOutbound = goNative && !agentOnly && !localHealth && isProbeMonitorType(form.type);
   const singleSourceKey = selectedSource || localSource;
   const localMultiBlocked = agentOnly || requiresAgentProbe(form.type, backendSource);
   const localOnly = Boolean(localHealth || goExtraChecks || workerDoh);
@@ -716,6 +719,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
     dnsRecordType === 'CNAME' || dnsRecordType === 'NS' ? 'form.dnsExpectedDomainHint' : 'form.dnsExpectedHint');
 
   function normalizeForSubmit(input: MonitorInput): MonitorInput {
+    const outboundProxy = canRouteOutbound ? options.outboundProxy : undefined;
     const out = addonsDisabled
       ? { ...input, check_ssl: 0, check_domain: 0, check_dns: 0 }
       : { ...input };
@@ -723,7 +727,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
       const policy = parseOptions<FormOptions>(out.options_json);
       const protocol = Object.fromEntries([...service.fields, 'maxLatencyMs'].filter(key => Object.hasOwn(policy, key)).map(key => [key, policy[key as keyof FormOptions]]));
       return { ...out, method: 'GET', keyword: null, expected_status: '200-299', agent_id: null,
-        options_json: JSON.stringify({ ...protocol, ...(policy.check_sources
+        options_json: JSON.stringify({ ...protocol, outboundProxy, ...(policy.check_sources
           ? { check_sources: policy.check_sources, check_consensus: policy.check_consensus }
           : { check_source: selectedSource ? { type: 'agent', agent_id: selectedSource } : { type: localSource } }), notificationEnabled: policy.notificationEnabled,
           notificationChannelIds: policy.notificationChannelIds, ...pickMonitorAlertOptions(policy) }) };
@@ -738,7 +742,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
       out.check_ssl = 0;
       out.check_domain = 0;
       out.check_dns = 0;
-      out.options_json = JSON.stringify(serialized.options);
+      out.options_json = JSON.stringify({ ...serialized.options, outboundProxy });
       return out;
     }
     if (isMiddlewareType(out.type)) {
@@ -754,7 +758,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
       out.check_ssl = 0;
       out.check_domain = 0;
       out.check_dns = 0;
-      out.options_json = JSON.stringify(serialized.options);
+      out.options_json = JSON.stringify({ ...serialized.options, outboundProxy });
       return out;
     }
     if (out.type === 'push') {
@@ -767,7 +771,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
       });
     }
     if (isProbeMonitorType(out.type)) {
-      const options = { ...parseOptions<FormOptions>(out.options_json) };
+      const options = { ...parseOptions<FormOptions>(out.options_json), outboundProxy };
       if (!out.check_ssl) delete options.sslWarnDays;
       if (!out.check_domain) delete options.domainWarnDays;
       if (!out.check_dns && out.type !== 'dns' && options.dns && !validDnsResolver(options.dns.resolver, options.dns.transport)) delete options.dns;
@@ -1046,6 +1050,7 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
               // Carry only shared settings across protocols, never payloads, headers or credentials.
               // 切换协议只保留通用设置，不沿用报文、请求头或凭据。
               const next: FormOptions = {
+                outboundProxy: isProbeMonitorType(type) ? previous.outboundProxy : undefined,
                 notificationEnabled: previous.notificationEnabled,
                 notificationChannelIds: previous.notificationChannelIds,
                 ...pickMonitorAlertOptions(previous),
@@ -1481,6 +1486,10 @@ export function MonitorForm({ monitor, onSaved, onCancel, onVocabChanged, defaul
                   className={option.disabled ? 'text-default-400 cursor-not-allowed' : undefined}>{option.label}</SelectItem>}
               </Select>
             )}
+            {canRouteOutbound ? (
+              <OutboundProxySelect value={options.outboundProxy ?? ''} disabled={saving}
+                onChange={name => patchOptions({ outboundProxy: name || undefined })} />
+            ) : null}
             {(service || isMiddleware) && (selectedSource || multiProbe.sources.some(node => node.type === 'agent')) && (
               <p className="text-small text-default-500">{t('form.agentPublicOnly')}</p>
             )}

@@ -1,3 +1,4 @@
+import { basePath } from '../http/base-path';
 import type { Env } from '../../types';
 import { isSetupRequired } from './service';
 import { databaseIdentity } from '../db/setup-control';
@@ -19,5 +20,5 @@ export async function setupRedirect(request: Request, env: Env): Promise<Respons
   } catch {
     return Response.json({ error: 'database_unavailable' }, { status: 503, headers: { 'cache-control': 'private, no-store' } });
   }
-  return setupRequiredResponse(request);
+  return setupRequiredResponse(request, 'setup_required', basePath(env));
 }

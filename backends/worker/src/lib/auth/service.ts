@@ -390,7 +390,9 @@ export function parseCookies(header: string | null | undefined): Record<string, 
     const eq = part.indexOf('=');
     if (eq < 0) continue;
     const key = part.slice(0, eq).trim();
-    if (!key) continue;
+    // Browsers send longer paths first. Keep the mounted cookie ahead of a root cookie.
+    // 浏览器通常先发送路径更长的 Cookie，不能让根路径的同名值覆盖它。
+    if (!key || Object.hasOwn(out, key)) continue;
     try {
       out[key] = decodeURIComponent(part.slice(eq + 1).trim());
     } catch {
@@ -407,10 +409,11 @@ export function sessionCookie(
   token: string,
   maxAgeSec: number,
   secure: boolean,
+  base = '',
 ): string {
   const attrs = [
     `${SESSION_COOKIE}=${token}`,
-    'Path=/',
+    `Path=${base}/`,
     'HttpOnly',
     'SameSite=Lax',
     `Max-Age=${maxAgeSec}`,
@@ -419,8 +422,8 @@ export function sessionCookie(
   return attrs.join('; ');
 }
 
-export function clearSessionCookie(secure: boolean): string {
-  const attrs = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+export function clearSessionCookie(secure: boolean, base = ''): string {
+  const attrs = [`${SESSION_COOKIE}=`, `Path=${base}/`, 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
   if (secure) attrs.push('Secure');
   return attrs.join('; ');
 }

@@ -789,4 +789,17 @@ export const BOOTSTRAP_FILES: readonly BootstrapFile[] = [
       "ALTER TABLE notifications_new RENAME TO notifications",
     ],
   },
+  {
+    name: "0077_latency_scope.sql",
+    statements: [
+      "ALTER TABLE agent_latency_targets ADD COLUMN group_ids TEXT NOT NULL DEFAULT '[]'",
+      "ALTER TABLE agent_latency_targets ADD COLUMN excluded_agent_ids TEXT NOT NULL DEFAULT '[]'",
+    ],
+  },
+  {
+    name: "0078_admin_api_tokens.sql",
+    statements: [
+      "CREATE TABLE IF NOT EXISTS admin_api_tokens (\n  id TEXT PRIMARY KEY NOT NULL,\n  token_hash TEXT NOT NULL,\n  name TEXT NOT NULL,\n  scopes TEXT NOT NULL,\n  created_at INTEGER NOT NULL,\n  expires_at INTEGER NOT NULL,\n  last_used_at INTEGER\n)",
+    ],
+  },
 ];

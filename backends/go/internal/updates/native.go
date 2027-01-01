@@ -48,6 +48,7 @@ type child struct {
 	address string
 }
 type native struct {
+	basePath string
 	mu       sync.Mutex
 	dir      string
 	args     []string
@@ -140,7 +141,7 @@ func (n *native) launch(ctx context.Context, slot nativeSlot) (*child, error) {
 	defer timer.Stop()
 	select {
 	case c.address = <-ready:
-		if e = waitHealth(ctx, healthURL(c.address), slot.Version, 30*time.Second); e == nil {
+		if e = waitHealth(ctx, healthURL(c.address, n.basePath), slot.Version, 30*time.Second); e == nil {
 			return c, nil
 		}
 	case <-c.done:
@@ -153,7 +154,7 @@ func (n *native) launch(ctx context.Context, slot nativeSlot) (*child, error) {
 	_ = c.stop()
 	return nil, e
 }
-func healthURL(address string) string {
+func healthURL(address, basePath string) string {
 	host, port, e := net.SplitHostPort(address)
 	if e != nil {
 		return ""
@@ -161,7 +162,7 @@ func healthURL(address string) string {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(host, port) + "/api/public/health"
+	return "http://" + net.JoinHostPort(host, port) + strings.TrimSuffix(basePath, "/") + "/api/public/health"
 }
 func waitHealth(ctx context.Context, address, version string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -281,7 +282,7 @@ func (n *native) apply(ctx context.Context, release Release, phase func(string))
 	}
 	return errors.New("update_rolled_back")
 }
-func RunNative(ctx context.Context, dataDir string, args []string) error {
+func RunNative(ctx context.Context, dataDir, basePath string, args []string) error {
 	dir, e := filepath.Abs(filepath.Join(dataDir, "updates"))
 	if e != nil {
 		return e
@@ -298,7 +299,7 @@ func RunNative(ctx context.Context, dataDir string, args []string) error {
 	if e != nil {
 		return e
 	}
-	n := &native{dir: dir, args: args, releases: OfficialReleases(), journal: nativeJournal{Active: nativeSlot{executable, Version}}}
+	n := &native{basePath: basePath, dir: dir, args: args, releases: OfficialReleases(), journal: nativeJournal{Active: nativeSlot{executable, Version}}}
 	raw, e := os.ReadFile(filepath.Join(dir, "native.json"))
 	if e == nil {
 		if json.Unmarshal(raw, &n.journal) != nil {

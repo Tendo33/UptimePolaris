@@ -14,6 +14,7 @@ import { migrateData, MigrationError, parseTargetUrl } from '../db/data-migratio
 import { databaseType } from '../db/setup-control';
 import { bytesToBase64, readBoundedBody } from '../http/binary';
 import { invalidateConfig } from '../monitor/store';
+import { basePath } from '../http/base-path';
 import { invalidatePublicCache } from '../public/cache';
 import { clearSiteIcon, MAX_ICON_BYTES, readSiteIcon, validateIconUpload, writeSiteIcon } from './site-icon';
 import { SettingsConflict, clearSetting, readAll, settingsView, SETTING_KEYS, SPECS, writeSettings } from './store';
@@ -172,7 +173,7 @@ settingsRoutes.post('/api/admin/site-icon', async (c) => {
   if (!result.ok) return c.json({ error: result.error }, 503);
   // Evict the edge copy too, since the config body carries the icon URL. / 同时清除边缘缓存，因为配置正文含图标 URL。
   invalidateConfig();
-  try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin); } catch (error) { console.error(JSON.stringify({ event: 'public_cache_invalidation_failed', err: String(error) })); }
+  try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin + basePath(c.env)); } catch (error) { console.error(JSON.stringify({ event: 'public_cache_invalidation_failed', err: String(error) })); }
   return c.json({
     ok: true,
     contentType: result.icon.contentType,
@@ -188,6 +189,6 @@ settingsRoutes.delete('/api/admin/site-icon', async (c) => {
   const cleared = await clearSiteIcon(c.env);
   if (!cleared) return c.json({ error: 'database_unavailable' }, 503);
   invalidateConfig();
-  try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin); } catch (error) { console.error(JSON.stringify({ event: 'public_cache_invalidation_failed', err: String(error) })); }
+  try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin + basePath(c.env)); } catch (error) { console.error(JSON.stringify({ event: 'public_cache_invalidation_failed', err: String(error) })); }
   return c.json({ ok: true, uploaded: false });
 });

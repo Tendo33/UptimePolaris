@@ -85,9 +85,12 @@ export function buildInstallCommand(options: InstallCommandOptions, platform: 'p
   const endpoint = new URL(options.endpoint);
   if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('installation requires an HTTP(S) site URL without credentials');
   const scriptUrl = agentInstallScriptUrl(platform, options.githubMirror);
-  const origin = endpoint.origin;
+  const prefix = endpoint.pathname.replace(/\/$/, '');
+  // Existing Agents accept the origin or the full transport endpoint.
+  // Agent 识别站点根地址或完整的上报端点。
+  const address = prefix ? `${endpoint.origin}${prefix}/api/public/agent` : endpoint.origin;
   const values: Array<[string, string]> = [
-    ['endpoint', origin],
+    ['endpoint', address],
     ['token', options.token],
     ['platform', options.detectPlatform ? '' : options.platformKey!],
     ['mode', platform === 'windows' && options.mode === 'system' ? '' : options.mode],

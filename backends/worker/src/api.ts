@@ -10,6 +10,7 @@ import { checkQueueRoutes } from './lib/queue/routes';
 import { HTTPException } from 'hono/http-exception';
 import { agentRoutes } from './lib/agent/routes';
 import { agentTransportRoutes } from './lib/agent/transport-routes';
+import { apiTokenRoutes, authorizeApiToken } from './lib/auth/api-tokens';
 import { authRoutes, currentUser } from './lib/auth/routes';
 import { twoFactorAdminRoutes } from './lib/auth/two-factor-routes';
 import { safeEqual } from './lib/auth/service';
@@ -23,6 +24,7 @@ import { overviewRoutes } from './lib/monitor/overview-routes';
 import { monitorRoutes } from './lib/monitor/routes';
 import { invalidateConfig } from './lib/monitor/store';
 import { notifyRoutes } from './lib/notification/routes';
+import { basePath } from './lib/http/base-path';
 import { PUBLIC_CACHE_CONTROL, cachePublicResponse, invalidatePublicCache, invalidateVisibilityRevisionCache, publicCacheKey, publicCacheTags, publicVisibilityRevision, publicWritePurgeTags, purgePublicCacheTags, visibilityRevisionWrite } from './lib/public/cache';
 import { publicRoutes } from './lib/public/routes';
 import { PUBLIC_STATUS_SNAPSHOT_KEY } from './lib/public/r2-snapshot';
@@ -64,7 +66,7 @@ api.use('/api/*', async (c, next) => {
   if (outputPath === '/api/public/status.json' && c.env.THEMES) return next();
   if (outputPath.startsWith('/api/public/badge/') || outputPath.startsWith('/api/public/feed.') || outputPath === '/api/public/incidents') return next();
   const baseKey = publicCacheKey(c.req.raw);
-  const key = baseKey ? publicCacheKey(c.req.raw, await publicVisibilityRevision(c.env)) : null;
+  const key = baseKey ? publicCacheKey(c.req.raw, await publicVisibilityRevision(c.env), basePath(c.env)) : null;
   if (!key) {
     const path = new URL(c.req.url).pathname;
     const hasCredentials = c.req.header('authorization') || c.req.header('cookie');
@@ -130,7 +132,7 @@ api.use('/api/*', async (c, next) => {
     // Invalidate this isolate as well as the edge cache.
     // 同时使当前 isolate 和边缘缓存失效。
     if (path === '/api/admin/settings' || path.startsWith('/api/admin/settings/') || path.startsWith('/api/admin/agents/')) invalidateConfig();
-    try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin); } catch (error) {
+    try { await invalidatePublicCache(caches.default, new URL(c.req.url).origin + basePath(c.env)); } catch (error) {
       console.error(JSON.stringify({ event: 'public_cache_invalidation_failed', err: String(error) }));
     }
     await purgePublicCacheTags(c.executionCtx, publicWritePurgeTags(path));
@@ -168,9 +170,28 @@ api.get('/api/capabilities', (c) => c.json({
   subscriptions: { supported: true, schemaVersion: 1, minimumIntervalSec: SUBSCRIPTION_LIMITS.minimumIntervalSec, capabilities: subscriptionSchema.properties.capabilities.items.enum, limits: SUBSCRIPTION_LIMITS },
 } satisfies BackendCapabilities));
 
+// Explicit script credentials never inherit a cookie or an external administrator identity.
+// 显式脚本凭据不继承 Cookie 或外部管理员身份。
+api.use('/api/*', async (c, next) => {
+  const token = /^Bearer\s+(.+)$/i.exec(c.req.header('authorization') ?? '')?.[1];
+  if (!token || c.req.path.startsWith('/api/public/') || safeEqual(token, c.env.ADMIN_TOKEN ?? '')) return next();
+  if (!token.startsWith('upa_')) {
+    if (c.req.path === '/api/auth/account' || c.req.path.startsWith('/api/auth/avatar')) return c.json({ error: 'unauthorized' }, 401);
+    return next();
+  }
+  c.header('cache-control', 'private, no-store');
+  const route = c.req.matchedRoutes.find(match => match.method === c.req.method);
+  const scopes = await authorizeApiToken(c.env, token, `${c.req.method} ${route?.path}`);
+  if (scopes === 401) return c.json({ error: 'unauthorized' }, 401);
+  if (scopes === 403) return c.json({ error: 'insufficient_scope' }, 403);
+  if (!trustedWriteOrigin(c.req.raw, c.env.ADMIN_TOKEN)) return c.json({ error: 'invalid_origin' }, 403);
+  c.set('apiScopes', scopes);
+  await next();
+});
+
 api.route('/', authRoutes);
 
-/** Management requests accept an HttpOnly session cookie or a bearer ADMIN_TOKEN. / 管理请求接受 HttpOnly 会话 Cookie 或 Bearer ADMIN_TOKEN。 */
+/** Management authentication: scoped API token, administrator token or session. / 管理接口使用分权 API 令牌、管理员令牌或会话。 */
 api.use('/api/*', async (c, next) => {
   const path = new URL(c.req.url).pathname;
   /** Push and Agent writes authenticate with their own tokens; never log those credentials. / Push 和 Agent 写入使用各自令牌鉴权，不记录这些凭据。 */
@@ -232,11 +253,12 @@ api.use('/api/*', async (c, next) => {
   c.header('cache-control', 'private, no-store');
 
   const token = c.req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
-  if (c.env.ADMIN_TOKEN && safeEqual(token, c.env.ADMIN_TOKEN)) {
+  if (c.get('apiScopes') || (c.env.ADMIN_TOKEN && safeEqual(token, c.env.ADMIN_TOKEN))) {
     await next();
     return;
   }
 
+  if (/^Bearer\s/i.test(c.req.header('authorization') ?? '')) return c.json({ error: 'unauthorized' }, 401);
   const { user } = await currentUser(c);
   if (user) {
     if (!trustedWriteOrigin(c.req.raw, c.env.ADMIN_TOKEN)) return c.json({ error: 'invalid_origin' }, 403);
@@ -248,6 +270,7 @@ api.use('/api/*', async (c, next) => {
 });
 
 /** Hono applies middleware in registration order; management routes must follow the gate. / Hono 按注册顺序执行中间件；管理路由必须位于鉴权之后。 */
+api.route('/', apiTokenRoutes);
 api.route('/', twoFactorAdminRoutes);
 api.route('/', incidentRoutes);
 api.route('/', operationsRoutes);

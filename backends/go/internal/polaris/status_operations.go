@@ -129,7 +129,7 @@ func (a *App) statusOperationsRoutes() {
 			if r.TLS != nil || a.config.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 				scheme = "https"
 			}
-			meta := Object{"title": settings["site.title"], "description": settings["site.description"], "origin": scheme + "://" + r.Host, "path": r.URL.Path}
+			meta := Object{"title": settings["site.title"], "description": settings["site.description"], "origin": scheme + "://" + r.Host + a.config.BasePath, "path": r.URL.Path}
 			publicOutput(w, r, renderFeed(format, meta, rows), "application/"+format+"+xml; charset=utf-8")
 			return nil
 		})

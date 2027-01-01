@@ -136,7 +136,7 @@ func TestSecurityPublicDialer(t *testing.T) {
 		dialed := false
 		dial := publicAddressDialer(func(context.Context, string, string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr(address)}, nil
-		}, func(context.Context, string, string) (net.Conn, error) { dialed = true; return nil, io.EOF })
+		}, func(context.Context, string, string, string) (net.Conn, error) { dialed = true; return nil, io.EOF })
 		if _, err := dial(context.Background(), "tcp", "icon.test:80"); err == nil || dialed {
 			t.Fatal("private address dialed", address)
 		}
@@ -148,8 +148,8 @@ func TestSecurityPublicDialer(t *testing.T) {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 		}
 		return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
-	}, func(_ context.Context, _, address string) (net.Conn, error) {
-		if address != "1.1.1.1:80" {
+	}, func(_ context.Context, _, address, host string) (net.Conn, error) {
+		if address != "1.1.1.1:80" || host != "icon.test" {
 			t.Fatalf("unvalidated address %s", address)
 		}
 		return nil, io.EOF

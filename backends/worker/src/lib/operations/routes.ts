@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { basePath } from '../http/base-path';
 import type { Env } from '../../types';
 import { badgeOptions, badgeValue, canonicalJson, etagMatches, metricsFamilies, outputEtag, renderBadge, renderFeed, renderPrometheus, type MetricsSnapshot } from '../../../../../shared/status-operations';
 import { pageMonitors, requestPage } from '../presentation/context';
@@ -60,7 +61,7 @@ for (const format of ['rss','atom'] as const) operationsRoutes.get('/api/public/
   const incidents = await publicIncidents(c.env, c.req.raw);
   if (incidents === null) return c.json({ error: 'not_found' }, 404);
   const { values } = await readAll(c.env, true), url = new URL(c.req.url);
-  return publicOutput(c.req.raw, renderFeed(format, { title: String(values['site.title']), description: String(values['site.description']), origin: url.origin, path: url.pathname }, incidents), `application/${format === 'rss' ? 'rss' : 'atom'}+xml; charset=utf-8`);
+  return publicOutput(c.req.raw, renderFeed(format, { title: String(values['site.title']), description: String(values['site.description']), origin: url.origin + basePath(c.env), path: url.pathname }, incidents), `application/${format === 'rss' ? 'rss' : 'atom'}+xml; charset=utf-8`);
 });
 operationsRoutes.get('/metrics', async c => {
   c.header('cache-control', 'private, no-store');

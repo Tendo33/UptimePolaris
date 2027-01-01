@@ -374,6 +374,37 @@ func TestDirectLatencyAPI(t *testing.T) {
 	presentationConfig := object(presentation["config"])
 	presentationConfig["agentEnabled"] = true
 	call("PUT", "/api/admin/presentation", Object{"config": presentationConfig, "revision": presentation["revision"]}, 200)
+	groupID := str(call("POST", "/api/admin/agent-groups", Object{"name": "Direct group", "weight": 0}, 201), "id")
+	scoped := createTarget(Object{"group_ids": []string{groupID}})
+	move := func(group any) {
+		call("PUT", "/api/admin/agents/"+id+"/taxonomy", Object{"group_id": group, "tag_ids": []string{}}, 200)
+	}
+	inherited := func() Object {
+		for _, item := range array(call("GET", configPath, nil, 200)["latency_targets"]) {
+			if object(item)["id"] == scoped["id"] {
+				return object(item)
+			}
+		}
+		return nil
+	}
+	if inherited() != nil {
+		t.Fatal("group target assigned before joining")
+	}
+	move(groupID)
+	issued := inherited()
+	if issued == nil || issued["group_ids"] != nil {
+		t.Fatal(issued)
+	}
+	move(nil)
+	if inherited() != nil {
+		t.Fatal("group target retained after leaving")
+	}
+	old := clone(sample)
+	old["target_id"], old["target_version"] = scoped["id"], issued["target_version"]
+	if str(call("POST", path, Object{"samples": []any{old}}, 403), "error") != "latency_target_forbidden" {
+		t.Fatal("accepted removed group")
+	}
+	call("DELETE", "/api/admin/agent-latency-targets/"+str(scoped, "id"), nil, 200)
 	editPath := "/api/admin/agent-latency-targets/" + str(tcp, "id")
 	findTarget := func(targets any) Object {
 		t.Helper()

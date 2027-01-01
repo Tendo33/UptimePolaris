@@ -381,8 +381,9 @@ func (a *App) downloadTheme(ctx context.Context, source string) ([]byte, error) 
 			return nil, failure("download_failed", 502)
 		}
 	} else {
+		ctx = withOutbound(ctx, a.outbound.global())
 		req, _ := http.NewRequestWithContext(ctx, "GET", source, nil)
-		client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		client := &http.Client{Transport: routedHTTP(ctx).Transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if len(via) > 5 || !contains([]string{"http", "https"}, r.URL.Scheme) {
 				return fmt.Errorf("invalid redirect")
 			}
@@ -407,11 +408,14 @@ func (a *App) downloadTheme(ctx context.Context, source string) ([]byte, error) 
 	return raw, nil
 }
 
+func themeTextAsset(name string) bool {
+	return contains([]string{".html", ".htm", ".css", ".js", ".mjs", ".cjs"}, strings.ToLower(path.Ext(name)))
+}
+
 func themeAssetReferences(files map[string][]byte, prefix string) error {
 	pattern := regexp.MustCompile(`(["'(])(/(?:assets|static|fonts|img|images)/[^"'\s)<>]+)`)
 	for name, content := range files {
-		extension := strings.ToLower(path.Ext(name))
-		if !contains([]string{".html", ".htm", ".css", ".js", ".mjs", ".cjs"}, extension) {
+		if !themeTextAsset(name) {
 			continue
 		}
 		missing := false
@@ -964,6 +968,16 @@ func (a *App) deleteTheme(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// Installed themes store root-relative references to their own version.
+// 已安装主题保存的是指向本版本资源的根相对路径。
+func (a *App) mountThemeAssets(raw []byte, prefix string) []byte {
+	if a.config.BasePath == "" {
+		return raw
+	}
+	root := "/theme/" + prefix + "/"
+	return bytes.ReplaceAll(raw, []byte(root), []byte(a.config.BasePath+root))
+}
+
 func (a *App) serveThemeAsset(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/theme/"), "/")
 	if len(parts) < 6 {
@@ -986,6 +1000,15 @@ func (a *App) serveThemeAsset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+	if a.config.BasePath != "" && themeTextAsset(file) {
+		raw, err := os.ReadFile(asset)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, file, info.ModTime(), bytes.NewReader(a.mountThemeAssets(raw, prefix)))
+		return
+	}
 	http.ServeFile(w, r, asset)
 }
 func (a *App) serveThemePage(w http.ResponseWriter, r *http.Request) bool {
@@ -1000,12 +1023,12 @@ func (a *App) serveThemePage(w http.ResponseWriter, r *http.Request) bool {
 	maintenance := maintenance(settings)
 	if boolean(maintenance["active"]) {
 		if r.URL.Path != "/" {
-			http.Redirect(w, r, "/", 302)
+			http.Redirect(w, r, a.config.BasePath+"/", 302)
 			return true
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = io.WriteString(w, maintenanceHTML(maintenance))
+		_, _ = io.WriteString(w, maintenanceHTML(maintenance, a.config.BasePath))
 		return true
 	}
 	kind, enabled, configured, page, e := a.pageContext(r)
@@ -1024,6 +1047,7 @@ func (a *App) serveThemePage(w http.ResponseWriter, r *http.Request) bool {
 	if e != nil {
 		return false
 	}
+	raw = a.mountThemeAssets(raw, str(version, "prefix"))
 	content := regexp.MustCompile(`(?i)<base\b[^>]*>`).ReplaceAllString(string(raw), "")
 	directory := path.Dir(str(definition, "entry"))
 	if directory == "." {
@@ -1031,7 +1055,8 @@ func (a *App) serveThemePage(w http.ResponseWriter, r *http.Request) bool {
 	} else {
 		directory += "/"
 	}
-	injection := `<base href="/theme/` + str(version, "prefix") + `/` + directory + `"><script defer src="/polaris-theme-sdk.js" data-capabilities="` + html.EscapeString(strings.Join(stringsOf(definition["capabilities"]), " ")) + `"></script><script defer src="/polaris-maintenance.js" data-locale="auto"></script><script defer>window.polarisTheme = Object.freeze({...window.polarisTheme, options:` + encode(object(page["themeOptions"])) + `});</script>`
+	base := a.config.BasePath
+	injection := `<base href="` + base + `/theme/` + str(version, "prefix") + `/` + directory + `"><script defer src="` + base + `/polaris-theme-sdk.js" data-capabilities="` + html.EscapeString(strings.Join(stringsOf(definition["capabilities"]), " ")) + `"></script><script defer src="` + base + `/polaris-maintenance.js" data-locale="auto"></script><script defer>window.polarisTheme = Object.freeze({...window.polarisTheme, options:` + encode(object(page["themeOptions"])) + `});</script>`
 	head := regexp.MustCompile(`(?i)<head\b[^>]*>`).FindStringIndex(content)
 	injection += str(page, "headCode")
 	if head != nil {

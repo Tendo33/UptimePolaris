@@ -1,3 +1,4 @@
+import { apiTokenRoutes, authorizeApiToken } from '../../backends/worker/src/lib/auth/api-tokens';
 import { writeSettings } from '../../backends/worker/src/lib/settings/store';
 import { testPhase1Database } from '../backend/phase1-database';
 import { testAgentTelemetry } from '../backend/agent-telemetry';
@@ -117,6 +118,22 @@ try {
   console.log('PASS PostgreSQL SSH migration: preserves TCP and leased jobs, permits SSH, rejects unknown types');
   const schemaProbe = await probeSchema({ DATABASE_TYPE: 'postgres', DATABASE_URL: url }, db);
   assert.equal(schemaProbe.ok, true, `full schema probe: ${schemaProbe.missing.join(', ')}`);
+  await withDBScope({ DATABASE_TYPE: 'postgres', DATABASE_URL: url }, async env => {
+    const path = '/api/admin/auth/tokens';
+    const expires_at = Math.floor(Date.now() / 1000) + 3600;
+    const response = await apiTokenRoutes.request(path, { method: 'POST', body: JSON.stringify({ name: 'PG', scopes: ['read'], expires_at }) }, env);
+    assert.equal(response.status, 201);
+    const { item, token } = await response.json();
+    assert.deepEqual(await authorizeApiToken(env, token, 'GET /api/monitors'), ['read']);
+    assert.equal(await authorizeApiToken(env, token, 'POST /api/monitors'), 403);
+    const { tokens } = await (await apiTokenRoutes.request(path, {}, env)).json();
+    assert.equal(tokens.length, 1);
+    assert.deepEqual(tokens[0], { ...item, last_used_at: tokens[0].last_used_at });
+    assert.ok(tokens[0].last_used_at >= item.created_at);
+    assert.equal((await apiTokenRoutes.request(path + '/' + item.id, { method: 'DELETE' }, env)).status, 200);
+    assert.equal(await authorizeApiToken(env, token, 'GET /api/monitors'), 401);
+  });
+  console.log('PASS PostgreSQL admin API token lifecycle');
   await testPostgresProbeCapabilities(db, url);
   await testPostgresDirectResults(url);
   await testWorkerFixesPostgres(url);

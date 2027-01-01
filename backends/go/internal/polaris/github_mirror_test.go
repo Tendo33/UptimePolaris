@@ -60,9 +60,9 @@ func TestAgentReleaseWithMirrorDirect200AndCacheIsolation(t *testing.T) {
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
-	manifest, err := latestAgentReleaseWithMirror(mirror)
+	manifest, err := (&App{}).readAgentRelease(false, mirror)
 	if err != nil {
-		t.Fatalf("latestAgentReleaseWithMirror failed: %v", err)
+		t.Fatalf("readAgentRelease failed: %v", err)
 	}
 	if str(manifest, "version") != "1.2.3" {
 		t.Fatalf("manifest version = %q", str(manifest, "version"))
@@ -118,9 +118,9 @@ func TestAgentReleaseWithMirrorDirectRedirectToReleaseAssets(t *testing.T) {
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
-	manifest, err := latestAgentReleaseWithMirror(mirror)
+	manifest, err := (&App{}).readAgentRelease(false, mirror)
 	if err != nil {
-		t.Fatalf("latestAgentReleaseWithMirror direct 302 to release-assets failed: %v", err)
+		t.Fatalf("readAgentRelease direct 302 to release-assets failed: %v", err)
 	}
 	if str(manifest, "version") != "2.0.0" {
 		t.Fatalf("manifest version = %q, want 2.0.0", str(manifest, "version"))

@@ -61,15 +61,17 @@ function fixture(runtime, services = false, monitor, workerNative = streamKinds,
     }
   }
   const errorMessage = error => String(error);
-  const monitorsApi = { createMonitor: async payload => { submitted.push(payload); return { id: 'new-monitor' }; } };
+  const tested = [];
+  const monitorsApi = { testMonitor: async payload => { tested.push(payload); return { status: 1 }; }, createMonitor: async payload => { submitted.push(payload); return { id: 'new-monitor' }; } };
   const modules = {
     react: hooks,
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'use-intl': { useTranslations: () => key => key },
     clsx: (...classes) => classes.filter(Boolean).join(' '),
-    swr: key => key === 'agent-probe-sources' ? { data: { agents } } : {},
+    swr: key => key === 'agent-probe-sources' ? { data: { agents } } : key === '/api/admin/outbound-proxies'
+      ? { data: { default: 'edge', proxies: [{ name: 'edge', protocol: 'https' }, { name: 'branch', protocol: 'socks5' }] } } : {},
     '@/api/backend': { useBackendCapabilities: () => ({ data: { runtime, probeSource: runtime === 'go' ? 'server' : 'worker',
-      monitoring: { proxyHealth: runtime === 'go', types: [...serviceKinds, 'push','agent','smtp','postgres','icmp','mysql','grpc','udp', 'websocket', 'tcp', 'ssh', 'dns', 'tls', 'rdap', 'http'], nativeTypes: runtime === 'go' ? ['udp', 'websocket', 'tcp', 'ssh', 'http', 'tls', 'dns', 'rdap', ...serviceKinds, 'smtp','postgres','mysql','grpc'] : [...workerNative,'smtp','tcp', 'websocket', 'ssh', 'http', 'dns', 'rdap'] } } }) },
+      monitoring: { outboundProxies: runtime === 'go', proxyHealth: runtime === 'go', types: [...serviceKinds, 'push','agent','smtp','postgres','icmp','mysql','grpc','udp', 'websocket', 'tcp', 'ssh', 'dns', 'tls', 'rdap', 'http'], nativeTypes: runtime === 'go' ? ['udp', 'websocket', 'tcp', 'ssh', 'http', 'tls', 'dns', 'rdap', ...serviceKinds, 'smtp','postgres','mysql','grpc'] : [...workerNative,'smtp','tcp', 'websocket', 'ssh', 'http', 'dns', 'rdap'] } } }) },
     '@/api/useApiErrorMessage': { useApiErrorMessage: () => errorMessage },
     '@/lib/useMotionList': { useMotionList: () => null },
     '../groups/api': { groupsApi: { listGroups: async () => ({ groups: [] }) }, tagsApi: { listTags: async () => ({ tags: [] }) } },
@@ -92,6 +94,7 @@ function fixture(runtime, services = false, monitor, workerNative = streamKinds,
   }
   function find(node, type, label) {
     if (!node || typeof node !== 'object') return undefined;
+    if (node.type?.name === 'OutboundProxySelect') return find(node.type(node), type, label);
     if (node.type === type && (label === undefined || node.label === label || node.children.includes(label))) return node;
     for (const child of node.children) {
       const match = find(child, type, label);
@@ -105,7 +108,7 @@ function fixture(runtime, services = false, monitor, workerNative = streamKinds,
     input('form.name', 'Listener');
     input(initialType === 'icmp' ? 'target.host' : 'target.addr', initialType === 'icmp' ? 'example.com' : 'example.com:443');
   }
-  return { field, select, input, submitted, agents, save: () => field('Button', 'action.save') };
+  return { field, select, input, submitted, tested, agents, save: () => field('Button', 'action.save') };
 }
 
 test('DNS fields validate standalone and add-on targets and clear conflicting options', async () => {
@@ -198,6 +201,37 @@ test('Type changes keep compatible add-ons and alerts but drop wire data and hea
   });
   f.select('form.type', 'websocket');
   assert.equal(f.field('Textarea', 'form.httpHeaders').value, '');
+});
+
+test('Only native Go checks can select an outbound route, and a route never travels to an Agent', async () => {
+  const label = 'form.outboundProxy';
+  assert.equal(fixture('worker').field('Select', label), undefined);
+  const f = fixture('go', true);
+  const route = () => f.field('Select', label);
+  assert.deepEqual(route().selectedKeys, ['_default']);
+  assert.equal(route().items[0].label, 'form.outboundInherit · edge');
+  f.select(label, 'branch');
+  await f.field('Button', 'action.test').onPress();
+  await f.save().onPress();
+  assert.equal(JSON.parse(f.tested[0].options_json).outboundProxy, 'branch');
+  assert.equal(JSON.parse(f.submitted[0].options_json).outboundProxy, 'branch');
+  f.select('form.probeSource', 'legacy');
+  assert.equal(route(), undefined);
+  await f.save().onPress();
+  assert.ok(!('outboundProxy' in JSON.parse(f.submitted[1].options_json)));
+  f.select('form.probeSource', 'server');
+  f.select('form.type', 'ntp');
+  f.input('target.addr', 'clock.example.org');
+  assert.deepEqual(route().selectedKeys, ['branch']);
+  f.select(label, 'direct');
+  await f.save().onPress();
+  assert.equal(JSON.parse(f.submitted[2].options_json).outboundProxy, 'direct');
+  f.select(label, '_default');
+  await f.save().onPress();
+  assert.ok(!('outboundProxy' in JSON.parse(f.submitted[3].options_json)));
+  f.select('form.type', 'socks5');
+  f.field('Switch', 'form.proxyHealth').onValueChange(true);
+  assert.equal(route(), undefined);
 });
 
 test('Proxy HTTPS checks only submit a local client, never a forwarding URL', async () => {

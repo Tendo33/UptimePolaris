@@ -1,3 +1,4 @@
+import { appPath } from '../lib/base-path';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
 import { BrandLoader } from '@/components/ui/BrandLoader';
 import clsx from 'clsx';
@@ -53,7 +54,7 @@ export function RouteError({ code, error, onRetry, embedded = false }: { code: R
         <p className="text-small text-[var(--polaris-ink-2)]">{error ? apiErrorMessage(error) : t('errorPage.recoveryHint')}</p>
         <div className="flex gap-3">
           {code === 'render' ? <button type="button" className="rounded-lg border border-[var(--polaris-line-strong)] px-4 py-2 text-small" onClick={onRetry ?? (() => window.location.reload())}>{t('errorPage.reload')}</button> : null}
-          <a href="/" className="rounded-lg border border-[var(--polaris-line-strong)] px-4 py-2 text-small">{t('page.main')}</a>
+          <a href={appPath('/')} className="rounded-lg border border-[var(--polaris-line-strong)] px-4 py-2 text-small">{t('page.main')}</a>
         </div>
       </div>
     </div>

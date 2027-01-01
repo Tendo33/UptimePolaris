@@ -31,6 +31,10 @@ agentRoutes.get('/api/admin/agents', async (c) => {
   c.header('cache-control', 'private, no-store');
   const now = Math.floor(Date.now() / 1000);
   const { agents, summary } = await loadFleetWithSummary(c.env, now);
+  if (c.get('apiScopes')) {
+    return c.json({ agents: agents.map(({ id, name, active, group_id, online, last_reported_at, probe_enabled }) =>
+      ({ id, name, active, group_id, online, last_reported_at, probe_enabled })), summary });
+  }
   return c.json({ agents, summary });
 });
 
@@ -109,6 +113,8 @@ agentRoutes.post('/api/admin/agents/:id/active', async (c) => {
   const active = (body as { active?: unknown })?.active;
   if (typeof active !== 'boolean') return c.json({ error: 'invalid_active' }, 400);
   const pauseMonitors = (body as { pause_monitors?: unknown })?.pause_monitors;
+  const scopes = c.get('apiScopes');
+  if (pauseMonitors === true && scopes && !scopes.includes('monitors:write')) return c.json({ error: 'insufficient_scope' }, 403);
   if (pauseMonitors !== undefined && typeof pauseMonitors !== 'boolean') return c.json({ error: 'invalid_request' }, 400);
 
   const db = getDB(c.env);

@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { Popover, Dropdown } from '@/components/ui/MotionOverlays';
 import { UnauthorizedError } from '@/api/errors';
 import { useAuth } from '@/auth/AuthContext';
@@ -418,24 +419,24 @@ function PublicPageLauncher() {
     const activeDomains = agentEnabled || aiEnabled ? (domains ?? []) : [];
     const currentHost = typeof window !== 'undefined' ? window.location.hostname.toLowerCase().replace(/\.$/, '') : '';
     const currentDomain = currentHost ? activeDomains.find((entry) => entry.hostname === currentHost) : undefined;
-    let monitorPage: { href: string; display: string } | null = { href: '/', display: '/' };
+    let monitorPage: { href: string; display: string } | null = { href: appPath('/'), display: appPath('/') };
     if (currentDomain && currentDomain.page !== 'monitor') {
       const monitorDomain = activeDomains.find((entry) => entry.page === 'monitor');
       monitorPage = monitorDomain && typeof window !== 'undefined'
-        ? { href: `${window.location.protocol}//${monitorDomain.hostname}${window.location.port ? `:${window.location.port}` : ''}/`, display: monitorDomain.hostname }
+        ? { href: `${window.location.protocol}//${monitorDomain.hostname}${window.location.port ? `:${window.location.port}` : ''}${appPath('/')}`, display: monitorDomain.hostname }
         : null;
     }
     const list: Array<{ kind: 'monitor' | 'agent' | 'ai'; href: string; display: string; label: string; icon: typeof Activity }> = [];
     if (monitorPage) list.push({ kind: 'monitor', ...monitorPage, label: t('presentation.monitorPage'), icon: Activity });
     if (agentEnabled) {
-      const href = currentDomain?.page === 'agent' ? '/' : '/servers';
+      const href = appPath(currentDomain?.page === 'agent' ? '/' : '/servers');
       list.push({ kind: 'agent', href, display: href, label: t('presentation.agentPage'), icon: Server });
     }
     if (aiEnabled) {
-      const href = currentDomain?.page === 'ai' ? '/' : '/ai';
+      const href = appPath(currentDomain?.page === 'ai' ? '/' : '/ai');
       list.push({ kind: 'ai', href, display: href, label: t('presentation.aiPage'), icon: Sparkles });
     }
-    return list.length ? list : [{ kind: 'monitor' as const, href: '/', display: '/', label: t('presentation.monitorPage'), icon: Activity }];
+    return list.length ? list : [{ kind: 'monitor' as const, href: appPath('/'), display: appPath('/'), label: t('presentation.monitorPage'), icon: Activity }];
   }, [agentEnabled, aiEnabled, domains, t]);
 
   const primary = useMemo(() => {
@@ -659,7 +660,7 @@ function AccountMenu() {
       // A full navigation: it discards every cached response and all in-memory
       // state belonging to the signed-out session.
       // 完整页面导航会丢弃已退出会话的全部缓存响应和内存状态。
-      window.location.href = '/login';
+      window.location.href = appPath('/login');
     } catch {
       toast.error(t('account.logoutFailed'));
       setBusy(false);

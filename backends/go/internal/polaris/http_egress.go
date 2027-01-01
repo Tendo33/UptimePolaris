@@ -49,7 +49,7 @@ func monitorRedirect(req *http.Request, via []*http.Request) error {
 
 func publicAddressDialer(
 	lookup func(context.Context, string, string) ([]netip.Addr, error),
-	dial func(context.Context, string, string) (net.Conn, error),
+	dial func(ctx context.Context, network, address, originalHost string) (net.Conn, error),
 ) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -67,7 +67,7 @@ func publicAddressDialer(
 		}
 		var last error
 		for _, ip := range addresses {
-			connection, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+			connection, err := dial(ctx, network, net.JoinHostPort(ip.String(), port), host)
 			if err == nil {
 				return connection, nil
 			}

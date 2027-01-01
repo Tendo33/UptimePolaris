@@ -10,8 +10,6 @@ import (
 	"errors"
 	"net"
 	"strings"
-
-	"github.com/quic-go/quic-go"
 )
 
 //go:embed server-probes.json
@@ -98,7 +96,7 @@ func probeQUIC(ctx context.Context, target, protocol string, config *tls.Config)
 	cfg := config.Clone()
 	cfg.NextProtos = []string{protocol}
 	cfg.MinVersion = tls.VersionTLS13
-	conn, err := quic.DialAddr(ctx, target, cfg, nil)
+	conn, err := dialProbeQUIC(ctx, target, cfg, nil)
 	if err != nil {
 		return "", err
 	}

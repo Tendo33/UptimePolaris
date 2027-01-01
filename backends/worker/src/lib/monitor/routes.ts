@@ -1,3 +1,4 @@
+import { tokenMonitorView } from '../auth/api-tokens';
 import { canReuseCredential, workerPortBlocked, isServiceType, middlewareMonitorView, middlewareFieldsError, middlewareOptionsError, normalizeMiddlewareTarget, type MiddlewareOptions } from '../../../../../shared/middleware';
 import { WORKER_MONITOR_TYPES } from '../../../../../shared/backend-capabilities';
 import { validUdpProbeOptions } from '../../../../../shared/udp-probe';
@@ -24,6 +25,7 @@ import { monitorSQL } from '../db/sql/monitors';
 import { groupExists } from '../group/groups';
 import { existingTagIds, loadMonitorTags, monitorTagWrites } from '../group/tags';
 import { runMonitorCheck } from '../jobs/tick';
+import { basePath } from '../http/base-path';
 import { invalidateMonitorDetail, invalidateVisibilityRevisionCache, visibilityRevisionWrite } from '../public/cache';
 import { readAll } from '../settings/store';
 import { clampInteger } from '../util';
@@ -97,6 +99,7 @@ monitorRoutes.post('/api/monitors/visibility', async (c) => {
 monitorRoutes.get('/api/monitors', async (c) => {
 
   const monitors = await loadAllMonitors(c.env);
+  if (c.get('apiScopes')) return c.json({ monitors: monitors.map(tokenMonitorView) });
 
   const tags = await loadMonitorTags(c.env, monitors.map((m) => m.id));
   const db = getDB(c.env);
@@ -127,6 +130,7 @@ monitorRoutes.post('/api/monitors/push-credentials', (c) => {
 monitorRoutes.post('/api/monitors', async (c) => {
   const body = await readObjectBody<MonitorBody>(c);
   if (!body) return c.json({ error: 'invalid_request' }, 400);
+  if (c.get('apiScopes') && body.type === 'push') return c.json({ error: 'insufficient_scope' }, 403);
   if (body.is_public !== undefined && typeof body.is_public !== 'boolean') return c.json({ error: 'visibility_invalid' }, 400);
   const err = validate(body);
   if (err) return c.json({ error: err }, 400);
@@ -207,6 +211,7 @@ monitorRoutes.put('/api/monitors/:id', async (c) => {
 
   const body = await readObjectBody<MonitorBody>(c);
   if (!body) return c.json({ error: 'invalid_request' }, 400);
+  if (c.get('apiScopes') && Object.keys(body).some(key => !['name', 'active', 'interval_sec', 'timeout_ms', 'warn_days'].includes(key))) return c.json({ error: 'insufficient_scope' }, 403);
   if (body.is_public !== undefined && typeof body.is_public !== 'boolean') return c.json({ error: 'visibility_invalid' }, 400);
 
   const storedDb = getDB(c.env);
@@ -347,12 +352,12 @@ monitorRoutes.put('/api/monitors/:id', async (c) => {
       cacheDb.type === 'postgres' ? 'SELECT num_id FROM monitors WHERE id = $1' : 'SELECT num_id FROM monitors WHERE id = ?',
       [id],
     );
-    await invalidateMonitorDetail(caches.default, new URL(c.req.url).origin, { uuid: id, numId: row?.num_id ?? null });
+    await invalidateMonitorDetail(caches.default, new URL(c.req.url).origin + basePath(c.env), { uuid: id, numId: row?.num_id ?? null });
   } catch (error) { console.error(JSON.stringify({ event: 'monitor_cache_invalidation_failed', err: String(error) })); }
 
   return c.json({
     ok: true,
-    ...(type === 'push' ? { push_token: pushToken } : {}),
+    ...(type === 'push' && !c.get('apiScopes') ? { push_token: pushToken } : {}),
   });
 });
 
@@ -360,7 +365,7 @@ monitorRoutes.delete('/api/monitors/:id', async (c) => {
   const id = c.req.param('id');
   const deleted = await deleteMonitor(c.env, id);
   if (!deleted) return c.json({ error: 'not_found' }, 404);
-  await invalidateMonitorDetail(caches.default, new URL(c.req.url).origin, { uuid: id, numId: deleted.numId });
+  await invalidateMonitorDetail(caches.default, new URL(c.req.url).origin + basePath(c.env), { uuid: id, numId: deleted.numId });
   return c.json({ ok: true });
 });
 
@@ -399,7 +404,7 @@ monitorRoutes.post('/api/monitors/:id/check', async (c) => {
   }
 
   try {
-    await invalidateMonitorDetail(caches.default, new URL(c.req.url).origin, { uuid: id, numId: monitor.num_id });
+    await invalidateMonitorDetail(caches.default, new URL(c.req.url).origin + basePath(c.env), { uuid: id, numId: monitor.num_id });
   } catch (error) { console.error(JSON.stringify({ event: 'monitor_cache_invalidation_failed', err: String(error) })); }
 
   return c.json({
@@ -712,7 +717,7 @@ function normalizeOptions(type: MonitorType, input: unknown, checkDns = false): 
     const days = opts[key];
     if (days !== undefined && (!['http', 'tcp'].includes(type) || typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365)) return { error: 'options_json_invalid' };
   }
-  if ((type !== 'quic' && Object.hasOwn(opts, 'alpn')) || ['httpVersion', 'tlsVersion', 'tlsFingerprint', 'proxyHealth'].some(key => Object.hasOwn(opts, key))) return { error: 'options_json_invalid' };
+  if ((type !== 'quic' && Object.hasOwn(opts, 'alpn')) || ['httpVersion', 'tlsVersion', 'tlsFingerprint', 'proxyHealth', 'outboundProxy'].some(key => Object.hasOwn(opts, key))) return { error: 'options_json_invalid' };
   if (type !== 'udp' && Object.hasOwn(opts, 'quic_version_negotiation')) return { error: 'options_json_invalid' };
   if (type !== 'ssh' && type !== 'sftp' && Object.hasOwn(opts, 'host_key_fingerprint')) return { error: 'options_json_invalid' };
   if (isServiceType(type)) {

@@ -218,6 +218,98 @@ try {
   assert.equal(verified.json.user.username, 'admin');
   assert.ok(verified.headers.get('set-cookie')?.includes('polaris_session='));
 
+  // A verified session can issue an API token. A script cannot inherit that session.
+  const root = '/api/admin/auth/tokens';
+  const now = Math.floor(Date.now() / 1000);
+  const verifiedCookie = verified.headers.get('set-cookie').split(';')[0];
+  const apiRequest = async (token, method, path, body, status, session) => {
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    if (session) headers.cookie = session;
+    const response = await mf.dispatchFetch(`http://polaris.test${path}`, { method, headers, body: JSON.stringify(body) });
+    const result = await response.json();
+    assert.equal(response.status, status, `${method} ${path}: ${result.error ?? response.status}`);
+    assert.equal(response.headers.get('set-cookie'), null);
+    return result;
+  };
+  const issue = async scopes => {
+    const res = await call('POST', root, { name: '  Sync  ', scopes, expires_at: now + 3600 }, verifiedCookie);
+    assert.equal(res.status, 201);
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.equal(res.json.item.name, 'Sync');
+    assert.equal(res.json.item.last_used_at, null);
+    const stored = await db.prepare('SELECT * FROM admin_api_tokens WHERE id=?').bind(res.json.item.id).first();
+    assert.match(stored.token_hash, /^[0-9a-f]{64}$/);
+    assert.ok(!JSON.stringify(stored).includes(res.json.token));
+    return res.json;
+  };
+  for (const scopes of [[], ['admin'], ['read', 'admin'], ['read', 'read'], ['agents:write']]) {
+    assert.equal((await call('POST', root, { name: 'Sync', scopes, expires_at: now + 3600 }, verifiedCookie)).status, 400);
+  }
+  assert.equal((await call('POST', root, { name: 'Sync', scopes: ['read'], expires_at: now }, verifiedCookie)).status, 400);
+  const read = await issue(['read']);
+  const { token: monitors } = await issue(['read', 'monitors:write']);
+  const { token: agents } = await issue(['read', 'agents:write']);
+  const both = await issue(['read', 'monitors:write', 'agents:write']);
+  await apiRequest(read.token + 'x', 'GET', '/api/monitors', undefined, 401, verifiedCookie);
+  await apiRequest('invalid', 'GET', root, undefined, 401, verifiedCookie);
+  await apiRequest('invalid', 'POST', '/api/auth/account', {}, 401, verifiedCookie);
+  await apiRequest('invalid', 'GET', '/api/auth/avatar', undefined, 401, verifiedCookie);
+  await apiRequest(read.token.slice(0, -1) + (read.token.endsWith('a') ? 'b' : 'a'), 'GET', '/api/monitors', undefined, 401);
+  await apiRequest(read.token, 'GET', root, undefined, 403, verifiedCookie);
+  for (const path of ['/api/admin/settings', '/api/admin/auth/2fa/status', '/api/monitors/a', '/api/admin/agents/a/config']) {
+    await apiRequest(both.token, 'GET', path, undefined, 403);
+  }
+  for (const path of [root, '/api/auth/account', '/api/admin/agents', '/api/admin/agents/a/commands', '/api/monitors/push-credentials']) {
+    await apiRequest(both.token, 'POST', path, {}, 403, verifiedCookie);
+  }
+  await apiRequest(both.token, 'DELETE', root + '/' + read.item.id, undefined, 403);
+  const targets = '/api/admin/agent-latency-targets';
+  await apiRequest(monitors, 'POST', targets, {}, 403);
+  await apiRequest(agents, 'POST', '/api/monitors', {}, 403);
+  await apiRequest(read.token, 'POST', '/api/monitors', {}, 403);
+  await apiRequest(monitors, 'POST', '/api/monitors', { name: 'Push', type: 'push' }, 403);
+  const foreign = await mf.dispatchFetch('http://polaris.test/api/monitors', {
+    method: 'POST', headers: { origin: 'https://other.test', authorization: `Bearer ${monitors}` }, body: '{}',
+  });
+  assert.equal(foreign.status, 403);
+  assert.equal((await foreign.json()).error, 'invalid_origin');
+  const push = await call('POST', '/api/monitors', { name: 'Push', type: 'push', target: '' }, verifiedCookie);
+  assert.equal(push.status, 201);
+  const pushPath = '/api/monitors/' + push.json.id;
+  assert.deepEqual(await apiRequest(monitors, 'PUT', pushPath, { name: 'Renamed' }, 200), { ok: true });
+  await apiRequest(monitors, 'PUT', pushPath, { target: 'example.com' }, 403);
+  for (const path of ['/api/overview', '/api/monitors']) {
+    const view = await apiRequest(read.token, 'GET', path, undefined, 200);
+    assert.equal(view.monitors[0].name, 'Renamed');
+    for (const key of ['target', 'options_json', 'push_token', 'msg']) assert.equal(key in view.monitors[0], false);
+  }
+  await apiRequest(monitors, 'DELETE', pushPath, undefined, 200);
+  const tcp = await apiRequest(monitors, 'POST', '/api/monitors', { type: 'tcp', name: 'TCP', target: 'example.org:443' }, 201);
+  await apiRequest(monitors, 'DELETE', '/api/monitors/' + tcp.id, undefined, 200);
+  const agent = await call('POST', '/api/admin/agents', { name: 'Old' }, verifiedCookie);
+  const agentPath = '/api/admin/agents/' + agent.json.id;
+  await apiRequest(agents, 'POST', agentPath + '/rename', { name: 'Edge' }, 200);
+  await apiRequest(agents, 'POST', agentPath + '/active', { active: false, pause_monitors: true }, 403);
+  await apiRequest(both.token, 'POST', agentPath + '/active', { active: false, pause_monitors: true }, 200);
+  const fleet = await apiRequest(read.token, 'GET', '/api/admin/agents', undefined, 200);
+  assert.equal(fleet.agents[0].name, 'Edge');
+  assert.equal(Object.keys(fleet.agents[0]).length, 7);
+  const { target } = await apiRequest(agents, 'POST', targets, { name: 'Latency', host: 'example.org', port: 443 }, 201);
+  await apiRequest(agents, 'PUT', targets + '/' + target.id, { enabled: false }, 200);
+  assert.equal((await apiRequest(read.token, 'GET', targets, undefined, 200)).targets[0].enabled, false);
+  await apiRequest(agents, 'DELETE', targets + '/' + target.id, undefined, 200);
+  await apiRequest(agents, 'DELETE', agentPath, undefined, 200);
+  const list = (await call('GET', root, undefined, verifiedCookie)).json.tokens;
+  assert.equal(list.length, 4);
+  assert.ok(list.find(item => item.id === read.item.id).last_used_at >= now);
+  assert.ok(list.every(item => Object.keys(item).length === 6 && !('token' in item) && !('token_hash' in item)));
+  await db.prepare('UPDATE admin_api_tokens SET expires_at=? WHERE id=?').bind(now, read.item.id).run();
+  await apiRequest(read.token, 'GET', '/api/monitors', undefined, 401);
+  assert.equal((await call('DELETE', root + '/' + both.item.id, undefined, verifiedCookie)).status, 200);
+  assert.equal((await call('DELETE', root + '/' + both.item.id, undefined, verifiedCookie)).status, 404);
+  await apiRequest(both.token, 'GET', '/api/monitors', undefined, 401, verifiedCookie);
+  console.log('PASS scoped admin API tokens with TOTP, workerd and D1');
+
   // Login + recovery code consumes it
   const login3 = await call('POST', '/api/auth/login', { username: 'admin', password: 'AdminPassword123!' });
   const rcVerify = await call('POST', '/api/auth/2fa/verify', {

@@ -44,8 +44,10 @@ func main() {
 		return fallback
 	}
 	c := polaris.DefaultConfig()
+	flag.StringVar(&c.BasePath, "base-path", env("POLARIS_BASE_PATH", ""), "URL path prefix, e.g. /polaris")
 	flag.StringVar(&c.Addr, "addr", env("POLARIS_ADDR", c.Addr), "HTTP listen address")
 	flag.StringVar(&c.DataDir, "data-dir", env("POLARIS_DATA_DIR", c.DataDir), "Persistent data directory")
+	flag.StringVar(&c.OutboundProxyFile, "outbound-proxy-file", env("POLARIS_OUTBOUND_PROXY_FILE", ""), "JSON file with named outbound proxies, default and no_proxy")
 	flag.StringVar(&c.ProxyHealthURL, "proxy-health-url", env("POLARIS_PROXY_HEALTH_URL", ""), "Operator-owned HTTPS health endpoint for local proxy clients")
 	flag.StringVar(&c.FrontendDir, "frontend-dir", env("POLARIS_FRONTEND_DIR", c.FrontendDir), "Shared frontend build directory")
 	flag.StringVar(&c.DatabaseURL, "database-url", env("POLARIS_DATABASE_URL", ""), "SQLite file or PostgreSQL URL")
@@ -117,7 +119,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *migration == "" && !updates.Managed() && c.Deployment != "docker" && updates.Version != "dev" {
-		if err = updates.RunNative(ctx, c.DataDir, os.Args[1:]); err != nil {
+		if err = updates.RunNative(ctx, c.DataDir, c.BasePath, os.Args[1:]); err != nil {
 			slog.Error("server stopped", "error", err)
 			os.Exit(1)
 		}

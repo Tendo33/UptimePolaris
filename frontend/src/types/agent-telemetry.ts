@@ -1,3 +1,4 @@
+import type { LatencyScope } from '../../../shared/latency-scope';
 import type { PublicServer } from '../../../shared/public-servers';
 import type { Tone } from './tone';
 
@@ -66,7 +67,7 @@ export interface AgentTelemetryExtension {
 
 export type PublicServerWithTelemetry = PublicServer & AgentTelemetryExtension;
 
-export interface AgentLatencyTarget {
+export interface AgentLatencyTarget extends LatencyScope {
   id: string;
   name: string;
   protocol: LatencyProtocol;
@@ -75,7 +76,6 @@ export interface AgentLatencyTarget {
   interval_seconds: number;
   timeout_ms: number;
   expected_ms: number | null;
-  agent_ids: string[];
   is_public: boolean;
   enabled: boolean;
   sort_order: number;

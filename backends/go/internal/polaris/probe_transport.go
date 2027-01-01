@@ -21,10 +21,15 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
-func httpProbeClient(version string, config *tls.Config) (*http.Client, func()) {
+func httpProbeClient(ctx context.Context, version string, config *tls.Config) (*http.Client, func()) {
 	client := &http.Client{CheckRedirect: monitorRedirect}
 	if version == "3" {
 		transport := &http3.Transport{TLSClientConfig: config}
+		if route := outbound(ctx); route != nil {
+			transport.Dial = func(dialCtx context.Context, addr string, cfg *tls.Config, opts *quic.Config) (*quic.Conn, error) {
+				return dialProbeQUIC(withOutbound(dialCtx, route), addr, cfg, opts)
+			}
+		}
 		client.Transport = transport
 		return client, func() { _ = transport.Close() }
 	}
@@ -33,6 +38,10 @@ func httpProbeClient(version string, config *tls.Config) (*http.Client, func()) 
 	// The default preserves the HTTP/1.1 transport used by existing monitors.
 	protocols.SetHTTP2(version == "2")
 	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true, TLSClientConfig: config, Protocols: protocols}
+	if route := outbound(ctx); route != nil {
+		transport.Proxy = nil
+		transport.DialContext = route.dial
+	}
 	client.Transport = transport
 	return client, transport.CloseIdleConnections
 }
@@ -185,10 +194,31 @@ func exchangeDNS(ctx context.Context, resolver, transport string, query *dns.Msg
 		client.Net = "tcp-tls"
 		client.TLSConfig = cfg
 	}
-	answer, _, err := client.ExchangeContext(ctx, query, resolver)
+	exchange := func() (*dns.Msg, error) {
+		if outbound(ctx) == nil {
+			answer, _, err := client.ExchangeContext(ctx, query, resolver)
+			return answer, err
+		}
+		network := strings.TrimSuffix(client.Net, "-tls")
+		conn, closeConn, err := dialProbeSocket(ctx, network, resolver)
+		if err != nil {
+			return nil, err
+		}
+		defer closeConn()
+		if client.TLSConfig != nil {
+			secure := tls.Client(conn, client.TLSConfig)
+			if err := secure.HandshakeContext(ctx); err != nil {
+				return nil, err
+			}
+			conn = secure
+		}
+		answer, _, err := client.ExchangeWithConnContext(ctx, query, &dns.Conn{Conn: conn})
+		return answer, err
+	}
+	answer, err := exchange()
 	if err == nil && answer.Truncated && transport == "" {
 		client.Net = "tcp"
-		answer, _, err = client.ExchangeContext(ctx, query, resolver)
+		answer, err = exchange()
 	}
 	if err != nil {
 		return nil, err
@@ -272,7 +302,7 @@ func dnsAnswerOwners(query, answer *dns.Msg) map[string]bool {
 // RFC 9250: one length-prefixed query per bidirectional stream, DNS ID zero.
 func exchangeDoQ(ctx context.Context, resolver string, query *dns.Msg, cfg *tls.Config) (*dns.Msg, error) {
 	cfg.NextProtos = []string{"doq"}
-	conn, err := quic.DialAddr(ctx, resolver, cfg, nil)
+	conn, err := dialProbeQUIC(ctx, resolver, cfg, nil)
 	if err != nil {
 		return nil, err
 	}

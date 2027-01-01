@@ -152,7 +152,7 @@ func TestAIProbeIsolatedUpstream(t *testing.T) {
 	if result := probeAIChannel(context.Background(), config, client); result.Outcome != "models_endpoint_unsupported" {
 		t.Fatal(result)
 	}
-	secure := aiHTTPClient().Transport.(*http.Transport)
+	secure := aiHTTPClient(nil).Transport.(*http.Transport)
 	if secure.Proxy != nil {
 		t.Fatal("AI transport trusts environment proxy")
 	}

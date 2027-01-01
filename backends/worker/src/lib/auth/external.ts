@@ -383,10 +383,10 @@ export async function verifyCloudflareAccessRequest(
   };
 }
 
-export function externalLogoutCookie(suppressed: boolean, secure: boolean): string {
+export function externalLogoutCookie(suppressed: boolean, secure: boolean, base = ''): string {
   const attrs = [
     `${EXTERNAL_LOGOUT_COOKIE}=${suppressed ? '1' : ''}`,
-    'Path=/',
+    `Path=${base}/`,
     'HttpOnly',
     'SameSite=Lax',
     ...(suppressed ? [] : ['Max-Age=0']),

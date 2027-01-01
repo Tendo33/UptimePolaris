@@ -211,5 +211,13 @@ export const POSTGRES_MIGRATIONS: readonly { name: string; sql: string }[] = [
   {
     "name": "0056_smtp_notification.postgres.sql",
     "sql": "-- Allow SMTP channels. / 支持 SMTP 通知。\nALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;\nALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN (\n  'telegram','feishu','slack','discord','webhook','apprise','serverchan','qqbot','smtp'\n));\n"
+  },
+  {
+    "name": "0057_latency_scope.postgres.sql",
+    "sql": "ALTER TABLE agent_latency_targets ADD COLUMN group_ids TEXT NOT NULL DEFAULT '[]';\nALTER TABLE agent_latency_targets ADD COLUMN excluded_agent_ids TEXT NOT NULL DEFAULT '[]';\n"
+  },
+  {
+    "name": "0058_admin_api_tokens.postgres.sql",
+    "sql": "CREATE TABLE IF NOT EXISTS admin_api_tokens (\n  id TEXT PRIMARY KEY NOT NULL,\n  token_hash TEXT NOT NULL,\n  name TEXT NOT NULL,\n  scopes TEXT NOT NULL,\n  created_at BIGINT NOT NULL,\n  expires_at BIGINT NOT NULL,\n  last_used_at BIGINT\n);\n"
   }
 ];

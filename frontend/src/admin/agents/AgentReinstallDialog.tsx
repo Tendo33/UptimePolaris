@@ -1,3 +1,4 @@
+import { basePath } from '../../lib/base-path';
 import { Modal } from '@/components/ui/MotionOverlays';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
 import { Button, ModalBody, ModalContent, ModalFooter, ModalHeader, Switch } from '@heroui/react';
@@ -18,7 +19,7 @@ export function AgentReinstallDialog({ token, config, onClose }: { token: string
   const [registerCommand, setRegisterCommand] = useState(true);
   const [privacyMinimal, setPrivacyMinimal] = useState(false);
   const [mirrorState, setMirrorState] = useState<{ status: 'ready' | 'error'; value: string; error: string }>({ status: 'ready', value: '', error: '' });
-  const endpoint = window.location.origin;
+  const endpoint = window.location.origin + basePath;
 
   useEffect(() => {
     let active = true;

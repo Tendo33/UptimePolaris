@@ -381,6 +381,7 @@ export interface Env {
   UPTIME_DATASET?: string;
   /** Built SPA assets; omitted by runtime harnesses that serve no asset directory. / 构建后的 SPA 资源；不提供资源目录的运行时测试可省略。 */
   ASSETS?: Fetcher;
+  POLARIS_BASE_PATH?: string;
   /** Installed theme assets in R2; optional when serving only the built-in UI. / R2 中已安装的主题资源；仅提供内置界面时可选。 */
   THEMES?: R2Bucket;
   ANALYTICS_SQL?: AnalyticsSQLBinding;

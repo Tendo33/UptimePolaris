@@ -150,7 +150,7 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 		m["check_ssl"], m["check_domain"], m["check_dns"] = 0, 0, 0
 	}
 	if kind == "rdap" {
-		if !knownFields(o, append([]string{"check_source", "check_sources", "check_consensus", "notificationChannelIds", "notificationEnabled"}, monitorAlertOptionFields...)) {
+		if !knownFields(o, append([]string{"outboundProxy", "check_source", "check_sources", "check_consensus", "notificationChannelIds", "notificationEnabled"}, monitorAlertOptionFields...)) {
 			return nil, failure("options_json_invalid", 400)
 		}
 		if stored == nil && input["interval_sec"] == nil {
@@ -282,6 +282,11 @@ func (a *App) validateMonitor(t *transaction, input, stored Object) (Object, err
 		return nil, err
 	}
 	m["target"] = target
+	if sourceStored == nil || input["check_dns"] != nil || input["active"] != nil && boolean(m["active"]) {
+		if err := a.outbound.validateMonitor(m, o); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateProtocolSelection(kind, target, o); err != nil {
 		return nil, err
 	}
@@ -623,6 +628,10 @@ func (a *App) monitorRoutes() {
 			return e
 		}
 		for i, m := range rows {
+			if apiScopes(r) != nil {
+				rows[i] = tokenMonitorView(m)
+				continue
+			}
 			m = middlewareMonitorView(m)
 			rows[i] = m
 			m["tags"] = a.tags(r.Context(), "tag", stringsOf(m["tag_ids"]))
@@ -636,6 +645,9 @@ func (a *App) monitorRoutes() {
 		input, e := body(r)
 		if e != nil {
 			return e
+		}
+		if apiScopes(r) != nil && str(input, "type") == "push" {
+			return failure("insufficient_scope", 403)
 		}
 		var m Object
 		e = a.store.mutateDomain(r.Context(), domainInventory, func(t *transaction) error {
@@ -677,6 +689,13 @@ func (a *App) monitorRoutes() {
 		if e != nil {
 			return e
 		}
+		if apiScopes(r) != nil {
+			for key := range input {
+				if !contains([]string{"name", "active", "interval_sec", "timeout_ms", "warn_days"}, key) {
+					return failure("insufficient_scope", 403)
+				}
+			}
+		}
 		var saved Object
 		e = a.store.mutateDomain(r.Context(), domainInventory, func(t *transaction) error {
 			id := r.PathValue("id")
@@ -707,7 +726,7 @@ func (a *App) monitorRoutes() {
 			return e
 		}
 		result := Object{"ok": true}
-		if str(saved, "type") == "push" {
+		if apiScopes(r) == nil && str(saved, "type") == "push" {
 			result["push_token"] = saved["push_token"]
 		}
 		respond(w, 200, result)

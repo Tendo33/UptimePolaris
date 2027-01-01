@@ -1,3 +1,4 @@
+import type { AdminApiToken, AdminApiTokenInput } from '../../../shared/admin-api-tokens';
 import { requestJson as request } from '../api/client';
 import type { AccountAvatarInfo, SessionInfo } from './types';
 import type { SetupDatabaseSelection } from '../../../shared/setup';
@@ -87,4 +88,13 @@ export const twoFactorApi = {
       method: 'POST',
       body: JSON.stringify({ currentPassword, code }),
     }),
+};
+
+const apiTokenPath = '/api/admin/auth/tokens';
+export const adminTokenApi = {
+  list: () => request<{ tokens: AdminApiToken[] }>(apiTokenPath),
+  create: (input: AdminApiTokenInput) => request<{ item: AdminApiToken; token: string }>(apiTokenPath, {
+    method: 'POST', body: JSON.stringify(input),
+  }),
+  revoke: (id: string) => request<{ ok: true }>(`${apiTokenPath}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

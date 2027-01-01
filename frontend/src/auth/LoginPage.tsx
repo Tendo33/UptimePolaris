@@ -1,3 +1,4 @@
+import { appPath } from '../lib/base-path';
 import { ApiError } from '@/api/errors';
 import { ThemeSwitch } from '@/components/ui/ThemeSwitch';
 import { LocaleSwitch } from '@/i18n/LocaleSwitch';
@@ -411,7 +412,7 @@ export function LoginPage() {
               <span className="h-px flex-1 bg-[var(--polaris-line)]" />
             </div>
             <a
-              href="/"
+              href={appPath('/')}
               className="mt-3 flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--polaris-line-strong)] bg-[var(--polaris-card)] text-[13px] font-medium text-[var(--polaris-ink-2)] shadow-[0_1px_1px_rgb(0_0_0/0.03)] transition-colors hover:border-[var(--polaris-ink-4)] hover:text-[var(--polaris-ink)]"
             >
               {t('nav.viewStatus')}

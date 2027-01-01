@@ -82,6 +82,11 @@ func (a *App) probe(ctx context.Context, m Object) CheckResult {
 	defer cancel()
 	start := time.Now()
 	o := options(m)
+	route, routeErr := a.outbound.selectRoute(o, "outboundProxy")
+	if routeErr != nil {
+		return CheckResult{Message: "outbound proxy unavailable"}
+	}
+	ctx = withOutbound(ctx, route)
 	result := CheckResult{Status: 1}
 	var err error
 	switch str(m, "type") {
@@ -167,7 +172,7 @@ func probeHTTPWithTrust(ctx context.Context, m, o Object, cfg *tls.Config) (Chec
 		req.Header.Set("Authorization", "Bearer "+str(auth, "token"))
 	}
 	version := str(o, "httpVersion")
-	client, closeClient := httpProbeClient(version, cfg)
+	client, closeClient := httpProbeClient(ctx, version, cfg)
 	defer closeClient()
 	response, err := client.Do(req)
 	if err != nil {
@@ -243,7 +248,7 @@ func packetBytes(value, encoding string) ([]byte, error) {
 	return []byte(value), nil
 }
 func dialProbeSocket(ctx context.Context, network, target string) (net.Conn, func(), error) {
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, target)
+	conn, err := dialOutbound(ctx, network, target)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -314,6 +319,10 @@ func probeWebSocket(ctx context.Context, m, o Object) error {
 		}
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: time.Duration(integer(m, "timeout_ms")) * time.Millisecond, Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	if route := outbound(ctx); route != nil {
+		dialer.Proxy = nil
+		dialer.NetDialContext = route.dial
+	}
 	conn, response, err := dialer.DialContext(ctx, str(m, "target"), headers)
 	if response != nil && response.Body != nil {
 		defer response.Body.Close()
@@ -360,7 +369,7 @@ func probeTLSWithTrust(ctx context.Context, target string, o Object, warnDays in
 	if serverName == "" {
 		serverName = host
 	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
+	conn, err := dialOutbound(ctx, "tcp", target)
 	if err != nil {
 		return result, err
 	}
@@ -472,6 +481,9 @@ func queryDNS(ctx context.Context, host string, o Object, tlsConfig *tls.Config)
 	}
 	if resolver == "" {
 		var err error
+		if outbound(ctx).usesProxy(host, "") {
+			return result, fmt.Errorf("outbound proxy requires an explicit DNS resolver")
+		}
 		result.Records, err = systemDNS(ctx, host, recordType)
 		if err != nil {
 			return result, err
@@ -490,7 +502,7 @@ func queryDNS(ctx context.Context, host string, o Object, tlsConfig *tls.Config)
 			return result, err
 		}
 		req.Header.Set("Accept", "application/dns-json")
-		client, closeClient := httpProbeClient("", tlsConfig)
+		client, closeClient := httpProbeClient(ctx, "", tlsConfig)
 		defer closeClient()
 		response, err := client.Do(req)
 		if err != nil {
@@ -527,7 +539,7 @@ func queryDNS(ctx context.Context, host string, o Object, tlsConfig *tls.Config)
 		var answer *dns.Msg
 		var err error
 		if transport == "doh" {
-			client, closeClient := httpProbeClient("", tlsConfig)
+			client, closeClient := httpProbeClient(ctx, "", tlsConfig)
 			defer closeClient()
 			answer, err = exchangeDoH(ctx, client.Transport, resolver, message)
 		} else {
@@ -632,6 +644,9 @@ func icmpPermission() bool {
 	return probeICMP(ctx, "127.0.0.1") == nil
 }
 func probeICMP(ctx context.Context, host string) error {
+	if outbound(ctx).usesProxy(host, "") {
+		return fmt.Errorf("ICMP cannot use an outbound proxy")
+	}
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return err
@@ -738,11 +753,17 @@ func (a *App) addons(ctx context.Context, m, previous Object) Object {
 		return out
 	}
 	now := time.Now().Unix()
+	route, routeErr := a.outbound.selectRoute(options(m), "outboundProxy")
+	ctx = withOutbound(ctx, route)
 	var mu chan struct{} = make(chan struct{}, 1)
 	done := make(chan struct{}, 3)
 	count := 0
 	for _, kind := range []string{"ssl", "domain", "dns"} {
 		if !boolean(m["check_"+kind]) {
+			continue
+		}
+		if routeErr != nil {
+			out[kind] = Object{"st": 2, "msg": "outbound proxy unavailable", "ts": now}
 			continue
 		}
 		count++
@@ -772,7 +793,11 @@ func probeAddon(ctx context.Context, m, previous Object, kind string, now int64)
 	reading := Object{"st": 2, "days": nil, "msg": "", "ts": now}
 	var result CheckResult
 	var err error
-	if kind == "ssl" && cached != nil && str(cached, "checkKey") == sslCacheKey(m, "server", now) {
+	key := sslCacheKey(m, "server", now)
+	if r := outbound(ctx); r != nil {
+		key += "|" + r.name
+	}
+	if kind == "ssl" && cached != nil && str(cached, "checkKey") == key {
 		reading = clone(cached)
 		if reading["days"] != nil && str(reading, "verification") == "valid" {
 			if number(reading["days"]) > float64(addonWarnDays(m, o, kind)) {
@@ -786,7 +811,7 @@ func probeAddon(ctx context.Context, m, previous Object, kind string, now int64)
 	switch kind {
 	case "ssl":
 		result, err = probeTLS(ctx, authority, Object{"serverName": str(o, "serverName")}, addonWarnDays(m, o, kind))
-		reading["checkKey"] = sslCacheKey(m, "server", now)
+		reading["checkKey"] = key
 	case "domain":
 		result, err = probeDomain(ctx, host, addonWarnDays(m, o, kind))
 	case "dns":
@@ -833,7 +858,7 @@ func lookupDomain(ctx context.Context, domain string, warnDays int64) (CheckResu
 		return result, e
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", base+"domain/"+url.PathEscape(domain), nil)
-	response, err := http.DefaultClient.Do(req)
+	response, err := routedHTTP(ctx).Do(req)
 	if err != nil {
 		return result, err
 	}
@@ -938,7 +963,7 @@ func rdapBase(ctx context.Context, domain string) (string, error) {
 
 func fetchRdapBootstrap(ctx context.Context) (map[string]string, error) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", "https://data.iana.org/rdap/dns.json", nil)
-	response, err := http.DefaultClient.Do(req)
+	response, err := routedHTTP(ctx).Do(req)
 	if err != nil {
 		return nil, err
 	}

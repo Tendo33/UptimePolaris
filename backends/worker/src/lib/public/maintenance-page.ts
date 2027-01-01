@@ -54,15 +54,17 @@ export function maintenancePage(
     endsAt?: string | null;
   },
   locale: string,
+  base = '',
 ): string {
   const mark = (size: number, className = '') =>
     `<svg class="${className}" width="${size}" height="${size}" viewBox="${TIGHT_VIEWBOX}" aria-hidden="true"><path d="${BRAND_RING_PATH}" fill="none" stroke="${BRAND_BLUE}" stroke-width="${RING.strokeWidth}" stroke-linecap="round"/></svg>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(period.title || en.maintenance.InProgress)}</title><style>*{box-sizing:border-box}body{margin:0}${MAINTENANCE_STYLE}</style></head><body data-polaris-maintenance-page data-locale="${escapeHtml(locale)}"><main class="polaris-maintenance"><div class="maintenance-wrap"><header class="maintenance-header"><span class="maintenance-brand">${mark(28)}Uptime Polaris</span><a href="/login" class="maintenance-login"><span id="maintenance-login">${escapeHtml(en.publicMaintenance.signIn)}</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 7h10v10M7 17 17 7"/></svg></a></header><section class="maintenance-content"><div class="maintenance-copy"><h1 id="maintenance-title">${escapeHtml(period.title || en.maintenance.InProgress)}</h1><p id="maintenance-description" class="maintenance-description">${escapeHtml(period.description || en.publicMaintenance.description)}</p><p id="maintenance-end" class="maintenance-end"${period.endsAt ? '' : ' hidden'}><span id="maintenance-end-label">${escapeHtml(en.publicMaintenance.expectedEnd)}</span><time id="maintenance-end-time" datetime="${escapeHtml(period.endsAt || '')}">${escapeHtml(period.endsAt || '')}</time></p></div><div class="maintenance-visual" aria-hidden="true">${mark(240, 'maintenance-orbit')}<svg class="maintenance-tool" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-7.27 7.27a2.12 2.12 0 0 1-3-3l7.27-7.27a6 6 0 0 1 7.94-7.94z"/></svg></div></section></div></main><script src="/polaris-maintenance.js" defer></script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(period.title || en.maintenance.InProgress)}</title><style>*{box-sizing:border-box}body{margin:0}${MAINTENANCE_STYLE}</style></head><body data-polaris-maintenance-page data-locale="${escapeHtml(locale)}"><main class="polaris-maintenance"><div class="maintenance-wrap"><header class="maintenance-header"><span class="maintenance-brand">${mark(28)}Uptime Polaris</span><a href="${base}/login" class="maintenance-login"><span id="maintenance-login">${escapeHtml(en.publicMaintenance.signIn)}</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 7h10v10M7 17 17 7"/></svg></a></header><section class="maintenance-content"><div class="maintenance-copy"><h1 id="maintenance-title">${escapeHtml(period.title || en.maintenance.InProgress)}</h1><p id="maintenance-description" class="maintenance-description">${escapeHtml(period.description || en.publicMaintenance.description)}</p><p id="maintenance-end" class="maintenance-end"${period.endsAt ? '' : ' hidden'}><span id="maintenance-end-label">${escapeHtml(en.publicMaintenance.expectedEnd)}</span><time id="maintenance-end-time" datetime="${escapeHtml(period.endsAt || '')}">${escapeHtml(period.endsAt || '')}</time></p></div><div class="maintenance-visual" aria-hidden="true">${mark(240, 'maintenance-orbit')}<svg class="maintenance-tool" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-7.27 7.27a2.12 2.12 0 0 1-3-3l7.27-7.27a6 6 0 0 1 7.94-7.94z"/></svg></div></section></div></main><script src="${base}/polaris-maintenance.js" defer></script></body></html>`;
 }
 
 export const maintenanceScript = String.raw`(() => {
   const labels = ${JSON.stringify(labels)};
   const script = document.currentScript;
+  const base = new URL(script.src).pathname.slice(0, -'/polaris-maintenance.js'.length);
   let selected = '';
   try { selected = localStorage.getItem('uptime-polaris-locale') || ''; } catch (_) {}
   const configured = selected || script?.dataset.locale || document.body.dataset.locale || 'auto';
@@ -89,7 +91,7 @@ export const maintenanceScript = String.raw`(() => {
       document.documentElement.lang = locale;
       return;
     }
-    if (state.active) { location.replace('/'); return; }
+    if (state.active) { location.replace(base + '/'); return; }
     const next = state.scheduled[0];
     if (!next) { host?.remove(); host = undefined; return; }
     if (!host) {
@@ -108,7 +110,7 @@ export const maintenanceScript = String.raw`(() => {
     clearTimeout(timer);
     let delay = 15000;
     try {
-      const response = await fetch('/api/public/maintenance', { cache: 'no-store' });
+      const response = await fetch(base + '/api/public/maintenance', { cache: 'no-store' });
       if (!response.ok) throw new Error('maintenance unavailable');
       const state = await response.json();
       render(state);

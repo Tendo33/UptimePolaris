@@ -1,3 +1,4 @@
+import { tokenMonitorView } from '../auth/api-tokens';
 import { isActiveProbeType } from '../../../../../shared/probe-capabilities';
 import { middlewareMonitorView } from '../../../../../shared/middleware';
 /** 控制台总览与事件列表接口。 / Console overview and event list endpoints. */
@@ -102,7 +103,7 @@ overviewRoutes.get('/api/overview', async (c) => {
   /** Expose configured monitor defaults with the overview used by the create form. / 随总览返回创建表单使用的已配置监控默认值。 */
   const settingValues = (await readAll(c.env)).values;
   return c.json({
-    monitors: rows,
+    monitors: c.get('apiScopes') ? rows.map(tokenMonitorView) : rows,
     counts,
     now: Math.floor(Date.now() / 1000),
     defaults: {

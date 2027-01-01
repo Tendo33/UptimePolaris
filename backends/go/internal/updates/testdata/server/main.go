@@ -25,6 +25,10 @@ func main() {
 		os.Exit(2)
 	}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if expected := os.Getenv("UPDATE_TEST_HEALTH"); expected != "" && r.URL.Path != expected {
+			http.NotFound(w, r)
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{"ok": true, "version": updates.Version})
 	})}
 	go func() { <-ctx.Done(); server.Close() }()

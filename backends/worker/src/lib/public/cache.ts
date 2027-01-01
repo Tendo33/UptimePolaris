@@ -23,7 +23,7 @@ export function invalidateVisibilityRevisionCache(env?: Env): void {
 }
 
 /** 仅为允许缓存的匿名读取生成规范化键，其余请求返回 null。 / Generate normalized keys only for cacheable anonymous reads; return null for other requests. */
-export function publicCacheKey(request: Request, revision?: string): Request | null {
+export function publicCacheKey(request: Request, revision?: string, base = ''): Request | null {
   if (request.method !== 'GET' || request.headers.has('authorization') || request.headers.has('cookie')) return null;
 
   const url = new URL(request.url);
@@ -75,6 +75,9 @@ export function publicCacheKey(request: Request, revision?: string): Request | n
   }
 
   if (!canonical) return null;
+  // The router sees unmounted URLs; the shared edge cache must keep sites separate.
+  // 内部路由不带前缀，共享边缘缓存仍须按挂载路径隔离站点。
+  if (base) canonical.pathname = base + canonical.pathname;
   if (revision) canonical.searchParams.set('__visibility', revision);
   return new Request(canonical, { method: 'GET' });
 }
@@ -139,8 +142,10 @@ export async function cachePublicResponse(
   if (response.status !== 200 || /(?:^|,)\s*no-store\b/i.test(response.headers.get('cache-control') ?? '')) return;
   const headers = new Headers(response.headers);
   headers.set('cache-control', PUBLIC_CACHE_CONTROL);
-  const tags = publicCacheTags(key);
-  if (!headers.has('cache-tag') && tags.length) headers.set('cache-tag', tags.join(','));
+  if (!headers.has('cache-tag')) {
+    const tags = publicCacheTags(key);
+    if (tags.length) headers.set('cache-tag', tags.join(','));
+  }
   await cache.put(key, new Response(response.clone().body, {
     status: response.status,
     statusText: response.statusText,
@@ -152,13 +157,13 @@ export async function cachePublicResponse(
  * 清除已知的汇总和默认列表键；其他 pageId 键由 TTL 或可见性版本隔离。
  * Evict known summary and default-list keys; other pageId keys rely on TTL or visibility revisions.
  */
-export async function invalidatePublicCache(cache: Cache, origin: string): Promise<void> {
+export async function invalidatePublicCache(cache: Cache, site: string): Promise<void> {
   await Promise.all([
-    cache.delete(new Request(new URL('/api/public/status', origin))),
-    cache.delete(new Request(new URL('/api/public/status.json', origin))),
-    cache.delete(new Request(new URL('/api/public/config?pageId=default', origin))),
-    cache.delete(new Request(new URL('/api/public/monitors?pageId=default', origin))),
-    cache.delete(new Request(new URL('/api/public/servers', origin))),
+    cache.delete(new Request(site + '/api/public/status')),
+    cache.delete(new Request(site + '/api/public/status.json')),
+    cache.delete(new Request(site + '/api/public/config?pageId=default')),
+    cache.delete(new Request(site + '/api/public/monitors?pageId=default')),
+    cache.delete(new Request(site + '/api/public/servers')),
   ]);
 }
 
@@ -168,16 +173,16 @@ export async function invalidatePublicCache(cache: Cache, origin: string): Promi
  */
 export async function invalidateMonitorDetail(
   cache: Cache,
-  origin: string,
+  site: string,
   ids: { uuid?: string | null; numId?: number | null },
 ): Promise<void> {
   const keys: Request[] = [];
   if (ids.numId && Number.isSafeInteger(ids.numId) && ids.numId > 0) {
-    keys.push(new Request(new URL(`/api/public/monitors/${ids.numId}`, origin)));
-    keys.push(new Request(new URL(`/api/public/agent/detail/${ids.numId}?minutes=60`, origin)));
+    keys.push(new Request(site + `/api/public/monitors/${ids.numId}`));
+    keys.push(new Request(site + `/api/public/agent/detail/${ids.numId}?minutes=60`));
   }
   if (ids.uuid) {
-    keys.push(new Request(new URL(`/api/public/status/detail?id=${encodeURIComponent(ids.uuid)}`, origin)));
+    keys.push(new Request(site + `/api/public/status/detail?id=${encodeURIComponent(ids.uuid)}`));
   }
   if (keys.length) await Promise.all(keys.map((key) => cache.delete(key)));
 }

@@ -472,7 +472,7 @@ func TestMiddlewareSafetyAndTLS(t *testing.T) {
 	called := false
 	dial := publicAddressDialer(func(context.Context, string, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("127.0.0.1")}, nil
-	}, func(context.Context, string, string) (net.Conn, error) { called = true; return nil, io.EOF })
+	}, func(context.Context, string, string, string) (net.Conn, error) { called = true; return nil, io.EOF })
 	if _, err := dial(context.Background(), "tcp", "example.com:6379"); err == nil || called {
 		t.Fatal("unsafe mixed DNS")
 	}

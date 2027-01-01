@@ -97,7 +97,7 @@ func fetchAIModels(ctx context.Context, config aiProbeConfig, client *http.Clien
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(config.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	if client == nil {
-		client = aiHTTPClient()
+		client = aiHTTPClient(nil)
 	}
 	safe := *client
 	safe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

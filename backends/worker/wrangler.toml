@@ -31,6 +31,8 @@ directory = "../../public"
 binding = "ASSETS"
 # 公开深链接选择主题；管理、登录与初始化使用内置 SPA。
 # Public deep links select themes; management, login, and setup use the built-in SPA.
+# 子路径部署时把下方数组替换为 true，并在 [vars] 设置 POLARIS_BASE_PATH。
+# For a subpath, replace the array below with true and set POLARIS_BASE_PATH in [vars].
 run_worker_first = [
   "/api", "/api/*",
   "/", "/admin", "/admin/*", "/login", "/login/*", "/setup", "/setup/*",
@@ -84,6 +86,7 @@ enabled = true
 # Installation credential: wrangler secret put ADMIN_TOKEN.
 # First-time setup at /login creates the operator's own account; ADMIN_TOKEN also authorizes the management API.
 [vars]
+# POLARIS_BASE_PATH = "/polaris"
 # 使用 Workers WebCrypto 支持的最高 PBKDF2 成本。
 # Default to 5000 iterations for the Workers Free 10 ms CPU budget; paid deployments can raise this within their limit.
 PBKDF2_ITERATIONS = "5000"

@@ -3,13 +3,14 @@ import { createRequire } from 'node:module';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { wrangler } from './wrangler-cli.mjs';
+import { normalizeBasePath } from '../shared/base-path.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
 
 // wrangler.jsonc 不声明资源绑定，用户在控制台绑定；这里列出部署时要保留的绑定名和类型。
 // wrangler.jsonc declares no resource bindings because users add them in the dashboard; these are the ones a deploy keeps.
-const DASHBOARD_BINDINGS = { DB: 'd1', THEMES: 'r2_bucket', UPTIME: 'analytics_engine', CONFIG: 'kv_namespace', CHECK_QUEUE: 'queue' };
+const DASHBOARD_BINDINGS = { DB: 'd1', THEMES: 'r2_bucket', UPTIME: 'analytics_engine', CONFIG: 'kv_namespace', CHECK_QUEUE: 'queue', POLARIS_BASE_PATH: 'plain_text' };
 const API = 'https://api.cloudflare.com/client/v4';
 
 async function cloudflare(path, token) {
@@ -73,7 +74,9 @@ async function dashboardQueueConsumer(name, worker, account, token) {
 function bindingConfig(bindings) {
   const config = {};
   for (const binding of bindings) {
-    if (binding.type === 'd1') {
+    if (binding.type === 'plain_text') {
+      config.vars = { ...config.vars, POLARIS_BASE_PATH: binding.text };
+    } else if (binding.type === 'd1') {
       if (typeof binding.id !== 'string' || !binding.id) throw new Error(`D1 binding ${binding.name} has no database ID.`);
       (config.d1_databases ??= []).push({ binding: binding.name, database_id: binding.id });
     } else if (binding.type === 'r2_bucket') {
@@ -106,11 +109,18 @@ if (process.env.WORKERS_CI === '1') {
 
   // 生成的配置放在仓库根目录，main 和 assets 的相对路径保持不变。
   // The generated config sits in the repository root so relative main and assets paths still resolve.
-  const generated = kept.length ? resolve(root, '.wrangler-builds.jsonc') : null;
+  const resources = bindingConfig(kept);
+  const vars = { ...parsed.config.vars, ...resources.vars };
+  if (process.env.POLARIS_BASE_PATH !== undefined) vars.POLARIS_BASE_PATH = process.env.POLARIS_BASE_PATH;
+  const base = normalizeBasePath(vars.POLARIS_BASE_PATH);
+  if (base === null) throw new Error('Invalid POLARIS_BASE_PATH');
+  // Route prefixed navigations through the Worker before the static SPA fallback.
+  // 子路径导航必须先经过 Worker，否则静态 SPA 回退会直接返回根路径首页。
+  if (base) parsed.config.assets.run_worker_first = true;
+  const generated = kept.length || vars.POLARIS_BASE_PATH !== undefined ? resolve(root, '.wrangler-builds.jsonc') : null;
   if (generated) {
     console.log(`[deploy] keeping dashboard bindings: ${kept.map(binding => `${binding.name} (${binding.type})`).join(', ')}`);
-    const resources = bindingConfig(kept);
-    writeFileSync(generated, JSON.stringify({ ...parsed.config, ...resources, vars: { ...parsed.config.vars, ...resources.vars } }, null, 2) + '\n');
+    writeFileSync(generated, JSON.stringify({ ...parsed.config, ...resources, vars }, null, 2) + '\n');
   }
   const deploy = spawnSync(...wrangler(['deploy', ...args, '--config', generated ?? path]), {
     cwd: root,

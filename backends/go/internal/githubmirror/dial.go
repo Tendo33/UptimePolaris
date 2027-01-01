@@ -69,16 +69,22 @@ func IsPublicIP(ip net.IP) bool {
 // SafeDialContext resolves hostnames and refuses to connect if any resolved IP is non-public,
 // dialing the verified public IP directly to prevent DNS rebinding.
 func SafeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	return DialPublic(ctx, network, addr, dialer.DialContext)
+}
+
+// DialPublic passes only checked IP addresses to the selected transport.
+// 仅把已校验的公网 IP 交给选定的传输层。
+func DialPublic(ctx context.Context, network, addr string, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, ErrBlockedAddress
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	if ip := net.ParseIP(host); ip != nil {
 		if !IsPublicIP(ip) {
 			return nil, ErrBlockedAddress
 		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		return dial(ctx, network, net.JoinHostPort(ip.String(), port))
 	}
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil || len(ips) == 0 {
@@ -91,7 +97,7 @@ func SafeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 	}
 	var lastErr error
 	for _, ip := range ips {
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		conn, dialErr := dial(ctx, network, net.JoinHostPort(ip.String(), port))
 		if dialErr == nil {
 			return conn, nil
 		}

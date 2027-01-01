@@ -9,6 +9,13 @@ const input = {
   mode: 'user' as const, sampleInterval: 5, reportInterval: 60,
 };
 const posix = buildInstallCommand(input, 'posix');
+for (const platform of ['posix', 'windows'] as const) {
+  for (const operation of ['install', 'reinstall'] as const) {
+    const platformKey = platform === 'windows' ? 'windows-x86_64' : 'linux-x86_64';
+    const command = buildInstallCommand({ ...input, platformKey, operation, endpoint: 'https://host.test:8443/ops/polaris/' }, platform);
+    assert.ok(command.includes("'https://host.test:8443/ops/polaris/api/public/agent'"));
+  }
+}
 assert.ok(posix.startsWith("curl -fsSL 'https://raw.githubusercontent.com/XingLingQAQ/Polaris-Agent/main/install.sh' | sh -s -- "));
 assert.match(posix, /--token 'tok'\\''en;\$\(whoami\)'/);
 assert.match(posix, /--platform 'linux-x86_64' --mode 'user'/);

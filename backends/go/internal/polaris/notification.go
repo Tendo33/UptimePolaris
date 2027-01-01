@@ -113,7 +113,7 @@ func (a *App) notificationRoutes() {
 		channels := make([]Object, 0, len(rows))
 		for _, row := range rows {
 			channel := Object{}
-			for _, field := range []string{"id", "name", "type", "config", "group_ids", "active", "event_kinds", "source_types", "created_at", "updated_at"} {
+			for _, field := range []string{"id", "name", "type", "config", "outbound_proxy", "group_ids", "active", "event_kinds", "source_types", "created_at", "updated_at"} {
 				if value, exists := row[field]; exists {
 					channel[field] = value
 				}
@@ -196,7 +196,7 @@ func deleteNotification(t *transaction, id string) error {
 }
 
 func writeNotification(t *transaction, id string, row, input Object, material []byte) error {
-	if !knownFields(input, []string{"name", "type", "config", "group_ids", "active", "event_kinds", "source_types"}) {
+	if !knownFields(input, []string{"name", "type", "config", "outbound_proxy", "group_ids", "active", "event_kinds", "source_types"}) {
 		return failure("invalid_request", 400)
 	}
 	previousType := str(row, "type")
@@ -204,7 +204,7 @@ func writeNotification(t *transaction, id string, row, input Object, material []
 	if row == nil {
 		row = Object{"id": id, "name": "", "type": "", "config": Object{}, "group_ids": []string{}, "active": 1, "created_at": time.Now().Unix()}
 	}
-	for _, key := range []string{"name", "type", "config", "group_ids", "active", "event_kinds", "source_types"} {
+	for _, key := range []string{"name", "type", "config", "outbound_proxy", "group_ids", "active", "event_kinds", "source_types"} {
 		if v, exists := input[key]; exists {
 			row[key] = v
 		}
@@ -317,6 +317,11 @@ func (a *App) notificationWrite(w http.ResponseWriter, r *http.Request) error {
 			return e
 		}
 	}
+	if _, ok := input["outbound_proxy"]; ok {
+		if _, err := a.outbound.selectRoute(input, "outbound_proxy"); err != nil {
+			return err
+		}
+	}
 	// Key creation checks other credential stores before the write transaction.
 	// 在写事务之前检查其他凭据并初始化密钥。
 	var material []byte
@@ -336,6 +341,11 @@ func (a *App) notificationWrite(w http.ResponseWriter, r *http.Request) error {
 		}
 		if r.Method == "DELETE" {
 			return deleteNotification(t, id)
+		}
+		if _, supplied := input["outbound_proxy"]; !supplied && boolean(input["active"]) {
+			if _, err := a.outbound.selectRoute(row, "outbound_proxy"); err != nil {
+				return err
+			}
 		}
 		if !created && str(row, "type") == "smtp" {
 			// A missing key must not prevent pausing a channel.
@@ -554,8 +564,12 @@ func (a *App) notificationAttempt(ctx context.Context, channel, event Object) (O
 	event["message"] = scrubNotificationText(str(event, "message"), Object{"url": targetValue}, true)
 	title, message := notificationMessage(event, config)
 	result := Object{"ok": false}
+	route, routeErr := a.outbound.selectRoute(channel, "outbound_proxy")
+	ctx = withOutbound(ctx, route)
 	var e error
-	if kind == "smtp" {
+	if routeErr != nil {
+		e = errors.New("outbound proxy unavailable")
+	} else if kind == "smtp" {
 		material, keyErr := a.aiKey(ctx, false)
 		if keyErr != nil {
 			e = errors.New("smtp_key_unavailable")
@@ -642,7 +656,7 @@ func (a *App) notificationAttempt(ctx context.Context, channel, event Object) (O
 			if kind == "webhook" && str(config, "secret") != "" {
 				req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(str(config, "secret")))
 			}
-			client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+			client := notificationClient(ctx)
 			response, err := client.Do(req)
 			e = err
 			if e == nil {
@@ -842,7 +856,7 @@ func sendQQBotNotification(ctx context.Context, config Object, message string) e
 	targetID := strings.TrimSpace(str(config, "target_id"))
 	cacheKey := appID + "\x00" + clientSecret
 
-	client := &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	client := notificationClient(ctx)
 
 	base := strings.TrimRight(qqBotAPIBaseURL, "/")
 	escapedID := url.PathEscape(targetID)

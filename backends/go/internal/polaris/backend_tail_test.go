@@ -25,6 +25,8 @@ func TestLatencySchemaUpgradesLegacySamples(t *testing.T) {
 		"DROP INDEX idx_agent_latency_samples_endpoint",
 		"ALTER TABLE agent_latency_samples DROP COLUMN endpoint_epoch",
 		"ALTER TABLE agent_latency_targets DROP COLUMN endpoint_epoch",
+		"ALTER TABLE agent_latency_targets DROP COLUMN group_ids",
+		"ALTER TABLE agent_latency_targets DROP COLUMN excluded_agent_ids",
 		"ALTER TABLE agent_latency_samples DROP COLUMN target_version",
 	} {
 		if _, err = store.db.Exec(statement); err != nil {
@@ -43,12 +45,12 @@ func TestLatencySchemaUpgradesLegacySamples(t *testing.T) {
 		t.Fatalf("expected legacy schema to upgrade on open: %v (cause: %v)", err, err.(*databaseOpenError).Unwrap())
 	}
 	var legacyVersion *string
-	var targetEpoch, sampleEpoch string
-	if err = upgraded.db.QueryRow(`SELECT s.target_version,t.endpoint_epoch,s.endpoint_epoch FROM agent_latency_samples s JOIN agent_latency_targets t ON t.id=s.target_id WHERE s.id='s1'`).Scan(&legacyVersion, &targetEpoch, &sampleEpoch); err != nil {
+	var targetEpoch, sampleEpoch, groups, excluded string
+	if err = upgraded.db.QueryRow(`SELECT s.target_version,t.endpoint_epoch,s.endpoint_epoch,t.group_ids,t.excluded_agent_ids FROM agent_latency_samples s JOIN agent_latency_targets t ON t.id=s.target_id WHERE s.id='s1'`).Scan(&legacyVersion, &targetEpoch, &sampleEpoch, &groups, &excluded); err != nil {
 		upgraded.db.Close()
 		t.Fatal(err)
 	}
-	if targetEpoch != "" || sampleEpoch != targetEpoch {
+	if groups != "[]" || excluded != "[]" || targetEpoch != "" || sampleEpoch != targetEpoch {
 		upgraded.db.Close()
 		t.Fatal("the legacy target and its sample should remain in the initial series", targetEpoch, sampleEpoch)
 	}

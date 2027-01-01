@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { ObservationRail, stateTone, toneCounts } from '@/components/subscriptions/observation';
 import { GlyphTile } from '@/components/ui/GlyphTile';
 import { Drawer, Dropdown, Modal, Select } from '@/components/ui/MotionOverlays';
@@ -74,7 +75,7 @@ export function SubscriptionDetail({ id }: { id: string }) {
             </DropdownTrigger>
             <DropdownMenu aria-label={t('moreNamed', { name: subscription.name })}>
               <DropdownSection showDivider>
-                <DropdownItem key="export" startContent={<Download size={15} />} href={`/api/admin/subscriptions/${encodeURIComponent(id)}/config/export`}>{t('export')}</DropdownItem>
+                <DropdownItem key="export" startContent={<Download size={15} />} href={appPath(`/api/admin/subscriptions/${encodeURIComponent(id)}/config/export`)}>{t('export')}</DropdownItem>
               </DropdownSection>
               {archived ? (
                 <DropdownSection>

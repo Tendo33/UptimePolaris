@@ -325,7 +325,7 @@ func TestHTTPChainDNSGuard(t *testing.T) {
 		called := false
 		dial := publicAddressDialer(func(context.Context, string, string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr(address)}, nil
-		}, func(context.Context, string, string) (net.Conn, error) { called = true; return nil, io.EOF })
+		}, func(context.Context, string, string, string) (net.Conn, error) { called = true; return nil, io.EOF })
 		if _, err := dial(context.Background(), "tcp", "example.com:443"); err == nil || called {
 			t.Fatal("private DNS dialed")
 		}

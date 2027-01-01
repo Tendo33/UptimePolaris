@@ -231,7 +231,7 @@ func (a *App) agentPoll(w http.ResponseWriter, r *http.Request) error {
 			if kind == "probe_job" && !boolean(current["probe_enabled"]) || kind == "command" && !enabledCommands {
 				continue
 			}
-			leased, err := a.leaseAgentQueue(r.Context(), t, str(agent, "id"), kind, requests, now)
+			leased, err := a.leaseAgentQueue(r.Context(), t, current, kind, requests, now)
 			if err != nil {
 				return err
 			}
@@ -252,7 +252,8 @@ func (a *App) agentPoll(w http.ResponseWriter, r *http.Request) error {
 
 // 重试次数仅在发放租约时增加；有效租约到期前不受后续轮询影响。
 // Increment attempts only when leasing; later polls cannot invalidate an unexpired lease.
-func (a *App) leaseAgentQueue(ctx context.Context, t *transaction, agentID, kind string, requests map[string]Object, now int64) ([]Object, error) {
+func (a *App) leaseAgentQueue(ctx context.Context, t *transaction, agent Object, kind string, requests map[string]Object, now int64) ([]Object, error) {
+	agentID := str(agent, "id")
 	leased := []Object{}
 	rows, e := a.store.queueDocuments(ctx, t.tx, kind, "agent_id", agentID, false, "", 128)
 	if e != nil {
@@ -318,7 +319,7 @@ func (a *App) leaseAgentQueue(ctx context.Context, t *transaction, agentID, kind
 			continue
 		}
 		if kind == "probe_job" && str(row, "latency_target_id") != "" {
-			target, err := t.latencyJobTarget(row)
+			target, err := t.latencyJobTarget(row, agent)
 			if err != nil {
 				return nil, err
 			}
@@ -432,7 +433,7 @@ func (a *App) agentProbeResult(w http.ResponseWriter, r *http.Request) error {
 			return failure("stale", 409)
 		}
 		if str(job, "latency_target_id") != "" {
-			target, err := t.latencyJobTarget(job)
+			target, err := t.latencyJobTarget(job, currentAgent)
 			if err != nil {
 				return err
 			}
@@ -565,7 +566,7 @@ func (a *App) enqueueCommand(ctx context.Context, id, action string) (string, er
 		if err != nil {
 			return "", err
 		}
-		release, err := latestAgentReleaseWithMirror(mirror)
+		release, err := a.readAgentRelease(false, mirror)
 		if err != nil {
 			return "", failure("agent_update_unavailable", 502)
 		}
@@ -761,12 +762,8 @@ func (a *App) publicServers(w http.ResponseWriter, r *http.Request) error {
 		liveByID[str(agent, "id")] = live
 	}
 	sortAgentsWithGroups(filteredAgents, groups)
-	publicIDs := make([]string, 0, len(filteredAgents))
-	for _, agent := range filteredAgents {
-		publicIDs = append(publicIDs, str(agent, "id"))
-	}
 	now := time.Now().Unix()
-	latencyMap, err := a.latencySummariesBatch(r.Context(), publicIDs, true, 0, now)
+	latencyMap, err := a.latencySummariesBatch(r.Context(), filteredAgents, true, 0, now)
 	if err != nil {
 		return err
 	}

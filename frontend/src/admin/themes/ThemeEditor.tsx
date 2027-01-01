@@ -1,3 +1,4 @@
+import { appPath } from '../../lib/base-path';
 import { Modal, Select } from '@/components/ui/MotionOverlays';
 import { Segmented } from '@/components/ui/Segmented';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -344,7 +345,7 @@ export function ThemeEditor({
     return pub?.id ?? null;
   }, [aiData.data?.models]);
 
-  const previewUrl = useMemo(() => {
+  const previewUrl = appPath(useMemo(() => {
     if (activeTarget === 'admin_agents') return '/admin/agents?preview=admin_agents';
     if (activeTarget === 'admin_agent_detail') {
       const firstId = fleet.data?.agents?.[0]?.id;
@@ -370,7 +371,7 @@ export function ThemeEditor({
       return `/monitor/${encodeURIComponent(sampleMonitorId)}?preview=monitor`;
     }
     return '/?preview=monitor';
-  }, [activeTarget, activeView, fleet.data?.agents, sampleServerId, sampleMonitorId, sampleAiModelId]);
+  }, [activeTarget, activeView, fleet.data?.agents, sampleServerId, sampleMonitorId, sampleAiModelId]));
 
   const targetLabel = (target: LayoutTargetKey) => {
     if (target === 'monitor') return t('monitorBoard');

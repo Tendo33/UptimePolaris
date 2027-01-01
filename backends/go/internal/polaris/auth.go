@@ -81,7 +81,7 @@ func publicUser(u Object) any {
 	return Object{"id": u["id"], "username": u["username"]}
 }
 func (a *App) setCookie(w http.ResponseWriter, r *http.Request, value string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: "polaris_session", Value: value, Path: "/", HttpOnly: true, Secure: r.TLS != nil || a.config.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"), SameSite: http.SameSiteLaxMode, MaxAge: age})
+	http.SetCookie(w, &http.Cookie{Name: "polaris_session", Value: value, Path: a.config.BasePath + "/", HttpOnly: true, Secure: r.TLS != nil || a.config.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"), SameSite: http.SameSiteLaxMode, MaxAge: age})
 }
 
 // 客户端持有原始随机令牌，数据库只保存摘要与过期时间。
@@ -421,7 +421,7 @@ func (a *App) avatar(w http.ResponseWriter, r *http.Request) error {
 	if o == nil {
 		respond(w, 200, Object{"uploaded": false, "url": nil})
 	} else {
-		respond(w, 200, Object{"uploaded": true, "url": "/api/auth/avatar/image?v=" + str(o, "version")})
+		respond(w, 200, Object{"uploaded": true, "url": a.config.BasePath + "/api/auth/avatar/image?v=" + str(o, "version")})
 	}
 	return nil
 }

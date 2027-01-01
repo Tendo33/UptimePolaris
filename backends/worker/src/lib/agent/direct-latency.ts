@@ -1,3 +1,4 @@
+import { latencyAssigned } from '../../../../../shared/latency-scope';
 import type { Context } from 'hono';
 import { DIRECT_LATENCY_CAPABILITY, latencyETagMatches, latencyTargetVersion, latencyTargetsVersion, parseDirectLatencySamples, type DirectLatencyTarget, type LatencyResults, type LatencyTargetsConfig } from '../../../../../shared/agent-latency';
 import type { Agent, Env } from '../../types';
@@ -23,8 +24,12 @@ export async function agentLatencyCapabilities(env: Env, id: string): Promise<st
 export async function agentLatencyConfig(env: Env, agent: Agent, capabilities: string[]): Promise<LatencyTargetsConfig> {
   const targets: DirectLatencyTarget[] = [];
   if (agent.active && parseOptions<{ probe_enabled?: boolean }>(agent.options_json).probe_enabled !== false) {
-    for (const target of await loadLatencyTargets(env)) {
-      if (!target.enabled || target.agent_ids.length && !target.agent_ids.includes(agent.id) || !capabilities.includes(`probe_${target.protocol}`)) continue;
+    const configured = await loadLatencyTargets(env);
+    const db = getDB(env);
+    const membership = configured.some(target => target.group_ids.length)
+      ? await db.queryOne<{ group_id: string | null }>(hostSQL(db, 'SELECT group_id FROM agents WHERE id=?'), [agent.id]) : null;
+    for (const target of configured) {
+      if (!target.enabled || !latencyAssigned(target, agent.id, membership?.group_id ?? null) || !capabilities.includes(`probe_${target.protocol}`)) continue;
       targets.push({ id: target.id, target_version: await latencyTargetVersion(target), protocol: target.protocol, host: target.host, port: target.port,
         target: target.protocol === 'icmp' ? target.host : `${target.host.includes(':') ? `[${target.host}]` : target.host}:${target.port}`,
         interval_seconds: target.interval_seconds, timeout_ms: target.timeout_ms });
@@ -46,7 +51,7 @@ export async function handleAgentLatencyConfig(c: Context<{ Bindings: Env }>): P
 
 export async function submitDirectLatencyResults(env: Env, agent: Agent, input: unknown, now = Math.floor(Date.now() / 1000)): Promise<LatencyResults> {
   const db = getDB(env);
-  const current = await db.queryOne<Agent & { probe_capabilities: string | null }>(hostSQL(db,
+  const current = await db.queryOne<Agent & { group_id: string | null; probe_capabilities: string | null }>(hostSQL(db,
     'SELECT a.*,m.probe_capabilities FROM agents a LEFT JOIN machine_live m ON m.agent_id=a.id WHERE a.id=? AND a.token=?'), [agent.id, agent.token]);
   if (!current) throw new LatencyRequestError('invalid token', 401);
   if (!current.active || parseOptions<{ probe_enabled?: boolean }>(current.options_json).probe_enabled === false) throw new LatencyRequestError('agent_probe_disabled', 403);
@@ -57,7 +62,7 @@ export async function submitDirectLatencyResults(env: Env, agent: Agent, input: 
   const targetRows = await db.query<Record<string, unknown>>(hostSQL(db,
     `SELECT * FROM agent_latency_targets WHERE id IN (${ids.map(() => '?').join(',')})`), ids);
   const targets = targetRows.map(row => ({ ...latencyTarget(row), storedAgentIds: row.agent_ids }));
-  if (!capabilities.includes(DIRECT_LATENCY_CAPABILITY) || targets.length !== ids.length || targets.some(target => !target.enabled || target.agent_ids.length > 0 && !target.agent_ids.includes(agent.id) || !capabilities.includes(`probe_${target.protocol}`))) {
+  if (!capabilities.includes(DIRECT_LATENCY_CAPABILITY) || targets.length !== ids.length || targets.some(target => !target.enabled || !latencyAssigned(target, agent.id, current.group_id) || !capabilities.includes(`probe_${target.protocol}`))) {
     throw new LatencyRequestError('latency_target_forbidden', 403);
   }
   const byId = new Map(await Promise.all(targets.map(async target =>
@@ -68,12 +73,12 @@ export async function submitDirectLatencyResults(env: Env, agent: Agent, input: 
     return { sql: hostSQL(db, `INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,error,checked_at,target_version,endpoint_epoch)
       VALUES (?,CASE WHEN EXISTS (
         SELECT 1 FROM agents a JOIN machine_live m ON m.agent_id=a.id JOIN agent_latency_targets t ON t.id=?
-        WHERE a.id=? AND a.token=? AND a.active=1 AND a.options_json=? AND m.probe_capabilities=?
+        WHERE a.id=? AND a.token=? AND COALESCE(a.group_id,'')=? AND a.active=1 AND a.options_json=? AND m.probe_capabilities=?
           AND t.enabled=1 AND t.agent_ids=? AND t.protocol=? AND t.host=? AND COALESCE(t.port,0)=?
           AND t.interval_seconds=? AND t.timeout_ms=? AND t.updated_at=? AND t.endpoint_epoch=?
       ) THEN ? ELSE NULL END,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`),
     params: [`direct:${sample.target_id}:${agent.id}:${sample.observed_at}:${sample.target_version}`,
-      target.id, agent.id, agent.token, current.options_json, current.probe_capabilities,
+      target.id, agent.id, agent.token, current.group_id ?? '', current.options_json, current.probe_capabilities,
       target.storedAgentIds, target.protocol, target.host, target.port ?? 0, target.interval_seconds, target.timeout_ms, target.updated_at, target.endpoint_epoch,
       target.id, agent.id, sample.latency_ms, Number(sample.success), sample.error, new Date(sample.observed_at * 1000).toISOString(), sample.target_version, target.endpoint_epoch] };
   });

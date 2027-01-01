@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,13 +19,13 @@ const (
 )
 
 var latencySchema = []string{
-	`CREATE TABLE IF NOT EXISTS agent_latency_targets(id TEXT PRIMARY KEY,name TEXT NOT NULL,protocol TEXT NOT NULL CHECK(protocol IN ('tcp','icmp')),host TEXT NOT NULL,port INTEGER,interval_seconds INTEGER NOT NULL DEFAULT 60 CHECK(interval_seconds BETWEEN 15 AND 3600),timeout_ms INTEGER NOT NULL DEFAULT 3000 CHECK(timeout_ms BETWEEN 500 AND 15000),agent_ids TEXT NOT NULL DEFAULT '[]',is_public INTEGER NOT NULL DEFAULT 1 CHECK(is_public IN (0,1)),enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,expected_ms INTEGER CHECK(expected_ms IS NULL OR (expected_ms BETWEEN 1 AND 15000 AND expected_ms <= timeout_ms)),endpoint_epoch TEXT NOT NULL DEFAULT '',CHECK((protocol='tcp' AND port BETWEEN 1 AND 65535 AND port IS NOT NULL) OR(protocol='icmp' AND port IS NULL)))`,
+	`CREATE TABLE IF NOT EXISTS agent_latency_targets(id TEXT PRIMARY KEY,name TEXT NOT NULL,protocol TEXT NOT NULL CHECK(protocol IN ('tcp','icmp')),host TEXT NOT NULL,port INTEGER,interval_seconds INTEGER NOT NULL DEFAULT 60 CHECK(interval_seconds BETWEEN 15 AND 3600),timeout_ms INTEGER NOT NULL DEFAULT 3000 CHECK(timeout_ms BETWEEN 500 AND 15000),agent_ids TEXT NOT NULL DEFAULT '[]',is_public INTEGER NOT NULL DEFAULT 1 CHECK(is_public IN (0,1)),enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),sort_order INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,expected_ms INTEGER CHECK(expected_ms IS NULL OR (expected_ms BETWEEN 1 AND 15000 AND expected_ms <= timeout_ms)),endpoint_epoch TEXT NOT NULL DEFAULT '',group_ids TEXT NOT NULL DEFAULT '[]',excluded_agent_ids TEXT NOT NULL DEFAULT '[]',CHECK((protocol='tcp' AND port BETWEEN 1 AND 65535 AND port IS NOT NULL) OR(protocol='icmp' AND port IS NULL)))`,
 	`CREATE TABLE IF NOT EXISTS agent_latency_samples(id TEXT PRIMARY KEY,target_id TEXT NOT NULL REFERENCES agent_latency_targets(id) ON DELETE CASCADE,agent_id TEXT NOT NULL,latency_ms DOUBLE PRECISION,success INTEGER NOT NULL CHECK(success IN (0,1)),error TEXT,checked_at TEXT NOT NULL,target_version TEXT,endpoint_epoch TEXT NOT NULL DEFAULT '')`,
 	latencySeriesIndex,
 	`CREATE INDEX IF NOT EXISTS idx_agent_latency_samples_retention ON agent_latency_samples(checked_at)`,
 }
 
-const latencySchemaCheck = `SELECT t.expected_ms, t.endpoint_epoch, s.target_version, s.endpoint_epoch FROM agent_latency_targets t LEFT JOIN agent_latency_samples s ON s.target_id = t.id LIMIT 0`
+const latencySchemaCheck = `SELECT t.expected_ms, t.endpoint_epoch, t.group_ids, t.excluded_agent_ids, s.target_version, s.endpoint_epoch FROM agent_latency_targets t LEFT JOIN agent_latency_samples s ON s.target_id = t.id LIMIT 0`
 
 func sqliteHasColumn(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
 	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
@@ -67,6 +66,9 @@ func upgradeLatencySchema(ctx context.Context, db *sql.DB, pg bool, existingTx *
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `ALTER TABLE agent_latency_samples ADD COLUMN IF NOT EXISTS endpoint_epoch TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE agent_latency_targets ADD COLUMN IF NOT EXISTS group_ids TEXT NOT NULL DEFAULT '[]', ADD COLUMN IF NOT EXISTS excluded_agent_ids TEXT NOT NULL DEFAULT '[]'`); err != nil {
 				return err
 			}
 			var indexDef string
@@ -110,6 +112,17 @@ func upgradeLatencySchema(ctx context.Context, db *sql.DB, pg bool, existingTx *
 			}
 			if !hasEpoch {
 				if _, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN endpoint_epoch TEXT NOT NULL DEFAULT ''"); err != nil {
+					return err
+				}
+			}
+		}
+		for _, column := range []string{"group_ids", "excluded_agent_ids"} {
+			exists, err := sqliteHasColumn(ctx, tx, "agent_latency_targets", column)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				if _, err := tx.ExecContext(ctx, "ALTER TABLE agent_latency_targets ADD COLUMN "+column+" TEXT NOT NULL DEFAULT '[]'"); err != nil {
 					return err
 				}
 			}
@@ -160,16 +173,16 @@ func upgradeLatencySchema(ctx context.Context, db *sql.DB, pg bool, existingTx *
 	return tx.Commit()
 }
 
-const latencyColumns = "id,name,protocol,host,port,interval_seconds,timeout_ms,agent_ids,is_public,enabled,sort_order,created_at,updated_at,expected_ms,endpoint_epoch"
+const latencyColumns = "id,name,protocol,host,port,interval_seconds,timeout_ms,agent_ids,is_public,enabled,sort_order,created_at,updated_at,expected_ms,endpoint_epoch,group_ids,excluded_agent_ids"
 
 func readLatencyTargets(rows *sql.Rows) ([]Object, error) {
 	defer rows.Close()
 	out := []Object{}
 	for rows.Next() {
-		var id, name, protocol, host, ids, created, updated, endpointEpoch string
+		var id, name, protocol, host, ids, created, updated, endpointEpoch, groups, excluded string
 		var port, expectedMS *int64
 		var interval, timeout, public, enabled, order int64
-		if err := rows.Scan(&id, &name, &protocol, &host, &port, &interval, &timeout, &ids, &public, &enabled, &order, &created, &updated, &expectedMS, &endpointEpoch); err != nil {
+		if err := rows.Scan(&id, &name, &protocol, &host, &port, &interval, &timeout, &ids, &public, &enabled, &order, &created, &updated, &expectedMS, &endpointEpoch, &groups, &excluded); err != nil {
 			return nil, err
 		}
 		var portValue, expectedValue any
@@ -179,7 +192,7 @@ func readLatencyTargets(rows *sql.Rows) ([]Object, error) {
 		if expectedMS != nil {
 			expectedValue = *expectedMS
 		}
-		out = append(out, Object{"id": id, "name": name, "protocol": protocol, "host": host, "port": portValue, "interval_seconds": interval, "timeout_ms": timeout, "expected_ms": expectedValue, "agent_ids": decodeStrings(ids), "is_public": public == 1, "enabled": enabled == 1, "sort_order": order, "created_at": created, "updated_at": updated, "endpoint_epoch": endpointEpoch})
+		out = append(out, Object{"id": id, "name": name, "protocol": protocol, "host": host, "port": portValue, "interval_seconds": interval, "timeout_ms": timeout, "expected_ms": expectedValue, "agent_ids": decodeStrings(ids), "group_ids": decodeStrings(groups), "excluded_agent_ids": decodeStrings(excluded), "is_public": public == 1, "enabled": enabled == 1, "sort_order": order, "created_at": created, "updated_at": updated, "endpoint_epoch": endpointEpoch})
 	}
 	return out, rows.Err()
 }
@@ -201,9 +214,13 @@ func (t *transaction) latencyTarget(id string) (Object, error) {
 	}
 	return targets[0], nil
 }
-func latencyAssigned(target Object, id string) bool {
-	ids := stringsOf(target["agent_ids"])
-	return len(ids) == 0 || contains(ids, id)
+func latencyAssigned(target, agent Object) bool {
+	id := str(agent, "id")
+	if contains(stringsOf(target["excluded_agent_ids"]), id) {
+		return false
+	}
+	ids, groups := stringsOf(target["agent_ids"]), stringsOf(target["group_ids"])
+	return len(ids) == 0 && len(groups) == 0 || contains(ids, id) || contains(groups, str(agent, "group_id"))
 }
 func latencyVersion(target Object) string {
 	return encode(project(target, []string{"protocol", "host", "port", "interval_seconds", "timeout_ms", "agent_ids", "enabled", "updated_at"}))
@@ -284,6 +301,38 @@ func (a *App) latencyRoutes() {
 	a.route("GET /api/public/agents/{id}", true, a.publicServers)
 	a.route("GET /api/public/agents/{id}/latency", true, a.publicLatency)
 }
+
+// Preserve retired IDs on edits. Removing the last binding would silently select every agent.
+// 编辑时保留已下线的绑定，避免移除最后一个 ID 时把目标变成全局目标。
+func (t *transaction) checkLatencyScope(target, previous Object) error {
+	for _, field := range []string{"group_ids", "agent_ids", "excluded_agent_ids"} {
+		kind, missing := "agent", "agent_not_found"
+		if field == "group_ids" {
+			kind, missing = "agent_group", "group_not_found"
+		}
+		existing := stringsOf(previous[field])
+		args := []any{kind}
+		for _, id := range stringsOf(target[field]) {
+			if !slices.Contains(existing, id) {
+				args = append(args, id)
+			}
+		}
+		if len(args) == 1 {
+			continue
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
+		query := "SELECT COUNT(*) FROM polaris_documents WHERE kind=? AND id IN (" + placeholders + ")"
+		var count int
+		if err := t.tx.QueryRow(t.store.query(query), args...).Scan(&count); err != nil {
+			return err
+		}
+		if count != len(args)-1 {
+			return failure(missing, 404)
+		}
+	}
+	return nil
+}
+
 func (a *App) saveLatencyTarget(w http.ResponseWriter, r *http.Request) error {
 	input, err := body(r)
 	if err != nil {
@@ -308,14 +357,8 @@ func (a *App) saveLatencyTarget(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		for _, agentID := range stringsOf(target["agent_ids"]) {
-			agent, err := t.get("agent", agentID)
-			if err != nil {
-				return err
-			}
-			if agent == nil {
-				return failure("agent_not_found", 404)
-			}
+		if err = t.checkLatencyScope(target, previous); err != nil {
+			return err
 		}
 		target["id"] = id
 		if id == "" {
@@ -336,7 +379,7 @@ func (a *App) saveLatencyTarget(w http.ResponseWriter, r *http.Request) error {
 			str(previous, "host") != str(target, "host") || integer(previous, "port") != integer(target, "port")) {
 			endpointEpoch = uuid()
 		}
-		_, err = t.tx.Exec(t.store.query(`INSERT INTO agent_latency_targets (`+latencyColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,protocol=excluded.protocol,host=excluded.host,port=excluded.port,interval_seconds=excluded.interval_seconds,timeout_ms=excluded.timeout_ms,agent_ids=excluded.agent_ids,is_public=excluded.is_public,enabled=excluded.enabled,sort_order=excluded.sort_order,updated_at=excluded.updated_at,expected_ms=excluded.expected_ms,endpoint_epoch=excluded.endpoint_epoch`), target["id"], target["name"], target["protocol"], target["host"], target["port"], target["interval_seconds"], target["timeout_ms"], encode(target["agent_ids"]), boolInt(boolean(target["is_public"])), boolInt(boolean(target["enabled"])), target["sort_order"], target["created_at"], target["updated_at"], target["expected_ms"], endpointEpoch)
+		_, err = t.tx.Exec(t.store.query(`INSERT INTO agent_latency_targets (`+latencyColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,protocol=excluded.protocol,host=excluded.host,port=excluded.port,interval_seconds=excluded.interval_seconds,timeout_ms=excluded.timeout_ms,agent_ids=excluded.agent_ids,group_ids=excluded.group_ids,excluded_agent_ids=excluded.excluded_agent_ids,is_public=excluded.is_public,enabled=excluded.enabled,sort_order=excluded.sort_order,updated_at=excluded.updated_at,expected_ms=excluded.expected_ms,endpoint_epoch=excluded.endpoint_epoch`), target["id"], target["name"], target["protocol"], target["host"], target["port"], target["interval_seconds"], target["timeout_ms"], encode(target["agent_ids"]), boolInt(boolean(target["is_public"])), boolInt(boolean(target["enabled"])), target["sort_order"], target["created_at"], target["updated_at"], target["expected_ms"], endpointEpoch, encode(target["group_ids"]), encode(target["excluded_agent_ids"]))
 		if err != nil {
 			return err
 		}
@@ -401,7 +444,7 @@ func (a *App) scheduleLatencyJobs(ctx context.Context, now int64, agentID string
 				if err != nil {
 					return err
 				}
-				if target == nil || !boolean(target["enabled"]) || !latencyAssigned(target, id) || !contains(stringsOf(live["capabilities"]), "probe_"+str(target, "protocol")) {
+				if target == nil || !boolean(target["enabled"]) || !latencyAssigned(target, agent) || !contains(stringsOf(live["capabilities"]), "probe_"+str(target, "protocol")) {
 					continue
 				}
 				interval := integer(target, "interval_seconds")
@@ -423,7 +466,7 @@ func (a *App) scheduleLatencyJobs(ctx context.Context, now int64, agentID string
 		return nil
 	})
 }
-func (t *transaction) latencyJobTarget(job Object) (Object, error) {
+func (t *transaction) latencyJobTarget(job, agent Object) (Object, error) {
 	live, err := t.get("machine", str(job, "agent_id"))
 	if err != nil {
 		return nil, err
@@ -435,7 +478,7 @@ func (t *transaction) latencyJobTarget(job Object) (Object, error) {
 	if err != nil || target == nil {
 		return nil, err
 	}
-	if !boolean(target["enabled"]) || !latencyAssigned(target, str(job, "agent_id")) || latencyVersion(target) != str(job, "source_version") {
+	if !boolean(target["enabled"]) || !latencyAssigned(target, agent) || latencyVersion(target) != str(job, "source_version") {
 		return nil, nil
 	}
 	return target, nil
@@ -513,34 +556,27 @@ func cloneLatencySummaryMap(src map[string][]Object) map[string][]Object {
 	return out
 }
 
-func latencyCacheKey(public bool, agentIDs []string) string {
-	sorted := append([]string(nil), agentIDs...)
-	sort.Strings(sorted)
-	prefix := "a:"
-	if public {
-		prefix = "p:"
-	}
-	return prefix + strings.Join(sorted, ",")
-}
-
 type latencyBaselineEntry struct {
 	baselineMS  any
 	sampleCount int64
 	jitterMS    any
 }
 
-func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, public bool, since, now int64) (map[string][]Object, error) {
-	result := make(map[string][]Object, len(agentIDs))
-	if len(agentIDs) == 0 {
+func (a *App) latencySummariesBatch(ctx context.Context, agents []Object, public bool, since, now int64) (map[string][]Object, error) {
+	result := make(map[string][]Object, len(agents))
+	if len(agents) == 0 {
 		return result, nil
 	}
-	uniqueAgents := make([]string, 0, len(agentIDs))
-	seenAgent := make(map[string]bool, len(agentIDs))
-	for _, id := range agentIDs {
-		if !seenAgent[id] {
-			seenAgent[id] = true
+	uniqueAgents := make([]string, 0, len(agents))
+	byID := make(map[string]Object, len(agents))
+	memberships := make(map[string]string, len(agents))
+	for _, agent := range agents {
+		id := str(agent, "id")
+		if _, found := byID[id]; !found {
 			uniqueAgents = append(uniqueAgents, id)
 		}
+		byID[id] = agent
+		memberships[id] = str(agent, "group_id")
 		result[id] = []Object{}
 	}
 	targets, err := a.latencyTargets(ctx)
@@ -554,7 +590,7 @@ func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, publ
 		for _, target := range targets {
 			revisions = append(revisions, [3]string{str(target, "id"), str(target, "updated_at"), str(target, "endpoint_epoch")})
 		}
-		cacheKey = latencyCacheKey(public, uniqueAgents) + "|" + encode(revisions)
+		cacheKey = encode([]any{public, memberships, revisions})
 		latencyCacheMu.Lock()
 		if dbCache := latencyCache[a.store.db]; dbCache != nil {
 			if entry, ok := dbCache[cacheKey]; ok && time.Now().Before(entry.expires) {
@@ -573,7 +609,7 @@ func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, publ
 		}
 		assignedAny := false
 		for _, id := range uniqueAgents {
-			if latencyAssigned(target, id) {
+			if latencyAssigned(target, byID[id]) {
 				assignedAny = true
 				break
 			}
@@ -633,7 +669,7 @@ func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, publ
 		}
 		for _, target := range relevant {
 			for _, id := range uniqueAgents {
-				if !latencyAssigned(target, id) {
+				if !latencyAssigned(target, byID[id]) {
 					continue
 				}
 				seeks = append(seeks, latest)
@@ -730,7 +766,7 @@ func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, publ
 	for _, id := range uniqueAgents {
 		out := make([]Object, 0, len(relevant))
 		for _, target := range relevant {
-			if !latencyAssigned(target, id) {
+			if !latencyAssigned(target, byID[id]) {
 				continue
 			}
 			key := id + "\x00" + str(target, "id")
@@ -769,12 +805,12 @@ func (a *App) latencySummariesBatch(ctx context.Context, agentIDs []string, publ
 	return result, nil
 }
 
-func (a *App) latencySummaries(ctx context.Context, id string, public bool, since, now int64) ([]Object, error) {
-	batch, err := a.latencySummariesBatch(ctx, []string{id}, public, since, now)
+func (a *App) latencySummaries(ctx context.Context, agent Object, public bool, since, now int64) ([]Object, error) {
+	batch, err := a.latencySummariesBatch(ctx, []Object{agent}, public, since, now)
 	if err != nil {
 		return nil, err
 	}
-	return batch[id], nil
+	return batch[str(agent, "id")], nil
 }
 func latencyProbesPaused(agent Object, targets []Object) bool {
 	return len(targets) > 0 && agent["probe_enabled"] == false
@@ -809,7 +845,7 @@ func (a *App) publicLatency(w http.ResponseWriter, r *http.Request) error {
 		return failure("not_found", 404)
 	}
 	now := time.Now().Unix()
-	targets, err := a.latencySummaries(r.Context(), id, true, now-seconds, now)
+	targets, err := a.latencySummaries(r.Context(), agent, true, now-seconds, now)
 	if err != nil {
 		return err
 	}
@@ -834,7 +870,7 @@ func boolInt(value bool) int {
 
 func validateLatencyPostgres(ctx context.Context, tx *sql.Tx, willUpgrade bool) error {
 	columns := map[string]map[string]string{
-		"agent_latency_targets": {"id": "text:NO", "name": "text:NO", "protocol": "text:NO", "host": "text:NO", "port": "integer:YES", "interval_seconds": "integer:NO", "timeout_ms": "integer:NO", "agent_ids": "text:NO", "is_public": "integer:NO", "enabled": "integer:NO", "sort_order": "integer:NO", "created_at": "text:NO", "updated_at": "text:NO", "expected_ms": "integer:YES", "endpoint_epoch": "text:NO"},
+		"agent_latency_targets": {"id": "text:NO", "name": "text:NO", "protocol": "text:NO", "host": "text:NO", "port": "integer:YES", "interval_seconds": "integer:NO", "timeout_ms": "integer:NO", "agent_ids": "text:NO", "group_ids": "text:NO", "excluded_agent_ids": "text:NO", "is_public": "integer:NO", "enabled": "integer:NO", "sort_order": "integer:NO", "created_at": "text:NO", "updated_at": "text:NO", "expected_ms": "integer:YES", "endpoint_epoch": "text:NO"},
 		"agent_latency_samples": {"id": "text:NO", "target_id": "text:NO", "agent_id": "text:NO", "latency_ms": "double precision:YES", "success": "integer:NO", "error": "text:YES", "checked_at": "text:NO", "target_version": "text:YES", "endpoint_epoch": "text:NO"},
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema=current_schema() AND table_name IN ('agent_latency_targets','agent_latency_samples')`)
@@ -842,7 +878,7 @@ func validateLatencyPostgres(ctx context.Context, tx *sql.Tx, willUpgrade bool) 
 		return err
 	}
 	seen := 0
-	epochColumns := 0
+	epochColumns, scopeColumns := 0, 0
 	for rows.Next() {
 		var table, column, kind, nullable string
 		if err = rows.Scan(&table, &column, &kind, &nullable); err != nil {
@@ -854,6 +890,9 @@ func validateLatencyPostgres(ctx context.Context, tx *sql.Tx, willUpgrade bool) 
 			return fmt.Errorf("incompatible latency schema")
 		}
 		seen++
+		if column == "group_ids" || column == "excluded_agent_ids" {
+			scopeColumns++
+		}
 		if column == "endpoint_epoch" {
 			epochColumns++
 		}
@@ -865,7 +904,16 @@ func validateLatencyPostgres(ctx context.Context, tx *sql.Tx, willUpgrade bool) 
 	}
 	// The setup path that owns the upgrade may accept the previous complete schema.
 	expected := len(columns["agent_latency_targets"]) + len(columns["agent_latency_samples"])
-	if seen != expected && !(willUpgrade && seen == expected-2 && epochColumns == 0) {
+	missing := 0
+	if willUpgrade {
+		if epochColumns == 0 {
+			missing += 2
+		}
+		if scopeColumns == 0 {
+			missing += 2
+		}
+	}
+	if seen != expected-missing {
 		return fmt.Errorf("incomplete latency schema")
 	}
 	return nil

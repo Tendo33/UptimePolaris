@@ -46,7 +46,7 @@ func (p *middlewareProber) check(ctx context.Context, m, o Object) error {
 	if err != nil {
 		return err
 	}
-	dial := publicAddressDialer(net.DefaultResolver.LookupNetIP, (&net.Dialer{}).DialContext)
+	dial := publicAddressDialer(net.DefaultResolver.LookupNetIP, dialPinnedOutbound)
 	if p != nil && p.dial != nil {
 		dial = p.dial
 	}

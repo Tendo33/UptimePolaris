@@ -1,5 +1,5 @@
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
-import { Modal } from '@/components/ui/MotionOverlays';
+import { Modal, Select } from '@/components/ui/MotionOverlays';
 import { Segmented } from '@/components/ui/Segmented';
 import { toast } from '@/components/ui/toast';
 import {
@@ -16,6 +16,7 @@ import {
   ModalContent,
   ModalFooter,
   ModalHeader,
+  SelectItem,
   Switch,
 } from '@heroui/react';
 import { Check, ExternalLink, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
@@ -23,7 +24,26 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import useSWR from 'swr';
 import { useTranslations } from 'use-intl';
+import { latencyIncludes, type LatencyScope } from '../../../../shared/latency-scope';
+import { useFleet } from '../useConsoleData';
 import { latencyPresetsApi, latencyTargetsApi } from './api';
+
+type Choice = { id: string; name: string };
+const globalScope = (scope: LatencyScope) => !scope.agent_ids.length && !scope.group_ids.length;
+const localScope = (scope: LatencyScope, id: string) => !scope.group_ids.length && scope.agent_ids.length === 1 && scope.agent_ids[0] === id;
+
+function ScopePicker({ label, options, ids, disabled, onChange }: {
+  label: string; options: Choice[]; ids: string[]; disabled: boolean; onChange: (ids: string[]) => void;
+}) {
+  const choices = new Map(options.map(item => [item.id, item.name]));
+  for (const id of ids) if (!choices.has(id)) choices.set(id, id);
+  return (
+    <Select label={label} size="sm" variant="bordered" selectionMode="multiple" selectedKeys={ids}
+      isDisabled={disabled} onSelectionChange={keys => onChange(keys === 'all' ? [...choices.keys()] : Array.from(keys, String))}>
+      {[...choices].map(([id, name]) => <SelectItem key={id} textValue={name}>{name}</SelectItem>)}
+    </Select>
+  );
+}
 
 function emptyTargetDraft(agentId: string, sortOrder: number): AgentLatencyTargetInput {
   return {
@@ -35,6 +55,8 @@ function emptyTargetDraft(agentId: string, sortOrder: number): AgentLatencyTarge
     timeout_ms: 5000,
     expected_ms: null,
     agent_ids: [agentId],
+    group_ids: [],
+    excluded_agent_ids: [],
     is_public: true,
     enabled: true,
     sort_order: sortOrder,
@@ -46,12 +68,14 @@ function emptyTargetDraft(agentId: string, sortOrder: number): AgentLatencyTarge
  * Lists targets bound to this agent, supports inline CRUD, and lets operators instantiate templates from Settings.
  */
 export function AgentLatencySection({
-  agentId,
+  agentId, groupId, groups,
   probeEnabled,
   disabled = false,
   onChanged,
 }: {
   agentId: string;
+  groupId: string | null;
+  groups: Choice[];
   probeEnabled: boolean;
   disabled?: boolean;
   onChanged?: () => void;
@@ -60,6 +84,7 @@ export function AgentLatencySection({
   const adminT = useTranslations('admin');
   const apiErrorMessage = useApiErrorMessage();
 
+  const agents = useFleet().data?.agents ?? [];
   const targetsQuery = useSWR<AgentLatencyTarget[]>(
     'admin:agent-latency-targets',
     () => latencyTargetsApi.list(),
@@ -71,13 +96,26 @@ export function AgentLatencySection({
     { revalidateOnFocus: false },
   );
 
+  const [showAll, setShowAll] = useState(false);
+  const [global, setGlobal] = useState(false);
   const agentTargets = useMemo(
     () =>
       (targetsQuery.data ?? [])
-        .filter((item) => Array.isArray(item.agent_ids) && item.agent_ids.includes(agentId))
+        .filter(item => latencyIncludes(item, agentId, groupId))
         .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
-    [targetsQuery.data, agentId],
+    [targetsQuery.data, agentId, groupId],
   );
+  const listedTargets = showAll ? targetsQuery.data ?? [] : agentTargets;
+  const groupNames = new Map(groups.map(group => [group.id, group.name]));
+  const agentNames = new Map(agents.map(agent => [agent.id, agent.name]));
+  const scopeLabel = (target: LatencyScope) => {
+    if (globalScope(target)) return t('latencyAllAgents');
+    if (localScope(target, agentId)) return t('latencyThisAgent');
+    const parts = [];
+    if (target.group_ids.length) parts.push(`${t('latencyGroups')}: ${target.group_ids.map(id => groupNames.get(id) ?? id).join(', ')}`);
+    if (target.agent_ids.length) parts.push(`${t('latencyAgents')}: ${target.agent_ids.map(id => agentNames.get(id) ?? id).join(', ')}`);
+    return parts.join(' · ');
+  };
   const presets = presetsQuery.data ?? [];
 
   const existingSignatures = useMemo(
@@ -99,6 +137,7 @@ export function AgentLatencySection({
 
   const openCreate = () => {
     setEditing(null);
+    setGlobal(false);
     setFormError('');
     setDraft(emptyTargetDraft(agentId, nextSortOrder()));
     setModalOpen(true);
@@ -106,6 +145,7 @@ export function AgentLatencySection({
 
   const openEdit = (target: AgentLatencyTarget) => {
     setEditing(target);
+    setGlobal(globalScope(target));
     setFormError('');
     setDraft({
       name: target.name,
@@ -115,7 +155,9 @@ export function AgentLatencySection({
       interval_seconds: target.interval_seconds,
       timeout_ms: target.timeout_ms,
       expected_ms: target.expected_ms ?? null,
-      agent_ids: target.agent_ids.includes(agentId) ? [...target.agent_ids] : [...target.agent_ids, agentId],
+      agent_ids: target.agent_ids,
+      group_ids: target.group_ids,
+      excluded_agent_ids: target.excluded_agent_ids,
       is_public: target.is_public,
       enabled: target.enabled,
       sort_order: target.sort_order,
@@ -137,6 +179,8 @@ export function AgentLatencySection({
         timeout_ms: preset.timeout_ms,
         expected_ms: preset.expected_ms ?? null,
         agent_ids: [agentId],
+        group_ids: [],
+        excluded_agent_ids: [],
         is_public: preset.is_public,
         enabled: true,
         sort_order: nextSortOrder(),
@@ -158,7 +202,11 @@ export function AgentLatencySection({
       setFormError(t('latencyTargetRequired'));
       return;
     }
-    const timeoutMs = Math.min(60000, Math.max(500, Math.round(draft.timeout_ms || 5000)));
+    if (!global && globalScope(draft)) {
+      setFormError(t('latencyScopeRequired'));
+      return;
+    }
+    const timeoutMs = Math.min(15000, Math.max(500, Math.round(draft.timeout_ms || 5000)));
     let expectedMs: number | null = null;
     if (draft.expected_ms != null) {
       const parsed = Math.round(Number(draft.expected_ms));
@@ -173,10 +221,11 @@ export function AgentLatencySection({
       name,
       host,
       port: draft.protocol === 'tcp' ? (draft.port && draft.port > 0 ? Math.min(65535, Math.round(draft.port)) : 443) : null,
-      interval_seconds: Math.max(10, Math.round(draft.interval_seconds || 60)),
+      interval_seconds: Math.min(3600, Math.max(15, Math.round(draft.interval_seconds || 60))),
       timeout_ms: timeoutMs,
       expected_ms: expectedMs,
-      agent_ids: editing ? draft.agent_ids : [agentId],
+      agent_ids: global ? [] : draft.agent_ids,
+      group_ids: global ? [] : draft.group_ids,
       sort_order: Math.round(draft.sort_order || 0),
     };
     setSaving(true);
@@ -188,6 +237,7 @@ export function AgentLatencySection({
         await latencyTargetsApi.create(payload);
       }
       await targetsQuery.mutate();
+      if (!latencyIncludes(payload, agentId, groupId)) setShowAll(true);
       onChanged?.();
       toast.success(t('latencyTargetSaved'));
       setModalOpen(false);
@@ -215,13 +265,7 @@ export function AgentLatencySection({
     if (!pendingDelete) return;
     setBusyId(pendingDelete.id);
     try {
-      if (pendingDelete.agent_ids.length > 1) {
-        await latencyTargetsApi.update(pendingDelete.id, {
-          agent_ids: pendingDelete.agent_ids.filter((id) => id !== agentId),
-        });
-      } else {
-        await latencyTargetsApi.remove(pendingDelete.id);
-      }
+      await latencyTargetsApi.remove(pendingDelete.id);
       await targetsQuery.mutate();
       onChanged?.();
       toast.success(t('latencyTargetDeleted'));
@@ -306,7 +350,9 @@ export function AgentLatencySection({
         )}
       </div>
 
-      {/* Per-agent target list */}
+      <Switch size="sm" isSelected={showAll} onValueChange={setShowAll}>
+        <span className="text-tiny">{t('latencyShowAll')}</span>
+      </Switch>
       {targetsQuery.error ? (
         <div role="alert" className="flex items-center justify-between gap-2 rounded-lg bg-danger/10 px-3 py-2 text-tiny text-danger">
           <span>{apiErrorMessage(targetsQuery.error)}</span>
@@ -316,64 +362,82 @@ export function AgentLatencySection({
         </div>
       ) : targetsQuery.isLoading ? (
         <p className="text-tiny text-default-500">{t('loading')}</p>
-      ) : agentTargets.length === 0 ? (
+      ) : listedTargets.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[var(--polaris-line)] px-3 py-4 text-center text-tiny text-[var(--polaris-ink-4)]">
           {t('agentLatencyEmpty')}
         </p>
       ) : (
         <div className="divide-y divide-[var(--polaris-line-soft)] rounded-xl border border-[var(--polaris-line-soft)]">
-          {agentTargets.map((target) => (
-            <div key={target.id} className="flex items-center gap-2.5 px-3 py-2.5">
-              <span className="inline-flex h-5 shrink-0 items-center rounded bg-[var(--polaris-active)] px-1.5 font-mono text-[10px] font-semibold uppercase text-[var(--polaris-ink-2)]">
-                {target.protocol}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[12.5px] font-medium text-[var(--polaris-ink)]">{target.name}</p>
-                <p className="truncate font-mono text-[11px] text-[var(--polaris-ink-4)]">
-                  {target.host}{target.protocol === 'tcp' && target.port ? `:${target.port}` : ''} · {target.interval_seconds}s{target.expected_ms != null ? ` · ≤${target.expected_ms}ms` : ''}
-                </p>
+          {listedTargets.map(target => {
+            const local = localScope(target, agentId);
+            const excluded = target.excluded_agent_ids.includes(agentId);
+            const label = scopeLabel(target);
+            return (
+              <div key={target.id} className="flex flex-wrap items-center gap-2.5 px-3 py-2.5">
+                <span className="inline-flex h-5 shrink-0 items-center rounded bg-[var(--polaris-active)] px-1.5 font-mono text-[10px] font-semibold uppercase text-[var(--polaris-ink-2)]">
+                  {target.protocol}
+                </span>
+                <div className="min-w-0 flex-[1_1_9rem]">
+                  <p className="truncate text-[12.5px] font-medium text-[var(--polaris-ink)]">{target.name}</p>
+                  <p className="truncate text-[11px] text-default-500" title={label}>{label}</p>
+                  <p className="truncate font-mono text-[11px] text-[var(--polaris-ink-4)]">
+                    {target.host}{target.protocol === 'tcp' && target.port ? `:${target.port}` : ''} · {target.interval_seconds}s{target.expected_ms != null ? ` · ≤${target.expected_ms}ms` : ''}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {!local || excluded ? (
+                    latencyIncludes(target, agentId, groupId) && (
+                      <Button size="sm" variant="flat" isDisabled={disabled || busyId === target.id}
+                        onPress={() => void quickToggle(target, { excluded_agent_ids: excluded
+                          ? target.excluded_agent_ids.filter(id => id !== agentId) : [...target.excluded_agent_ids, agentId] })}>
+                        {excluded ? t('latencyRestore') : t('latencyExclude')}
+                      </Button>
+                    )
+                  ) : (
+                    <>
+                      <Switch
+                        size="sm"
+                        aria-label={t('latencyColPublic')}
+                        isSelected={target.is_public}
+                        isDisabled={disabled || busyId === target.id}
+                        onValueChange={(is_public) => void quickToggle(target, { is_public })}
+                      >
+                        <span className="text-[11px] text-[var(--polaris-ink-3)]">{t('latencyColPublic')}</span>
+                      </Switch>
+                      <Switch
+                        size="sm"
+                        aria-label={t('latencyColEnabled')}
+                        isSelected={target.enabled}
+                        isDisabled={disabled || busyId === target.id}
+                        onValueChange={(enabled) => void quickToggle(target, { enabled })}
+                      />
+                    </>
+                  )}
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    aria-label={adminT('action.edit')}
+                    isDisabled={disabled || busyId === target.id}
+                    onPress={() => openEdit(target)}
+                  >
+                    <Pencil size={13} />
+                  </Button>
+                  {showAll || local ? <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    color="danger"
+                    aria-label={adminT('action.delete')}
+                    isDisabled={disabled || busyId === target.id}
+                    onPress={() => setPendingDelete(target)}
+                  >
+                    <Trash2 size={13} />
+                  </Button> : null}
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Switch
-                  size="sm"
-                  aria-label={t('latencyColPublic')}
-                  isSelected={target.is_public}
-                  isDisabled={disabled || busyId === target.id}
-                  onValueChange={(is_public) => void quickToggle(target, { is_public })}
-                >
-                  <span className="text-[11px] text-[var(--polaris-ink-3)]">{t('latencyColPublic')}</span>
-                </Switch>
-                <Switch
-                  size="sm"
-                  aria-label={t('latencyColEnabled')}
-                  isSelected={target.enabled}
-                  isDisabled={disabled || busyId === target.id}
-                  onValueChange={(enabled) => void quickToggle(target, { enabled })}
-                />
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  aria-label={adminT('action.edit')}
-                  isDisabled={disabled || busyId === target.id}
-                  onPress={() => openEdit(target)}
-                >
-                  <Pencil size={13} />
-                </Button>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="light"
-                  color="danger"
-                  aria-label={adminT('action.delete')}
-                  isDisabled={disabled || busyId === target.id}
-                  onPress={() => setPendingDelete(target)}
-                >
-                  <Trash2 size={13} />
-                </Button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -394,6 +458,22 @@ export function AgentLatencySection({
               autoFocus
             />
 
+            <div className="polaris-well flex flex-col gap-2 rounded-xl p-3">
+              <span className="text-tiny font-medium text-default-600">{t('latencyScope')}</span>
+              <Switch size="sm" isSelected={global} onValueChange={setGlobal} isDisabled={saving}>{t('latencyAllAgents')}</Switch>
+              {!global && <>
+                <ScopePicker label={t('latencyAgents')} options={agents} ids={draft.agent_ids} disabled={saving}
+                  onChange={agent_ids => setDraft(prev => ({ ...prev, agent_ids }))} />
+                {(groups.length > 0 || draft.group_ids.length > 0) && <ScopePicker label={t('latencyGroups')} options={groups} ids={draft.group_ids} disabled={saving}
+                  onChange={group_ids => setDraft(prev => ({ ...prev, group_ids }))} />}
+              </>}
+              <ScopePicker label={t('latencyExcluded')} options={agents} ids={draft.excluded_agent_ids} disabled={saving}
+                onChange={excluded_agent_ids => setDraft(prev => ({ ...prev, excluded_agent_ids }))} />
+              <p className="text-tiny text-default-500">{t('latencyScopeHint')}</p>
+              {(global || editing && !localScope(editing, agentId) || !localScope(draft, agentId)) && (
+                <p role="status" className="text-tiny font-medium text-warning-700">{t('latencySharedEdit')}</p>
+              )}
+            </div>
             <div className="flex flex-col gap-1.5">
               <span className="text-tiny font-medium text-default-600">{t('latencyFieldProtocol')}</span>
               <Segmented<LatencyProtocol>
@@ -445,7 +525,8 @@ export function AgentLatencySection({
                 type="number"
                 size="sm"
                 variant="bordered"
-                min={10}
+                min={15}
+                max={3600}
                 label={t('latencyFieldInterval')}
                 value={String(draft.interval_seconds)}
                 onValueChange={(val) => setDraft((prev) => ({ ...prev, interval_seconds: Number(val) || 60 }))}
@@ -456,7 +537,7 @@ export function AgentLatencySection({
                 size="sm"
                 variant="bordered"
                 min={500}
-                max={60000}
+                max={15000}
                 label={t('latencyFieldTimeout')}
                 value={String(draft.timeout_ms)}
                 onValueChange={(val) => setDraft((prev) => ({ ...prev, timeout_ms: Number(val) || 5000 }))}
@@ -516,7 +597,7 @@ export function AgentLatencySection({
           <ModalHeader>{t('latencyTargetDeleteTitle')}</ModalHeader>
           <ModalBody>
             <p className="text-small text-default-600">
-              {t('latencyTargetDeleteConfirm', { name: pendingDelete?.name ?? '' })}
+              {t(pendingDelete && !localScope(pendingDelete, agentId) ? 'latencySharedDelete' : 'latencyTargetDeleteConfirm', { name: pendingDelete?.name ?? '' })}
             </p>
           </ModalBody>
           <ModalFooter>

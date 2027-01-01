@@ -362,6 +362,54 @@ func testHostMonitorAPI(t *testing.T, s *testServer) {
 		}
 		call("POST", "/api/admin/agent-latency-targets", input, true, 400)
 	}
+	targetsPath := "/api/admin/agent-latency-targets"
+	for _, key := range []string{"group_ids", "excluded_agent_ids"} {
+		bad := clone(targetInput)
+		bad[key] = []string{"missing"}
+		call("POST", targetsPath, bad, true, 404)
+	}
+	groupID := str(call("POST", "/api/admin/agent-groups", Object{"name": "Scope", "weight": 0}, true, 201), "id")
+	move := func(group any) {
+		call("PUT", "/api/admin/agents/"+id+"/taxonomy", Object{"group_id": group, "tag_ids": []string{}}, true, 200)
+	}
+	scoped := object(call("POST", targetsPath, Object{"name": "Group edge", "host": "example.com", "port": 443, "group_ids": []string{groupID, groupID}}, true, 201)["target"])
+	if len(stringsOf(scoped["group_ids"])) != 1 {
+		t.Fatal(scoped)
+	}
+	scopedPath := targetsPath + "/" + str(scoped, "id")
+	visible := func(want int) {
+		t.Helper()
+		got := object(call("GET", "/api/public/agents/"+id, nil, false, 200)["agent"])["latency_summaries"]
+		if len(array(got)) != want {
+			t.Fatalf("scope: got %v, want %d", got, want)
+		}
+	}
+	visible(0)
+	move(groupID)
+	visible(1)
+	call("PUT", scopedPath, Object{"agent_ids": []string{id}, "excluded_agent_ids": []string{id}}, true, 200)
+	visible(0)
+	call("PUT", scopedPath, Object{"agent_ids": []string{}, "excluded_agent_ids": []string{}}, true, 200)
+	visible(1)
+	scopedJobs := array(call("GET", "/api/public/agent/jobs/"+str(agent, "token"), nil, false, 200)["jobs"])
+	if len(scopedJobs) != 1 {
+		t.Fatal(scopedJobs)
+	}
+	scopedJob := object(scopedJobs[0])
+	move(nil)
+	visible(0)
+	call("POST", "/api/public/agent/results/"+str(agent, "token"), Object{"run_id": scopedJob["run_id"], "lease_token": scopedJob["lease_token"], "observed_at": now, "status": 1, "latency_ms": 12, "status_code": 0, "message": "", "addons": Object{}}, false, 409)
+	move(groupID)
+	call("DELETE", "/api/admin/agent-groups/"+groupID, nil, true, 200)
+	visible(0)
+	updatedScope := object(call("PUT", scopedPath, Object{"enabled": false}, true, 200)["target"])
+	if !contains(stringsOf(updatedScope["group_ids"]), groupID) || boolean(updatedScope["enabled"]) {
+		t.Fatal("retired group should remain bound", updatedScope)
+	}
+	call("PUT", scopedPath, Object{"enabled": true, "group_ids": []string{groupID}}, true, 200)
+	visible(0)
+	call("PUT", scopedPath, Object{"group_ids": []string{groupID, "missing"}}, true, 404)
+	call("DELETE", scopedPath, nil, true, 200)
 	target := object(call("POST", "/api/admin/agent-latency-targets", targetInput, true, 201)["target"])
 	private := object(call("POST", "/api/admin/agent-latency-targets", Object{"name": "Private edge", "protocol": "icmp", "host": "2001:db8::1", "port": nil, "is_public": false}, true, 201)["target"])
 	jobs := array(call("GET", "/api/public/agent/jobs/"+str(agent, "token"), nil, false, 200)["jobs"])

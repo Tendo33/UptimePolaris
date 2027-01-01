@@ -13,6 +13,7 @@ export interface BackendCapabilities {
     types: MonitorType[];
     nativeTypes: MonitorType[];
     proxyHealth?: boolean;
+    outboundProxies?: boolean;
     minimumIntervalSec: number;
     minimumTimeoutMs: number;
     maximumTimeoutMs: number;

@@ -1,3 +1,4 @@
+import { basePath, fetchAsset as builtin } from '../http/base-path';
 import type { Env } from '../../types';
 import { pageTheme } from './registry';
 import { resolvePage } from '../presentation/store';
@@ -38,10 +39,10 @@ function scriptJson(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
-function withBase(html: string, base: string, capabilities: string[], locale: string, headCode: string, options: Record<string, unknown>): string {
-  const tag = '<base href="' + base + '">';
-  const sdk = '<script defer src="/polaris-theme-sdk.js" data-capabilities="' + capabilities.join(' ') + '"></script>';
-  const maintenance = '<script defer src="/polaris-maintenance.js" data-locale="' + locale.replace(/[^a-zA-Z-]/g, '') + '"></script>';
+function withBase(html: string, mount: string, base: string, capabilities: string[], locale: string, headCode: string, options: Record<string, unknown>): string {
+  const tag = '<base href="' + mount + base + '">';
+  const sdk = '<script defer src="' + mount + '/polaris-theme-sdk.js" data-capabilities="' + capabilities.join(' ') + '"></script>';
+  const maintenance = '<script defer src="' + mount + '/polaris-maintenance.js" data-locale="' + locale.replace(/[^a-zA-Z-]/g, '') + '"></script>';
   const themeOptions = '<script defer>window.polarisTheme = Object.freeze({...window.polarisTheme, options:' + scriptJson(options) + '});</script>';
   html = html.replace(/<base\b[^>]*>/gi, '');
   const head = html.match(/<head\b[^>]*>/i);
@@ -51,11 +52,6 @@ function withBase(html: string, base: string, capabilities: string[], locale: st
   }
   const prefix = html.match(/^(?:\s*<!doctype[^>]*>)?\s*(?:<html\b[^>]*>)?/i)?.[0] ?? '';
   return prefix + '<head>' + tag + sdk + maintenance + themeOptions + headCode + '</head>' + html.slice(prefix.length);
-}
-
-async function builtin(request: Request, env: Env): Promise<Response> {
-  if (!env.ASSETS) return new Response('built-in UI assets unavailable\n', { status: 404 });
-  return env.ASSETS.fetch(request);
 }
 
 async function servePublicShell(request: Request, env: Env, url: URL): Promise<Response> {
@@ -71,7 +67,7 @@ async function servePublicShell(request: Request, env: Env, url: URL): Promise<R
     const html = typeof stored.body === 'string' ? stored.body : await new Response(stored.body as BodyInit).text();
     const directory = manifest.entry.includes('/') ? manifest.entry.slice(0, manifest.entry.lastIndexOf('/') + 1) : '';
     const base = '/theme/' + version.prefix.split('/').map(encodeURIComponent).join('/') + '/' + directory.split('/').map(encodeURIComponent).join('/');
-    return new Response(withBase(html, base, manifest.capabilities ?? [], context.page.locale, context.page.headCode ?? '', context.page.themeOptions), {
+    return new Response(withBase(html, basePath(env), base, manifest.capabilities ?? [], context.page.locale, context.page.headCode ?? '', context.page.themeOptions), {
       status: 200,
       headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' },
     });
@@ -92,7 +88,13 @@ export async function handlePageRequest(request: Request, env: Env): Promise<Res
     if (!parsed || !env.THEMES) return new Response('not found\n', { status: 404, headers: { 'cache-control': 'no-store' } });
     const stored = await readVersionedThemeFile(env, parsed.prefix, parsed.file);
     if (!stored) return new Response('not found\n', { status: 404, headers: { 'cache-control': 'no-store' } });
-    return new Response(request.method === 'HEAD' ? null : stored.body, { status: 200, headers: { 'content-type': stored.contentType, 'cache-control': IMMUTABLE, 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' } });
+    let body = request.method === 'HEAD' ? null : stored.body;
+    const mount = basePath(env);
+    if (body && mount && /\.(?:m?js|cjs)$/i.test(parsed.file)) {
+      const root = '/theme/' + parsed.prefix.split('/').map(encodeURIComponent).join('/') + '/';
+      body = (await new Response(body).text()).replaceAll(root, mount + root);
+    }
+    return new Response(body, { status: 200, headers: { 'content-type': stored.contentType, 'cache-control': IMMUTABLE, 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' } });
   }
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return null;
   if (url.pathname === '/theme') return null;
@@ -114,9 +116,9 @@ export async function handlePageRequest(request: Request, env: Env): Promise<Res
   if (shell || htmlNavigation) {
     const state = await publicMaintenance(env);
     if (state.active) {
-      if (url.pathname !== '/') return new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } });
+      if (url.pathname !== '/') return new Response(null, { status: 302, headers: { location: basePath(env) + '/', 'cache-control': 'no-store' } });
       const context = await resolvePage(env, url);
-      return new Response(request.method === 'HEAD' ? null : maintenancePage(state, context.page.locale), {
+      return new Response(request.method === 'HEAD' ? null : maintenancePage(state, context.page.locale, basePath(env)), {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
       });
     }

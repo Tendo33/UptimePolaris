@@ -91,6 +91,17 @@ async function ok(path, method = 'GET', body, auth = true) {
 }
 try {
   const db = await mf.getD1Database('DB'); await applyD1Migrations(db);
+  await db.batch([
+    db.prepare('ALTER TABLE agent_latency_targets DROP COLUMN excluded_agent_ids'),
+    db.prepare('ALTER TABLE agent_latency_targets DROP COLUMN group_ids'),
+    db.prepare("DELETE FROM d1_migrations WHERE name='0077_latency_scope.sql'"),
+    db.prepare(`INSERT INTO agent_latency_targets(id,name,protocol,host,port,agent_ids,created_at,updated_at)
+      VALUES ('before-scope','Old target','tcp','example.com',443,'["existing-agent"]','2026-01-01','2026-01-01')`),
+  ]);
+  assert.deepEqual((await ok('/__bootstrap')).applied, ['0077_latency_scope.sql']);
+  const upgraded = await db.prepare("SELECT agent_ids,group_ids,excluded_agent_ids FROM agent_latency_targets WHERE id='before-scope'").first();
+  assert.deepEqual(upgraded, { agent_ids: '["existing-agent"]', group_ids: '[]', excluded_agent_ids: '[]' });
+  await db.prepare("DELETE FROM agent_latency_targets WHERE id='before-scope'").run();
   assert.deepEqual((await ok('/__bootstrap')).applied, []);
   const presentation = await ok('/api/admin/presentation');
   await ok('/api/admin/presentation', 'PUT', { config: { ...presentation.config, agentEnabled: true, domains: [] }, revision: presentation.revision });
@@ -163,6 +174,40 @@ try {
   await ok(`/api/admin/agents/${id}`, 'PATCH', { billing_public: true }); assert.equal((await ok(`/api/public/agents/${id}`, 'GET', undefined, false)).agent.billing_amount, 12.5);
   assert.equal((await request('/api/admin/agent-latency-targets', 'GET', undefined, false)).status, 401);
   for (const patch of fixture.invalid_targets) assert.equal((await request('/api/admin/agent-latency-targets', 'POST', { ...targetInput, ...patch })).status, 400, JSON.stringify(patch));
+  const targetsPath = '/api/admin/agent-latency-targets';
+  for (const bad of [{ group_ids: ['missing'] }, { excluded_agent_ids: ['missing'] }]) {
+    assert.equal((await request(targetsPath, 'POST', { ...targetInput, ...bad })).status, 404);
+  }
+  const group = await ok('/api/admin/agent-groups', 'POST', { name: 'Scope', weight: 0 });
+  const move = group_id => ok(`/api/admin/agents/${id}/taxonomy`, 'PUT', { group_id, tag_ids: [] });
+  const scoped = (await ok(targetsPath, 'POST', { ...targetInput, group_ids: [group.id, group.id] })).target;
+  assert.deepEqual(scoped.group_ids, [group.id]);
+  const visible = async () => (await ok(`/api/public/agents/${id}`, 'GET', undefined, false)).agent.latency_summaries.length;
+  assert.equal(await visible(), 0);
+  await move(group.id);
+  assert.equal(await visible(), 1);
+  await ok(`${targetsPath}/${scoped.id}`, 'PUT', { excluded_agent_ids: [id], agent_ids: [id] });
+  assert.equal(await visible(), 0, 'exclusions override individual and group membership');
+  await ok(`${targetsPath}/${scoped.id}`, 'PUT', { excluded_agent_ids: [], agent_ids: [] });
+  assert.equal(await visible(), 1);
+  await ok('/__latency-jobs');
+  const scopedJob = (await ok(`/api/public/agent/jobs/${agent.token}`, 'GET', undefined, false)).jobs[0];
+  assert.equal(scopedJob.monitor_id, `latency:${scoped.id}`);
+  await move(null);
+  assert.equal(await visible(), 0);
+  assert.equal((await request(`/api/public/agent/results/${agent.token}`, 'POST', {
+    run_id: scopedJob.run_id, lease_token: scopedJob.lease_token, observed_at: now, status: 1, latency_ms: 12, status_code: 0, message: '', addons: {},
+  }, false)).status, 409);
+  await move(group.id);
+  await ok(`/api/admin/agent-groups/${group.id}`, 'DELETE');
+  assert.equal(await visible(), 0);
+  const retired = (await ok(`${targetsPath}/${scoped.id}`, 'PUT', { enabled: false })).target;
+  assert.equal(retired.enabled, false);
+  assert.deepEqual(retired.group_ids, [group.id]);
+  await ok(`${targetsPath}/${scoped.id}`, 'PUT', { enabled: true, group_ids: [group.id] });
+  assert.equal(await visible(), 0, 'retiring the only group must not make a target global');
+  assert.equal((await request(`${targetsPath}/${scoped.id}`, 'PUT', { group_ids: [group.id, 'missing'] })).status, 404);
+  await ok(`${targetsPath}/${scoped.id}`, 'DELETE');
   const target = (await ok('/api/admin/agent-latency-targets', 'POST', { ...targetInput, agent_ids: [id], interval_seconds: 15 })).target;
   const privateTarget = (await ok('/api/admin/agent-latency-targets', 'POST', { name: 'Private edge', protocol: 'icmp', host: '2001:db8::1', port: null, is_public: false })).target;
   assert.equal((await request('/api/admin/agent-latency-targets', 'POST', { ...targetInput, agent_ids: ['missing'] })).status, 404);

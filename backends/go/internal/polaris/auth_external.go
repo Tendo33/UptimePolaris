@@ -192,7 +192,7 @@ func (a *App) externalUser(r *http.Request) Object {
 }
 
 func (a *App) setExternalLogout(w http.ResponseWriter, r *http.Request, suppressed bool) {
-	cookie := &http.Cookie{Name: externalLogoutCookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil || a.config.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")}
+	cookie := &http.Cookie{Name: externalLogoutCookie, Path: a.config.BasePath + "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil || a.config.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")}
 	if suppressed {
 		cookie.Value = "1"
 	} else {

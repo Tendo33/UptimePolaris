@@ -21,10 +21,12 @@
 
 ## 认证与会话
 
-管理接口支持已登录会话 Cookie 或 Bearer Token（Worker 为 `ADMIN_TOKEN`，Go 为 `POLARIS_ADMIN_TOKEN`）：
+本文路径相对于站点入口。[子路径部署](deployment.md#子路径部署)时，在每个路径前加上挂载前缀，例如 `GET /polaris/api/overview`。
+
+管理接口支持已登录会话 Cookie、独立 API 令牌或管理员主令牌（Worker 为 `ADMIN_TOKEN`，Go 为 `POLARIS_ADMIN_TOKEN`）。自动化脚本请使用独立令牌：
 
 ```http
-Authorization: Bearer <ADMIN_TOKEN>
+Authorization: Bearer <独立 API 令牌>
 Content-Type: application/json
 ```
 
@@ -32,6 +34,20 @@ Cookie 按域名隔离（跨展示域名访问 `/admin` 需分别登录）。监
 
 - `GET /api/auth/session`、`POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/setup`（不开放公开注册）。
 - **外部认证**（Go 与 Worker 均支持）：`/api/auth/session` 另返回 `authentication`（`local`、`bearer`、`trusted-header`、`cloudflare-access`、`null`）和 `externalAuth`（`{ mode }` 或 `null`）；`POST /api/auth/external` 在退出后重新验证上游凭据并恢复外部登录（禁用返回 `404`，无效凭据 `401`，跨源 `403`）；外部会话改本地密码返回 `403 external_account_managed`。`/setup` 完成前外部身份一律不生效，管理路由返回 `401`。详见[外部认证](external-auth.md)。
+
+### 脚本使用独立 API 令牌
+
+在 **设置 → 安全 → 管理 API 令牌** 中选择「创建令牌」，填写用途和本地过期时间，按需勾选写入权限。默认只读、30 天后到期。令牌仅在创建时显示一次，请立即放入密钥管理工具。脚本直接发送上面的请求头，不调用登录接口，也不携带 Cookie。网页登录仍需已配置的双重验证。
+
+| 权限 | 可用操作 |
+| --- | --- |
+| `read`（必选） | `GET /api/overview`、`GET /api/monitors`、`GET /api/admin/agents`、`GET /api/admin/agent-latency-targets`。监控和 Agent 列表仅返回基本信息和状态，不含监控目标、请求头、凭据或诊断消息。 |
+| `monitors:write` | `POST /api/monitors` 创建非 Push 监控；`PUT /api/monitors/:id` 更新 `name`、`active`、`interval_sec`、`timeout_ms`、`warn_days`；`DELETE /api/monitors/:id` 删除。 |
+| `agents:write` | `POST /api/admin/agents/:id/rename`、`/active`、`/probe`，`DELETE /api/admin/agents/:id`；`POST /api/admin/agent-latency-targets`、`PUT` 或 `DELETE /api/admin/agent-latency-targets/:id`。同时暂停关联监控还需 `monitors:write`。 |
+
+例如，为现有监控改名时，只需用监控的 UUID 发送 `PUT /api/monitors/:id`，正文为 `{"name":"香港入口"}`。独立令牌不能签发其他令牌、修改系统设置或下发 Agent 命令。令牌无效、过期或已撤销返回 `401`，权限不足返回 `403 insufficient_scope`。
+
+仅管理员会话或主令牌可使用 `/api/admin/auth/tokens`：`GET` 列出元数据，`POST` 传入 `name`（1–80 个字符）、`scopes`（如 `["read","monitors:write"]`）和 `expires_at`（未来的 Unix 秒），返回 `{item, token}`。`last_used_at` 未使用时为 `null`，使用后最多每分钟更新一次。轮换时先切换脚本并验证，再从设置中撤销旧令牌或调用 `DELETE /api/admin/auth/tokens/:id`。撤销后新请求立即失效。
 
 ## 初始化数据库契约
 
@@ -131,6 +147,8 @@ Cookie 写请求要求同源，AI 功能关闭时手动调用返回 `409 ai_disa
 
 ## Agent 管理
 
+延迟目标：`GET /api/admin/agent-latency-targets` 列出目标，`POST` 创建，`PUT /api/admin/agent-latency-targets/:id` 更新。`agent_ids` 与 `group_ids` 取并集，两者均为空时匹配全部主机，再减去 `excluded_agent_ids`。每个列表最多 500 个 ID。仅绑定分组时可传 `{"agent_ids":[],"group_ids":["group-id"]}`。删除主机或分组后，目标保留原 ID，不自动扩大范围。更换绑定时请明确传入新列表。
+
 公开端点：`/api/public/agent/manifest`、`/download/:file`、`/capabilities`。Agent 上报、任务和配置接口强制校验机器 Token。
 
 | 方法与路径 | 用途 |
@@ -201,6 +219,7 @@ Only the administrator detail endpoint returns the top-level JSON string `contai
 
 ## 通知、设置与运维
 
+- **出站代理（Go）**：管理员使用 `GET /api/admin/outbound-proxies` 查看 `default` 和 `proxies`（仅 `name`、`protocol`）。Go 单节点原生监控在 `options_json.outboundProxy` 中填写已配置的名称或 `direct`，省略该选项即跟随全局。通知渠道使用顶层 `outbound_proxy`；更新渠道时省略表示保持原值，传空字符串恢复全局设置。不要提交代理 URL 或凭据。见[配置与协议限制](configuration.md#go-出站代理)。
 - **事件公告**：`GET / POST /api/admin/incidents`、`GET / PATCH / DELETE /api/admin/incidents/:id`、`POST /api/admin/incidents/:id/updates`（追加时间线更新）。
 - **通知**：`GET / POST /api/notifications`、`PUT / DELETE /:id`、`POST /:id/test`（校验返回体 `ok` 与 `error`；不存在时 Worker 返回 200 `ok:false`，Go 返回 404）、`POST /api/notifications/resolve`、`/stats`、`/deliveries`。
 - **设置与运维**：`GET / PUT /api/admin/settings`、`DELETE /:key`、`GET /api/admin/usage`、`GET /api/admin/version`（Worker，缓存 6 小时，`?refresh=1` 1 分钟）、`POST /api/cron/tick`、`/api/cron/sync`（执行实际任务，非健康检查）。
@@ -215,10 +234,26 @@ Reference for primary HTTP endpoints, authentication, payload fields, and error 
 
 ### Authentication and setup
 
-Management endpoints accept a session cookie or Bearer token (`ADMIN_TOKEN` on Worker; `POLARIS_ADMIN_TOKEN` on Go). Sessions are per-hostname. Monitor `id` is a UUID for admin writes; `num_id` is the numeric public ID.
+Paths are relative to the site root. For a [subpath deployment](deployment.md#deploy-under-a-subpath), prepend the mount to each path, e.g. `GET /polaris/api/overview`.
+
+Management endpoints accept a session cookie, a scoped API token or the administrator token (`ADMIN_TOKEN` on Worker; `POLARIS_ADMIN_TOKEN` on Go). Sessions are per-hostname. Monitor `id` is a UUID for admin writes; `num_id` is the numeric public ID.
 
 - Auth routes: `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/setup` (no open registration). With external auth enabled (Go or Worker), `POST /api/auth/external` restores external sign-in (`404` disabled, `401` invalid, `403` cross-origin; local edits return `403 external_account_managed`). External identities stay inactive until `/setup` completes and management routes return `401` before then. See [External authentication](external-auth.md#english).
 - **Setup contract**: when `needsSetup: true`, `/api/auth/session` includes `setupDatabase` (never exposing URLs) and, on Worker, `setupRequirements`. Worker runs `POST /api/auth/setup/database` (poll `/api/auth/session` until `configurationId` matches) before `POST /api/auth/setup` (10-minute max lease). Errors: `400` (`invalid_database_type`, `invalid_database_url`), `409` (`setup_in_progress`, `setup_complete`), `503` (`deployment_incomplete`, `credential_unconfigured`, `database_connection_failed`, `database_initialization_failed`, `database_configuration_failed`).
+
+#### Scoped API tokens for automation
+
+In **Settings → Security → Admin API tokens**, select **Create token**, enter its purpose and local expiry time, and grant only the access required. The defaults are read-only and 30 days. Copy the token to a secret manager before closing the dialog. Scripts send `Authorization: Bearer <token>` without a cookie or a login request. Web sign-in still requires the configured second factor.
+
+| Scope | Allowed operations |
+| --- | --- |
+| `read` (required) | `GET /api/overview`, `GET /api/monitors`, `GET /api/admin/agents` and `GET /api/admin/agent-latency-targets`. Monitor and agent lists return basic fields and status, not monitor targets, request headers, credentials or diagnostic messages. |
+| `monitors:write` | `POST /api/monitors` for non-Push monitors; `PUT /api/monitors/:id` for `name`, `active`, `interval_sec`, `timeout_ms` and `warn_days`; `DELETE /api/monitors/:id`. |
+| `agents:write` | `POST /api/admin/agents/:id/rename`, `/active` or `/probe`; `DELETE /api/admin/agents/:id`; `POST /api/admin/agent-latency-targets`, `PUT` or `DELETE /api/admin/agent-latency-targets/:id`. Pausing related monitors also requires `monitors:write`. |
+
+For example, rename a monitor with `PUT /api/monitors/:id` using its UUID and the body `{"name":"Edge gateway"}`. Scoped tokens cannot issue other tokens, change system settings or run Agent commands. Invalid, expired or revoked tokens return `401`; missing permissions return `403 insufficient_scope`.
+
+Only an administrator session or the administrator token can manage `/api/admin/auth/tokens`. `GET` lists metadata. `POST` takes `name` (1–80 characters), `scopes` (e.g. `["read","monitors:write"]`) and `expires_at` (future Unix seconds), returning `{item, token}` once. `last_used_at` is initially `null` and updates at most once per minute. To rotate, switch the script to a new token, verify it, then revoke the old one in settings or with `DELETE /api/admin/auth/tokens/:id`. Revocation blocks new requests immediately.
 
 ### Public, presentation, and themes
 
@@ -242,6 +277,8 @@ Management endpoints accept a session cookie or Bearer token (`ADMIN_TOKEN` on W
 
 ### Queue, Agents, groups, and subscriptions
 
+Latency targets: list or create with `GET` or `POST /api/admin/agent-latency-targets`. Update with `PUT /api/admin/agent-latency-targets/:id`. The union of `agent_ids` and `group_ids` selects agents; two empty lists mean all agents. `excluded_agent_ids` takes priority. Each list accepts up to 500 IDs. For group-only targeting use `{"agent_ids":[],"group_ids":["group-id"]}`. Deleting an agent or group leaves its ID in the list so the scope does not expand. Send a replacement list to change the binding.
+
 Optional hardware telemetry in `report.params`: `gpus` accepts up to 16 entries with a unique integer `index` (0–65535), required `name`, optional `vendor`, and optional nullable metrics `util_pct` (0–100), `mem_used_bytes` / `mem_total_bytes` (safe nonnegative integers, used ≤ total), `temp_c` (−100–250 °C), and `power_w` (0–10000 W). `sensors` accepts up to 64 entries with required `name` and `temp_c` (−100–250 °C), plus optional `kind`: `cpu`, `disk`, `gpu`, or `other`. Names and vendors contain 1–128 Unicode characters, cannot be blank, and cannot contain control characters. All numbers must be finite. Invalid values reject the report; unknown properties are discarded.
 
 Omitted or `null` arrays leave stored readings unchanged; `[]` clears them. Existing Agents need no new fields. The admin detail response includes top-level `gpus_json` / `sensors_json` strings only when stored. Nonempty arrays appear in admin hardware cards; temperatures ≥85 °C receive a warning color. Both public detail endpoints omit this telemetry, including when `site.showPublicAgentHardware` is enabled.
@@ -253,6 +290,7 @@ Omitted or `null` arrays leave stored readings unchanged; `[]` clears them. Exis
 
 ### Notifications, settings, ops, and errors
 
+- **Outbound proxies (Go)**: admins can read `GET /api/admin/outbound-proxies` for `default` and `proxies` (only `name` and `protocol`). For a native single-source Go monitor, set `options_json.outboundProxy` to a profile name or `direct`. Omit the option to inherit the default. For a channel, set the top-level `outbound_proxy`; on update, omission keeps the current selection and an empty string restores inheritance. Do not send a proxy URL or credentials. See [configuration and protocol limits](configuration.md#go-outbound-proxies).
 - Incidents: `GET / POST /api/admin/incidents`, `GET / PATCH / DELETE /api/admin/incidents/:id`, `POST /api/admin/incidents/:id/updates`.
 - Notifications: `GET / POST /api/notifications`, `PUT / DELETE /:id`, `POST /:id/test` (check `ok` and `error`), `POST /api/notifications/resolve`, `/stats`, `/deliveries`.
 - Settings & ops: `GET / PUT /api/admin/settings`, `DELETE /:key`, `GET /api/admin/usage`, `GET /api/admin/version` (Worker), `POST /api/cron/tick`, `/api/cron/sync`.

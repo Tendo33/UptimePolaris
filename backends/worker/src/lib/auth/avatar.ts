@@ -1,3 +1,4 @@
+import { basePath } from '../http/base-path';
 import type { Env } from '../../types';
 import { getDB } from '../db/factory';
 import { avatarSQL } from '../db/sql/avatar';
@@ -32,12 +33,12 @@ export async function readAvatarInfo(env: Env, userId: string) {
     if (!row) return { uploaded: false, url: null };
     const parsed = JSON.parse(row.json) as { version?: string };
     return parsed.version
-      ? { uploaded: true, url: `/api/auth/avatar/image?v=${encodeURIComponent(parsed.version)}` }
+      ? { uploaded: true, url: `${basePath(env)}/api/auth/avatar/image?v=${encodeURIComponent(parsed.version)}` }
       : { uploaded: false, url: null };
   }
   const row = await db.queryOne<{ version: string }>(avatarSQL[db.type].metadata, [userId]);
   return row
-    ? { uploaded: true, url: `/api/auth/avatar/image?v=${encodeURIComponent(row.version)}` }
+    ? { uploaded: true, url: `${basePath(env)}/api/auth/avatar/image?v=${encodeURIComponent(row.version)}` }
     : { uploaded: false, url: null };
 }
 
@@ -71,10 +72,10 @@ export async function writeAvatar(env: Env, userId: string, bytes: Uint8Array) {
         : 'INSERT INTO live_state (id, json, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at',
       [`${EXTERNAL_AVATAR_KEY_PREFIX}${userId}`, JSON.stringify({ data_url: dataUrl, version }), now],
     );
-    return { uploaded: true, url: `/api/auth/avatar/image?v=${version}` };
+    return { uploaded: true, url: `${basePath(env)}/api/auth/avatar/image?v=${version}` };
   }
   await db.execute(avatarSQL[db.type].upsert, [userId, dataUrl, version, now]);
-  return { uploaded: true, url: `/api/auth/avatar/image?v=${version}` };
+  return { uploaded: true, url: `${basePath(env)}/api/auth/avatar/image?v=${version}` };
 }
 
 export async function removeAvatar(env: Env, userId: string) {

@@ -27,6 +27,10 @@ SMTP 主机只填域名。收件人和抄送使用英文逗号分隔的纯邮箱
 
 HTTP 投递目标必须为合法 HTTPS URL；勿把渠道凭据写进公开监控名或维护文案。
 
+## 出站代理（Go）
+
+[配置出站代理](configuration.md#go-出站代理)后，每个渠道可以跟随全局设置、指定代理或直连。先保存渠道，再点「测试」。测试、正式投递和重试都使用该渠道的设置，与监控项选择的代理无关。SMTP 仍会检查允许的地址及端口，并验证邮件服务器的 TLS 证书。
+
 ## 消息语言
 
 每个渠道单独保存消息语言（新建默认当前界面语言，后续切换后台语言不影响已保存渠道），支持 `en-US`、`zh-CN`、`zh-TW`、`zh-HK`、`ja-JP`、`ko-KR`、`fr-FR`、`pt-BR`、`ru-RU`。
@@ -84,6 +88,10 @@ By default only 465, 587, 2465, 2525 and 2587 are available. For custom ports se
 Maximum UTF-8 byte lengths are 256 for the username, 1024 for the password, 512 for the subject template, and 5500 for To and Cc combined.
 
 HTTP targets require valid HTTPS URLs. Keep channel credentials out of public monitor names and maintenance text.
+
+### Outbound proxy (Go)
+
+After [configuring outbound proxies](configuration.md#go-outbound-proxies), choose the global setting, a named proxy or a direct connection for each channel. Save before using **Test**. Tests, deliveries and retries use the channel’s route, independent of the monitor. SMTP still checks allowed destinations and ports and verifies the mail server’s TLS certificate.
 
 ### Message language
 

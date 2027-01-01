@@ -3,6 +3,7 @@
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { TWO_FACTOR_MAX_ATTEMPTS } from '../../../../../shared/two-factor';
+import { basePath } from '../http/base-path';
 import type { Env } from '../../types';
 import { readBoundedBody } from '../http/binary';
 import { boundedRequestBody } from '../http/body-limit';
@@ -244,7 +245,7 @@ authRoutes.post('/api/auth/external', async (c) => {
   if (!resolveExternalAuth(c.env)) return c.json({ error: 'not_found' }, 404);
   const externalUser = await verifyCloudflareAccessRequest(c.req.raw, c.env);
   if (!externalUser) return c.json({ error: 'invalid_credentials' }, 401);
-  c.header('set-cookie', externalLogoutCookie(false, isSecureRequest(c.req.url)));
+  c.header('set-cookie', externalLogoutCookie(false, isSecureRequest(c.req.url), basePath(c.env)));
   return c.json({ ok: true });
 });
 
@@ -428,7 +429,7 @@ authRoutes.post('/api/auth/setup', async (c) => {
         failure = 'database_configuration_failed';
         try { await finishDatabaseClaim(targetEnv, claim.operation, claim.lease); }
         catch { if (!await completedOperation(targetEnv, claim.operation)) throw new Error('database_configuration_failed'); }
-        c.header('set-cookie', sessionCookie(session.token, session.expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url)));
+        c.header('set-cookie', sessionCookie(session.token, session.expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url), basePath(c.env)));
         return c.json({ ok: true, user: { id: userId, username: username.trim().toLowerCase() } });
       } catch (error) {
         try {
@@ -539,7 +540,7 @@ authRoutes.post('/api/auth/login', async (c) => {
 
   c.header(
     'set-cookie',
-    sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url)),
+    sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url), basePath(c.env)),
   );
   return c.json({
     ok: true,
@@ -640,7 +641,7 @@ authRoutes.post('/api/auth/2fa/verify', async (c) => {
   );
   c.header(
     'set-cookie',
-    sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url)),
+    sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url), basePath(c.env)),
   );
   return c.json({
     ok: true,
@@ -658,9 +659,9 @@ authRoutes.post('/api/auth/logout', async (c) => {
   if (token) await deleteSession(c.env, token);
 
   const secure = isSecureRequest(c.req.url);
-  c.header('set-cookie', clearSessionCookie(secure));
+  c.header('set-cookie', clearSessionCookie(secure, basePath(c.env)));
   if (resolveExternalAuth(c.env)) {
-    c.header('set-cookie', externalLogoutCookie(true, secure), { append: true });
+    c.header('set-cookie', externalLogoutCookie(true, secure, basePath(c.env)), { append: true });
   }
   return c.json({ ok: true });
 });
@@ -767,7 +768,7 @@ const changeAccount = async (c: Context<{ Bindings: Env }>) => {
     );
     c.header(
       'set-cookie',
-      sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url)),
+      sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000), isSecureRequest(c.req.url), basePath(c.env)),
     );
   }
 

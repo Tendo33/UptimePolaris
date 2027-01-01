@@ -10,6 +10,7 @@
 - [一键按钮部署](#一键按钮部署)
 - [手动 CLI 部署](#手动-cli-部署)
 - [域名与反向代理](#域名与反向代理)
+- [子路径部署](#子路径部署)
 - [PostgreSQL 连接要求](#postgresql-连接要求)
 - [从 D1 迁移到 PostgreSQL](#从-d1-迁移到-postgresql)
 
@@ -84,6 +85,31 @@ npx wrangler login && npm run db:init
 
 更换域名后，需在已安装的各台 Agent 中更新 `endpoint` 并重启服务。
 
+## 子路径部署
+
+要让 Uptime Polaris 和其他应用共用域名，例如访问 `https://status.example.com/polaris/`，请把 `POLARIS_BASE_PATH` 设为 `/polaris/`。同一份前端即可使用，无需重新构建。留空或设为 `/` 则部署在根路径。
+
+- **Go**：启动时加 `--base-path /polaris`，或设置上述环境变量后重启。Docker 使用 `-e POLARIS_BASE_PATH=/polaris`；使用随附的 Compose 时，在 `.env` 中设置该变量并同时更新应用和更新器。
+- **Cloudflare Workers**：在 Workers Builds 的构建变量中设置 `POLARIS_BASE_PATH`，然后重新部署。手动使用 `npm run deploy` 时，在执行命令的环境中设置该变量。若直接用 Wrangler，在 `[vars]` 中设置该变量，并将 `[assets]` 的 `run_worker_first` 改为 `true`。只改运行时变量而不更新路由，刷新后台时可能加载错误的首页。与其他应用共用域名时，仅把对应的子路径路由交给此 Worker。
+
+支持 `/ops/polaris/` 等多级路径，末尾的斜杠可省略。每段可用英文字母、数字、`-`、`_` 和非首位的 `.`，不能使用独立的 `agent` 或 `push` 段。前缀对所有展示域名生效。Cookie 的路径为 `/polaris/`，同一域名下只部署互相信任的应用。
+
+**Nginx 示例**：在 `http` 中用 `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` 定义连接变量，在 HTTPS 站点的 `server` 中加入以下配置。`proxy_pass` 的端口后**不要加斜杠**，让后端收到完整的 `/polaris/...`。不需要 `proxy_redirect` 或前端页面回退。仅当 Go 后端只允许可信代理访问时才启用 `--trust-proxy`。
+
+```nginx
+location = /polaris { return 308 /polaris/$is_args$args; }
+location ^~ /polaris/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+}
+```
+
+首次访问 `/polaris/setup`，完成后打开 `/polaris/admin`。从根路径迁移时，重新登录，更新已有 Agent 的 `endpoint` 为 `https://status.example.com/polaris/api/public/agent` 并重启 Agent。同步更新 Push 上报、API 脚本、徽章、订阅和 Prometheus 抓取地址。Go 的健康检查改为 `/polaris/api/public/health`。
+
 ## PostgreSQL 连接要求
 
 ```text
@@ -114,6 +140,7 @@ This guide covers deploying Uptime Polaris on Cloudflare Workers. For server or 
 - [Deploy with the Cloudflare button](#deploy-with-the-cloudflare-button)
 - [Manual CLI deployment](#manual-cli-deployment)
 - [Custom domains and reverse proxies](#custom-domains-and-reverse-proxies)
+- [Deploy under a subpath](#deploy-under-a-subpath)
 - [PostgreSQL connection requirements](#postgresql-connection-requirements)
 - [Migrate from D1 to PostgreSQL](#migrate-from-d1-to-postgresql)
 
@@ -165,6 +192,31 @@ npx wrangler login && npm run db:init
 ### Custom domains and reverse proxies
 
 Bind your production domain in Worker settings. If fronting with a reverse proxy, preserve `Host`, allow WebSocket upgrades on `/api/public/agent/*`, and never rewrite `/api/*` to HTML. Update `endpoint` and restart existing Agents after changing domains.
+
+### Deploy under a subpath
+
+To serve Uptime Polaris at `https://status.example.com/polaris/` alongside other apps, set `POLARIS_BASE_PATH=/polaris/`. The same frontend build works at either location. Leave the variable empty or set it to `/` for the root path.
+
+- **Go**: start with `--base-path /polaris`, or set the environment variable and restart. For Docker, pass `-e POLARIS_BASE_PATH=/polaris`. With the provided Compose file, set the variable in `.env` and recreate both the app and the updater.
+- **Cloudflare Workers**: set `POLARIS_BASE_PATH` in Workers Builds build variables and redeploy. For manual `npm run deploy`, set it in the deployment environment. With direct Wrangler deployments, set the variable in `[vars]` and set `run_worker_first = true` in `[assets]`. Changing the runtime variable alone can leave the console loading the root page on refresh. On a shared hostname, route only the intended subpath to this Worker.
+
+Nested paths such as `/ops/polaris/` work with or without the trailing slash. Each segment may contain ASCII letters, digits, `-`, `_` and non-leading dots. The segments `agent` and `push` are reserved. The prefix applies to all presentation domains. Cookies use `Path=/polaris/`; share an origin only with trusted apps.
+
+**Nginx example**: define `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` in the `http` block. Add these locations to the HTTPS `server` block. **Omit the trailing slash after the port** in `proxy_pass` so the backend receives the full `/polaris/...` path. No `proxy_redirect` or SPA fallback is needed. Enable Go's `--trust-proxy` only if the backend is accessible exclusively through trusted proxies.
+
+```nginx
+location = /polaris { return 308 /polaris/$is_args$args; }
+location ^~ /polaris/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+}
+```
+
+Open `/polaris/setup` for first-time setup and `/polaris/admin` for the console. When moving an existing site, sign in again, set each Agent's `endpoint` to `https://status.example.com/polaris/api/public/agent` and restart the Agent. Update Push URLs, API scripts, badges, feeds and Prometheus targets. Use `/polaris/api/public/health` for Go health checks.
 
 ### PostgreSQL connection requirements
 

@@ -556,6 +556,11 @@ test('D1 upgrades existing SSH-independent data, then saves and runs native SSH 
     assert.deepEqual((await db.prepare('PRAGMA foreign_key_check').all()).results, []);
     const { data: capability } = await request(mf, '/api/capabilities');
     assert.ok(capability.monitoring.nativeTypes.includes('ssh'));
+    for (const path of ['/api/monitors', '/api/monitors/check']) {
+      const denied = await request(mf, path, { name: 'Go only', type: 'tcp', target: '127.0.0.1:1', options_json: { outboundProxy: 'edge' } });
+      assert.equal(denied.code, 400);
+      assert.equal(denied.data.error, 'options_json_invalid');
+    }
     await withServer('valid', async target => {
       const body = { name: 'SSH test', type: 'ssh', target, options_json: { host_key_fingerprint: pin, notificationEnabled: false } };
       for (const options_json of [{ host_key_fingerprint: 'wrong' }, { auth: 'password' }]) {

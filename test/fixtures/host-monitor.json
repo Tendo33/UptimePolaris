@@ -32,6 +32,7 @@
     {"now": "2025-01-01T00:00:00Z", "day": 15, "start": "2024-12-15T00:00:00.000Z", "end": "2025-01-15T00:00:00.000Z"}
   ],
   "invalid_targets": [
+    {"group_ids": null}, {"group_ids": ["bad/id"]}, {"excluded_agent_ids": "all"}, {"excluded_agent_ids": [1]},
     {"name": ""}, {"protocol": "http"}, {"host": "https://example.com"}, {"host": "example.com:443"},
     {"host": "a/b"}, {"host": "[::1]"}, {"port": null}, {"port": 0}, {"port": 65536},
     {"protocol": "icmp", "port": 443}, {"interval_seconds": 14}, {"interval_seconds": 3601},

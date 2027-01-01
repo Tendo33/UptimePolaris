@@ -102,7 +102,7 @@ func probeAIModel(ctx context.Context, config aiProbeConfig, client *http.Client
 	req.Header.Set("Content-Type", "application/json")
 	aiAuthHeaders(req, config)
 	if client == nil {
-		client = aiHTTPClient()
+		client = aiHTTPClient(nil)
 	}
 	safeClient := *client
 	safeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

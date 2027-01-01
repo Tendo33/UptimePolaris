@@ -26,7 +26,8 @@ async function request(path: string, method = 'GET', body?: unknown, status = 20
 }
 try {
   const epochMigration = '0055_agent_latency_endpoint.postgres.sql';
-  for (const file of readdirSync('database/schema/postgres').filter(file => file.endsWith('.postgres.sql') && file !== epochMigration).sort()) {
+  const scopeMigration = '0057_latency_scope.postgres.sql';
+  for (const file of readdirSync('database/schema/postgres').filter(file => file.endsWith('.postgres.sql') && file !== epochMigration && file !== scopeMigration).sort()) {
     await sql.unsafe(readFileSync(`database/schema/postgres/${file}`, 'utf8'));
     await sql`INSERT INTO schema_migrations(name,applied_at) VALUES(${file},1)`;
   }
@@ -36,8 +37,10 @@ try {
   await sql`INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,checked_at,target_version) VALUES ('pre-epoch-sample','pre-epoch-target','pre-epoch-agent',17,1,'2000-01-01','fixture-version')`;
   await sql.unsafe(readFileSync(`database/schema/postgres/${epochMigration}`, 'utf8'));
   await sql`INSERT INTO schema_migrations(name,applied_at) VALUES(${epochMigration},1)`;
-  const [legacy] = await sql`SELECT s.latency_ms,s.target_version,s.endpoint_epoch,t.endpoint_epoch AS target_epoch FROM agent_latency_samples s JOIN agent_latency_targets t ON t.id=s.target_id WHERE s.id='pre-epoch-sample'`;
-  assert.deepEqual({ ...legacy }, { latency_ms: 17, target_version: 'fixture-version', endpoint_epoch: '', target_epoch: '' });
+  await sql.unsafe(readFileSync(`database/schema/postgres/${scopeMigration}`, 'utf8'));
+  await sql`INSERT INTO schema_migrations(name,applied_at) VALUES(${scopeMigration},1)`;
+  const [legacy] = await sql`SELECT t.group_ids,t.excluded_agent_ids,s.latency_ms,s.target_version,s.endpoint_epoch,t.endpoint_epoch AS target_epoch FROM agent_latency_samples s JOIN agent_latency_targets t ON t.id=s.target_id WHERE s.id='pre-epoch-sample'`;
+  assert.deepEqual({ ...legacy }, { group_ids: '[]', excluded_agent_ids: '[]', latency_ms: 17, target_version: 'fixture-version', endpoint_epoch: '', target_epoch: '' });
   await sql`DELETE FROM agents WHERE id='pre-epoch-agent'`;
   await sql`DELETE FROM agent_latency_targets WHERE id='pre-epoch-target'`;
   const presentation = await request('/api/admin/presentation');
@@ -87,6 +90,20 @@ try {
   });
   const series = await request(`/api/public/agents/${id}/latency?range=7d`, 'GET', undefined, 200, false);
   assert.equal(series.targets[0].p95_ms, 20); assert.equal(series.targets[0].points.length, 1);
+  const group = await request('/api/admin/agent-groups', 'POST', { name: 'Scope', weight: 0 }, 201);
+  const targetPath = `/api/admin/agent-latency-targets/${target.id}`;
+  const visible = async () => (await request(`/api/public/agents/${id}/latency`, 'GET', undefined, 200, false)).targets.length;
+  await request(targetPath, 'PUT', { agent_ids: [], group_ids: [group.id] });
+  assert.equal(await visible(), 0);
+  await request(`/api/admin/agents/${id}/taxonomy`, 'PUT', { group_id: group.id, tag_ids: [] });
+  assert.equal(await visible(), 1);
+  await request(targetPath, 'PUT', { excluded_agent_ids: [id] });
+  assert.equal(await visible(), 0);
+  await request(`/api/admin/agent-groups/${group.id}`, 'DELETE');
+  const retired = await request(targetPath, 'PUT', { excluded_agent_ids: [] });
+  assert.deepEqual(retired.target.group_ids, [group.id]);
+  assert.equal(await visible(), 0);
+  await request(targetPath, 'PUT', { agent_ids: [id], group_ids: [], excluded_agent_ids: [] });
   const probePath = `/api/admin/agents/${id}/probe`;
   const latencyPath = `/api/public/agents/${id}/latency?range=7d`;
   await request(probePath, 'POST', { enabled: false });
@@ -115,7 +132,7 @@ try {
     assert.equal(await submitAgentProbeResult(scoped, agent, input, next), 'accepted');
   });
   // Read with the lease clock; public range requests correctly exclude future samples.
-  const changed = await withDBScope(env, async scoped => (await latencySummaries(scoped, [id], true, now - 3600, next)).get(id)![0]);
+  const changed = await withDBScope(env, async scoped => (await latencySummaries(scoped, [{ id, group_id: null }], true, now - 3600, next)).get(id)![0]);
   assert.deepEqual(changed.points.map(point => point.latency_ms), [7]);
   assert.equal(changed.p95_ms, 7);
   assert.equal(Number((await sql`SELECT COUNT(DISTINCT endpoint_epoch) AS n FROM agent_latency_samples`)[0].n), 2);

@@ -91,9 +91,11 @@ func subscriptionSourcePage(config Object) any {
 	return address.String()
 }
 
-func newSubscriptionClient() *http.Client {
+func newSubscriptionClient(route *outboundRoute) *http.Client {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, MaxIdleConns: 16, MaxIdleConnsPerHost: 2, IdleConnTimeout: 60 * time.Second, ResponseHeaderTimeout: 10 * time.Second}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, subscriptionError("source_blocked")
@@ -109,7 +111,7 @@ func newSubscriptionClient() *http.Client {
 		}
 		var last error
 		for _, ip := range addresses {
-			connection, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			connection, err := route.dialPinned(ctx, network, net.JoinHostPort(ip.String(), port), host)
 			if err == nil {
 				return connection, nil
 			}

@@ -216,7 +216,7 @@ func TestLatencyExpectedMsAndSevenDayBaseline(t *testing.T) {
 	if _, err := s.app.store.db.ExecContext(ctx, "DELETE FROM agent_latency_samples WHERE target_id=? AND checked_at>=?", targetID, hostISO(now-7*86400)); err != nil {
 		t.Fatal(err)
 	}
-	latest, err := s.app.latencySummaries(ctx, agentID, true, 0, now)
+	latest, err := s.app.latencySummaries(ctx, Object{"id": agentID}, true, 0, now)
 	if err != nil || len(latest) != 1 {
 		t.Fatalf("latest quiet-agent samples: %v, %v", latest, err)
 	}

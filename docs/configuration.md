@@ -8,9 +8,53 @@ Uptime Polaris 的配置按作用范围分为三块：**Go 启动配置**、**Wo
 
 Go 默认读取当前工作目录的 `.env`（示例见 [`backends/go/.env.example`](../backends/go/.env.example)），优先级为：**命令行参数 > 进程环境变量 > `.env` > 默认值**。
 
+- `POLARIS_BASE_PATH` 或 `--base-path`：默认 `/`。示例与代理配置见[子路径部署](deployment.md#子路径部署)。
 - 未配置 `POLARIS_SETUP_KEY` 和 `POLARIS_ADMIN_TOKEN` 且尚未初始化时，启动日志的 `setup_key` 会输出一次性初始化密钥（重启后会重新生成）。
 - 初始化显式选库后会写入数据目录下的 `database.json`（权限 `0600`），优先级高于 `POLARIS_DATABASE_URL` 和 `--database-url`。
 - 完整变量与参数列表见 [Go 后端说明](../backends/go/README.md#部署配置)。
+
+## Go 出站代理
+
+例如，要让监控和通知默认使用公司代理，仅让部分 UDP 检查走另一台 SOCKS5 代理，先将以下内容保存为仅服务账户可读的文件（如 `/etc/polaris/outbound.json`）：
+
+```json
+{
+  "default": "office",
+  "proxies": {
+    "office": "https://proxy.example.com:8443",
+    "branch": "socks5://relay.example.com:1080"
+  },
+  "no_proxy": ["localhost", "127.0.0.0/8", "::1", "internal.example.com:443"]
+}
+```
+
+设置 `POLARIS_OUTBOUND_PROXY_FILE=/etc/polaris/outbound.json`，或使用 `--outbound-proxy-file /etc/polaris/outbound.json` 启动。更改文件后重启 Go 服务。文件无法读取、默认名称不存在或地址格式有误时，服务会拒绝启动。未指定文件时保留原有网络设置。
+
+- `proxies` 至少包含一个命名代理，名称以英文字母或数字开头，最多 64 个字符，还可使用 `_`、`-`、`.`。地址必须包含协议、主机和端口。需要认证时在主机前写入 `用户名:密码@`，特殊字符按 URL 规则编码。HTTP 使用 Basic，SOCKS5 使用用户名和密码；两者本身不加密凭据。跨不可信网络请使用 HTTPS 代理并让系统信任其证书。
+- `default` 填代理名称或 `direct`（直连）。保存配置后，在**监控项 → 探测来源**下方或**通知渠道**中选择「出站代理」。跟随全局设置的项目会随默认值变化，指定名称的项目不会。代理失效或指定名称被移除时，该项会报告失败，不会改用其他代理或直连。
+- `no_proxy` 对所有代理生效。可填写域名（包含子域名）、IP、CIDR，或加端口限定，如 `internal.example.com:443`、`[::1]:8080`。每一跳只按请求中的主机名或 IP 匹配一次。IP 和 CIDR 规则仅匹配直接填写的 IP，不匹配域名解析出的地址。仅对已知可信的目标启用直连。
+
+| 场景 | 选择方式 |
+| --- | --- |
+| HTTP/1.1、HTTP/2、TCP、TLS、WebSocket、SSH、邮件等 | HTTP 和 HTTPS 代理须允许对目标端口使用 CONNECT，也可选择 SOCKS5。 |
+| UDP、QUIC、HTTP/3、NTP、STUN、SNMP | 使用支持 UDP ASSOCIATE 的 SOCKS5 代理，UDP 中继须与代理控制连接在同一主机，或选择直连。 |
+| DNS 主检查和附加项 | 走代理时须指定解析器。TCP、DoT、DoH 可使用三种代理，UDP 和 DoQ 需要支持 UDP 的 SOCKS5；使用系统解析器时选择直连。 |
+| ICMP | 选择直连、配置绕过规则或使用 Agent。 |
+
+单项设置只作用于 Go 单节点原生检查及其附加项。多节点中的 Go 节点、AI 检查、订阅拉取和 Go 查询 Agent 版本清单使用全局设置。通知按渠道选择，不继承触发告警的监控项设置。SMTP、HTTP 链路等已有的目标地址限制仍然生效；需要校验 IP 的请求会在本机解析并固定允许的 IP。代理地址本身也须能从 Go 主机访问。
+
+Worker 不支持这份代理配置。远端 Agent 的探测、上报与下载使用 Agent 自己的网络，代理凭据不会下发。`POLARIS_PROXY_HEALTH_URL` 用于验证本机客户端的转发能力，该检查仍直接连接指定的本机客户端。
+
+使用随附的 Compose 时，将文件放到受保护的 `.secrets/outbound.json`，确保容器内的非 root 用户可读。在 `compose.yaml` 旁新增 `compose.override.yaml` 并重新创建 `polaris` 服务：
+
+```yaml
+services:
+  polaris:
+    environment:
+      POLARIS_OUTBOUND_PROXY_FILE: /run/secrets/outbound.json
+    volumes:
+      - ./.secrets/outbound.json:/run/secrets/outbound.json:ro
+```
 
 ## Worker 绑定与环境变量
 
@@ -32,6 +76,7 @@ Go 默认读取当前工作目录的 `.env`（示例见 [`backends/go/.env.examp
 
 | 名称 | 默认值 | 说明 |
 | --- | --- | --- |
+| `POLARIS_BASE_PATH` | `/` | [子路径部署](deployment.md#子路径部署)时与静态资源路由一起设置 |
 | `ADMIN_TOKEN` | 无 | Secret；初始化凭据、管理 API Token 及配置加密主密钥 |
 | `DATABASE_TYPE` | 有 D1 为 `d1`，否则为 `postgres` | 默认数据库类型；初始化页面保存的选型优先 |
 | `DATABASE_URL` | 无 | Secret；PostgreSQL 连接串；初始化页面保存的连接优先 |
@@ -106,9 +151,53 @@ Configuration spans three areas: **Go startup settings**, **Worker bindings & va
 
 Go reads `.env` from the process working directory ([`.env.example`](../backends/go/.env.example)) with precedence **CLI flags > env vars > `.env` > defaults**.
 
+- `POLARIS_BASE_PATH` or `--base-path` defaults to `/`. See [Deploy under a subpath](deployment.md#deploy-under-a-subpath) for a proxy example.
 - If `POLARIS_SETUP_KEY` and `POLARIS_ADMIN_TOKEN` are unset on an uninitialized instance, a one-time `setup_key` is printed in startup logs.
 - Choosing a database in `/setup` writes `database.json` (`0600`), overriding `POLARIS_DATABASE_URL` and `--database-url`.
 - See the [Go backend guide](../backends/go/README.md#english) for the complete flag and variable table.
+
+### Go outbound proxies
+
+To route monitors and notifications through an office proxy and select a SOCKS5 relay for UDP checks, save this file where only the service account can read it, for example `/etc/polaris/outbound.json`:
+
+```json
+{
+  "default": "office",
+  "proxies": {
+    "office": "https://proxy.example.com:8443",
+    "branch": "socks5://relay.example.com:1080"
+  },
+  "no_proxy": ["localhost", "127.0.0.0/8", "::1", "internal.example.com:443"]
+}
+```
+
+Set `POLARIS_OUTBOUND_PROXY_FILE=/etc/polaris/outbound.json` or start Go with `--outbound-proxy-file /etc/polaris/outbound.json`. Restart the service after editing the file. An unreadable file, invalid address or unknown default prevents startup. Without a file, existing network settings remain in effect.
+
+- Define at least one entry in `proxies`. Names start with a letter or digit and may contain ASCII letters, digits, `_`, `-` and `.`, up to 64 characters. Specify a scheme, host and port. For authentication, insert `username:password@` before the host, percent-encoding special characters. Plain HTTP Basic and SOCKS5 username/password authentication do not encrypt credentials. On untrusted networks use an HTTPS proxy with a certificate trusted by the system.
+- Set `default` to a profile name or `direct`. In a monitor, use **Outbound proxy** below the probe source. Each notification channel also has its own selector. Only items using the global setting follow a change of default. If a named proxy disappears or fails, the request fails instead of trying another route or going direct.
+- `no_proxy` applies to every profile. List a domain (including subdomains), IP, CIDR, or a host with a port such as `internal.example.com:443` or `[::1]:8080`. Rules match the requested host once per hop, including redirects. IP and CIDR rules apply only to literal IP destinations, not to addresses resolved from a hostname. Limit them to trusted destinations.
+
+| Traffic | Route |
+| --- | --- |
+| HTTP/1.1, HTTP/2, TCP, TLS, WebSocket, SSH, mail | Use SOCKS5 or an HTTP/HTTPS proxy that allows CONNECT to the destination port. |
+| UDP, QUIC, HTTP/3, NTP, STUN, SNMP | Use SOCKS5 with UDP ASSOCIATE and a relay on the same host as the control connection, or connect directly. |
+| DNS monitors and add-ons | Specify a resolver for proxied checks. TCP, DoT and DoH work with all three proxy types. UDP and DoQ require SOCKS5 with UDP support. Select direct for the system resolver. |
+| ICMP | Select direct, add an exception, or use an Agent. |
+
+Monitor overrides apply only to single-source native Go checks and their add-ons. The Go node in a multi-source check, AI checks, subscription fetches and Go requests for Agent version manifests use the global policy. Each notification uses the channel’s route, not the monitor’s. SMTP, HTTP chains and other restricted clients keep their destination checks. When IP validation is required, Go resolves locally and connects to a verified IP. The proxy itself must be reachable from the Go host.
+
+Workers do not support this configuration. Remote Agents use their own network for probing, reporting and downloading. They never receive proxy credentials. The local forwarding check configured with `POLARIS_PROXY_HEALTH_URL` still contacts the selected local client directly.
+
+With the supplied Compose file, put the configuration in the protected `.secrets/outbound.json` file, readable by the non-root container user. Add `compose.override.yaml` next to `compose.yaml` and recreate the `polaris` service:
+
+```yaml
+services:
+  polaris:
+    environment:
+      POLARIS_OUTBOUND_PROXY_FILE: /run/secrets/outbound.json
+    volumes:
+      - ./.secrets/outbound.json:/run/secrets/outbound.json:ro
+```
 
 ### Worker bindings and environment variables
 
@@ -130,6 +219,7 @@ Direct Wrangler deploys require Wrangler `>= 4.145.0`.
 
 | Name | Default | Purpose |
 | --- | --- | --- |
+| `POLARIS_BASE_PATH` | `/` | Configure alongside the asset routes for a [subpath deployment](deployment.md#deploy-under-a-subpath) |
 | `ADMIN_TOKEN` | None | Secret; setup key, API Bearer token, and encryption root |
 | `DATABASE_TYPE` | `d1` if D1 bound, else `postgres` | Default DB type; overridden by KV selection |
 | `DATABASE_URL` | None | Secret PostgreSQL URL; overridden by KV selection |

@@ -142,7 +142,7 @@ try {
   await db.prepare('INSERT INTO agent_latency_samples(id,target_id,agent_id,latency_ms,success,checked_at) VALUES(?,?,?,?,1,?)')
     .bind('future', 'read-target', agent.id, 9999, new Date((now + 1) * 1000).toISOString()).run();
   const beforeSummary = calls.length;
-  const summaries = await runtime.latencySummaries(env, [agent.id], true, undefined, now);
+  const summaries = await runtime.latencySummaries(env, [agent], true, undefined, now);
   const summary = summaries.get(agent.id)[0];
   assert.deepEqual(summary.points.map(point => point.latency_ms), Array.from({ length: 20 }, (_, i) => 1981 + i));
   assert.equal(summary.latest_ms, null);
@@ -158,7 +158,7 @@ try {
   assert.ok(baseline);
   const baselineRead = (await db.prepare(`EXPLAIN QUERY PLAN ${baseline.sql}`).bind(...baseline.params).all()).results.map(r => r.detail).join('\n');
   assert.match(baselineRead, /SEARCH agent_latency_samples USING COVERING INDEX idx_agent_latency_samples_endpoint .*endpoint_epoch=\?.*checked_at[>?=]+.*checked_at[<?=]+/);
-  const ranged = await runtime.latencySummaries(env, [agent.id], true, now - 61 * 86400, now);
+  const ranged = await runtime.latencySummaries(env, [agent], true, now - 61 * 86400, now);
   assert.equal(ranged.get(agent.id)[0].points.length, 2000);
   assert.equal(ranged.get(agent.id)[0].avg_ms, 1000);
   await runtime.pruneLatency(env, now, 30);
@@ -182,7 +182,7 @@ try {
     INSERT INTO agent_latency_targets(id,name,protocol,host,port,created_at,updated_at)
     SELECT 'chunk-' || n,'Chunk ' || n,'tcp','example.com',22,?,? FROM targets`).bind(oldStamp, oldStamp).run();
   const beforeChunks = calls.length;
-  assert.equal((await runtime.latencySummaries(env, [agent.id], true, undefined, now)).get(agent.id).length, 32);
+  assert.equal((await runtime.latencySummaries(env, [agent], true, undefined, now)).get(agent.id).length, 32);
   const chunks = calls.slice(beforeChunks).filter(q => q.sql.includes('LIMIT 20'));
   assert.equal(chunks.length, 32);
   assert.equal(new Set(chunks.map(q => q.batch)).size, 2);

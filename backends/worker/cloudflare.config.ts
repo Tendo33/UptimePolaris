@@ -1,5 +1,9 @@
 import { bindings, defineConfig, exports as workerExports, triggers } from "cf/config";
 import { fileURLToPath } from "node:url";
+import { normalizeBasePath } from "../../shared/base-path.ts";
+
+const basePath = normalizeBasePath(process.env.POLARIS_BASE_PATH);
+if (basePath === null) throw new Error("Invalid POLARIS_BASE_PATH");
 
 /**
  * Secret-like files were detected but not read or migrated: .dev.vars. Only `secrets.required` entries are migrated.
@@ -22,7 +26,7 @@ export default defineConfig({
 		assets: {
 			htmlHandling: "auto-trailing-slash",
 			notFoundHandling: "single-page-application",
-			runWorkerFirst: [
+			runWorkerFirst: basePath ? true : [
 				"/api", "/api/*",
 				"/", "/admin", "/admin/*", "/login", "/login/*", "/setup", "/setup/*",
 				"/monitor/*", "/status/*", "/server/*", "/servers", "/servers/", "/ai", "/ai/",
@@ -44,6 +48,7 @@ export default defineConfig({
 		env: {
 			// CONFIG: bindings.kv({ id: "<KV namespace ID>" }),
 			PBKDF2_ITERATIONS: bindings.text("5000"),
+			POLARIS_BASE_PATH: bindings.text(basePath || "/"),
 			ANALYTICS_SQL: bindings.analyticsSql(),
 			/**
 			 * Analytics Engine, which must be enabled once in the dashboard

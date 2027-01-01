@@ -239,7 +239,7 @@ func httpChainOptionsError(o Object, local string) string {
 		}
 		return code
 	}
-	if !knownFields(o, append([]string{"steps", "stepTimeoutMs", "maxLatencyMs", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)) {
+	if !knownFields(o, append([]string{"steps", "stepTimeoutMs", "maxLatencyMs", "outboundProxy", "check_source", "check_sources", "check_consensus", "notificationEnabled", "notificationChannelIds"}, monitorAlertOptionFields...)) {
 		return "http_chain_options_invalid"
 	}
 	if n, present := o["stepTimeoutMs"]; present && (!validNumber(n) || number(n) != math.Trunc(number(n)) || number(n) < 100 || number(n) > 60000) {
@@ -460,7 +460,7 @@ func chainPublicURL(value string) (*url.URL, error) {
 
 func newChainClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
-		DialContext:     publicAddressDialer(net.DefaultResolver.LookupNetIP, (&net.Dialer{}).DialContext),
+		DialContext:     publicAddressDialer(net.DefaultResolver.LookupNetIP, dialPinnedOutbound),
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, DisableKeepAlives: true,
 	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

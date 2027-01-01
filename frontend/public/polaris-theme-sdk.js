@@ -1,5 +1,6 @@
 (() => {
   const script = document.currentScript;
+  const base = script?.src ? new URL(script.src).pathname.slice(0, -'/polaris-theme-sdk.js'.length) : '';
   const capabilities = new Set((script?.dataset.capabilities ?? '').split(/\s+/));
   const nonce = script?.dataset.nonce;
   let sequence = 0;
@@ -7,10 +8,10 @@
 
   function publicFetch(path, fresh = false) {
     if (!path.startsWith('/api/public/')) return Promise.reject(new Error('Invalid public path'));
-    const pathname = window.location.pathname.replace(/\/$/, '');
+    const pathname = window.location.pathname.slice(base.length).replace(/\/$/, '');
     const view = pathname === '/ai' ? 'ai' : pathname === '/servers' || /^\/server\/[^/]+$/.test(pathname) ? 'agent' : null;
     if (view) path += (path.includes('?') ? '&' : '?') + 'view=' + view;
-    return fetch(path, { method: 'GET', credentials: 'omit', redirect: 'error', ...(fresh ? { cache: 'no-store' } : {}) }).then(async (response) => {
+    return fetch(base + path, { method: 'GET', credentials: 'omit', redirect: 'error', ...(fresh ? { cache: 'no-store' } : {}) }).then(async (response) => {
       if (!response.ok) throw new Error(`Public request failed (${response.status})`);
       return response.json();
     });

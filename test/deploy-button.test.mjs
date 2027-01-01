@@ -18,8 +18,22 @@ const tomlArray = key => JSON.parse(toml.match(new RegExp(`^${key}\\s*=\\s*(\\[[
 assert.ok(Array.isArray(config.assets.run_worker_first));
 assert.deepEqual(config.assets.run_worker_first, tomlArray('run_worker_first'));
 const cfConfig = readFileSync(join(root, 'backends/worker/cloudflare.config.ts'), 'utf8');
-const cfRoutes = cfConfig.match(/runWorkerFirst:\s*(\[[\s\S]*?\])/)[1];
-assert.deepEqual(config.assets.run_worker_first, JSON.parse(cfRoutes));
+const cfWorker = async base => {
+  const previous = process.env.POLARIS_BASE_PATH;
+  process.env.POLARIS_BASE_PATH = base;
+  try {
+    const config = await import(`../backends/worker/cloudflare.config.ts?mount=${encodeURIComponent(base)}`);
+    return config.default.worker;
+  } finally {
+    if (previous === undefined) delete process.env.POLARIS_BASE_PATH;
+    else process.env.POLARIS_BASE_PATH = previous;
+  }
+};
+assert.deepEqual((await cfWorker('/')).assets.runWorkerFirst, config.assets.run_worker_first);
+const mounted = await cfWorker('/ops/polaris/');
+assert.equal(mounted.assets.runWorkerFirst, true);
+assert.equal(mounted.env.POLARIS_BASE_PATH.value, '/ops/polaris');
+await assert.rejects(cfWorker('/bad//path'), /Invalid POLARIS_BASE_PATH/);
 assert.deepEqual(config.triggers.crons, tomlArray('crons'));
 assert.deepEqual(config.compatibility_flags, tomlArray('compatibility_flags'));
 assert.equal(config.name, 'uptime-polaris');
@@ -74,6 +88,7 @@ const write = (path, value) => { mkdirSync(dirname(path), { recursive: true }); 
 const calls = () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
 const reset = () => writeFileSync(log, '');
 const baseEnv = { ...process.env };
+delete baseEnv.POLARIS_BASE_PATH;
 for (const key of Object.keys(baseEnv)) if (key.toLowerCase() === 'npm_config_allow_scripts') delete baseEnv[key];
 // Run copied deployment scripts against logging npm and Cloudflare CLI stubs.
 // 在临时副本中运行部署脚本，npm 和 Cloudflare CLI 由调用记录桩代替。
@@ -143,6 +158,7 @@ try {
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(root, 'scripts', name), target);
   }
+  write(join(temp, 'shared/base-path.ts'), readFileSync(join(root, 'shared/base-path.ts')));
   write(join(temp, 'wrangler.jsonc'), JSON.stringify(config));
   // PREFLIGHT_EXIT and FAKE_EXIT inject preflight and CLI failures to check early exit.
   // PREFLIGHT_EXIT 与 FAKE_EXIT 分别注入前置检查、CLI 失败，验证后续步骤及时停止。
@@ -226,6 +242,22 @@ try {
     }],
   ]);
   assert.equal(existsSync(generated), false);
+
+  const mountedDashboard = { success: true, result: { bindings: [
+    ...dashboard.result.bindings, { type: 'plain_text', name: 'POLARIS_BASE_PATH', text: '/monitoring/' },
+  ] } };
+  const mountedRoutes = { [settingsPath('uptime-polaris')]: [200, mountedDashboard] };
+  for (const [env, expected] of [[{}, '/monitoring/'], [{ POLARIS_BASE_PATH: '/other' }, '/other'], [{ POLARIS_BASE_PATH: '/' }, '/']]) {
+    reset();
+    assert.equal(builds([], mountedRoutes, { ...env, FAKE_READ_CONFIG: '1' }).status, 0);
+    const applied = calls().find(call => call[0] === 'config')[1];
+    assert.deepEqual(applied.vars, { ...config.vars, UPTIME_DATASET: 'fixture_heartbeats', POLARIS_BASE_PATH: expected });
+    assert.deepEqual(applied.assets.run_worker_first, expected === '/' ? config.assets.run_worker_first : true);
+    assert.equal(existsSync(generated), false);
+  }
+  reset();
+  assert.notEqual(builds([], mountedRoutes, { POLARIS_BASE_PATH: '/bad//path' }).status, 0);
+  assert.equal(calls().some(call => call[0] === 'wrangler'), false);
 
   const queuePath = '/client/v4/accounts/fixture-account/queues?page=1&per_page=100';
   const consumersPath = '/client/v4/accounts/fixture-account/queues/fixture-queue-id/consumers';

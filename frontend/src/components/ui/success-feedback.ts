@@ -1,3 +1,4 @@
+import { routePath } from '../../lib/base-path';
 import type { ToastT, ExternalToast } from 'sonner';
 import { toast as sonnerToast } from 'sonner';
 
@@ -78,7 +79,7 @@ function listen() {
 
 export function usesSuccessIsland(): boolean {
   return typeof window !== 'undefined' &&
-    (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')) &&
+    /^\/admin(?:\/|$)/.test(routePath(window.location.pathname)) &&
     window.matchMedia('(min-width: 1024px)').matches;
 }
 

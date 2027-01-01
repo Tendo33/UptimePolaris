@@ -134,10 +134,6 @@ func deliverSMTP(ctx context.Context, c Object, title, body string) error {
 	port := smtpPort(c)
 	implicit := smtpImplicit(c)
 	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
-	dial := (&net.Dialer{}).DialContext
-	if implicit {
-		dial = (&tls.Dialer{Config: tlsConfig}).DialContext
-	}
 	if !smtpAllowed(host, port) {
 		return errors.New("smtp_host_not_allowed")
 	}
@@ -149,7 +145,16 @@ func deliverSMTP(ctx context.Context, c Object, title, body string) error {
 	}
 	var conn net.Conn
 	for _, ip := range ips {
-		conn, err = dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		conn, err = outbound(ctx).dialPinned(ctx, "tcp", net.JoinHostPort(ip.String(), port), host)
+		if err == nil && implicit {
+			secure := tls.Client(conn, tlsConfig)
+			err = secure.HandshakeContext(ctx)
+			if err != nil {
+				_ = conn.Close()
+			} else {
+				conn = secure
+			}
+		}
 		if err == nil || ctx.Err() != nil {
 			break
 		}

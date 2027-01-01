@@ -18,6 +18,7 @@ export interface NotificationChannel extends ChannelScope {
   type: NotificationType;
   password_set?: boolean;
   config: Record<string, string>;
+  outbound_proxy?: string;
   /** Group UUIDs; an empty scope receives all monitors, including ungrouped monitors. / 分组 UUID；空范围接收所有监控项，包括未分组项。 */
   group_ids: string[];
   active: number;
@@ -29,6 +30,7 @@ export interface NotificationInput extends ChannelScope {
   name: string;
   type: NotificationType;
   config: Record<string, string>;
+  outbound_proxy?: string;
   /** Replaces the complete scope; [] means all monitors, while omission preserves the stored scope. / 替换完整范围；[] 表示所有监控项，省略则保留已存范围。 */
   group_ids: string[];
   active?: number;

@@ -615,7 +615,8 @@ export function AgentEditDrawer({ agent, onClose, onUpdated }: {
           </section>
 
           {/* Outbound latency targets / 出向延迟探测目标 */}
-          <AgentLatencySection agentId={agent.id} probeEnabled={saved.probeEnabled} disabled={busy} onChanged={() => { setLatencyChanged(true); onUpdated(); }} />
+          <AgentLatencySection agentId={agent.id} groupId={savedTaxonomy.groupId} groups={taxonomy.groups}
+            probeEnabled={saved.probeEnabled} disabled={busy} onChanged={() => { setLatencyChanged(true); onUpdated(); }} />
 
           {/* Runtime configuration / 当前配置 */}
           <section className="polaris-card flex flex-col gap-3 p-4" aria-label={t('configTitle')}>

@@ -22,6 +22,7 @@ import (
 )
 
 type Config struct {
+	BasePath            string
 	Addr                string
 	DataDir             string
 	FrontendDir         string
@@ -32,6 +33,7 @@ type Config struct {
 	TrustProxy          bool
 	TrustedProxies      string
 	ProxyHealthURL      string
+	OutboundProxyFile   string
 	AICredentialKeyFile string
 	UpdaterURL          string
 	UpdaterToken        string
@@ -45,6 +47,7 @@ func DefaultConfig() Config {
 
 type App struct {
 	config             Config
+	outbound           outboundConfig
 	store              *Store
 	mux                *http.ServeMux
 	ctx                context.Context
@@ -88,6 +91,18 @@ func NewForOfflineMigration(ctx context.Context, c Config) (*App, error) {
 }
 
 func newApp(ctx context.Context, c Config, offlineMigration bool) (*App, error) {
+	base, err := normalizeBasePath(c.BasePath)
+	if err != nil {
+		return nil, err
+	}
+	c.BasePath = base
+	var outbound outboundConfig
+	if !offlineMigration && c.OutboundProxyFile != "" {
+		outbound, err = readOutboundConfig(c.OutboundProxyFile)
+		if err != nil {
+			return nil, err
+		}
+	}
 	externalAuth, err := newExternalAuthenticator(c.ExternalAuth)
 	if err != nil {
 		return nil, err
@@ -152,7 +167,10 @@ func newApp(ctx context.Context, c Config, offlineMigration bool) (*App, error) 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	a := &App{config: c, store: s, mux: http.NewServeMux(), ctx: ctx, cancel: cancel, semaphore: make(chan struct{}, c.Concurrency), icmpAvailable: icmpPermission(), startedAt: time.Now(), setupReady: make(chan struct{})}
-	a.subscriptionClient = newSubscriptionClient()
+	a.outbound = outbound
+	route := outbound.global()
+	a.subscriptionClient = newSubscriptionClient(route)
+	a.aiClient = aiHTTPClient(route)
 	a.trustedProxies = trustedProxies
 	a.externalAuth = externalAuth
 	if len(users) > 0 {
@@ -202,15 +220,14 @@ func (a *App) Start() {
 func (a *App) route(pattern string, public bool, h handler) {
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
-		if !public && !a.authorized(r) {
-			respond(w, 401, Object{"error": "unauthorized"})
-			return
+		authorized, err := a.authorizeRoute(r, pattern, public)
+		if err == nil && r.Method != "GET" && r.Method != "HEAD" && !a.sameOrigin(r) {
+			err = failure("invalid_origin", 403)
 		}
-		if r.Method != "GET" && r.Method != "HEAD" && !a.sameOrigin(r) {
-			respond(w, 403, Object{"error": "invalid_origin"})
-			return
+		if err == nil {
+			err = h(w, authorized)
 		}
-		if err := h(w, r); err != nil {
+		if err != nil {
 			var e *apiError
 			if errors.As(err, &e) {
 				respond(w, e.status, Object{"error": e.code})
@@ -223,7 +240,7 @@ func (a *App) route(pattern string, public bool, h handler) {
 }
 
 func (a *App) Handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return mountHandler(a.config.BasePath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/setup" {
 			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		}
@@ -297,11 +314,12 @@ func (a *App) Handler() http.Handler {
 			}
 			return
 		}
-		if name == "index.html" {
+		if name == "index.html" || name == "404.html" || name == "500.html" || name == "503.html" {
+			data = mountShell(data, a.config.BasePath)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
-	})
+	}))
 }
 
 // Before setup, expose only form dependencies; tokens, public data, and reports cannot bypass the gate.
@@ -322,7 +340,7 @@ func (a *App) requireSetup(w http.ResponseWriter, r *http.Request) bool {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	if read && path != "/metrics" && path != "/api" && !strings.HasPrefix(path, "/api/") {
-		http.Redirect(w, r, "/setup", http.StatusFound)
+		http.Redirect(w, r, a.config.BasePath+"/setup", http.StatusFound)
 	} else {
 		respond(w, http.StatusServiceUnavailable, Object{"error": "setup_required"})
 	}
@@ -381,6 +399,7 @@ func uuid() string {
 }
 func (a *App) routes() {
 	a.authRoutes()
+	a.apiTokenRoutes()
 	a.monitorRoutes()
 	a.publicRoutes()
 	a.settingsRoutes()
@@ -390,6 +409,7 @@ func (a *App) routes() {
 	a.themeRoutes()
 	a.themeStoreRoutes()
 	a.notificationRoutes()
+	a.route("GET /api/admin/outbound-proxies", false, a.outboundProxies)
 	a.aiRoutes()
 	a.subscriptionRoutes()
 	a.statusOperationsRoutes()
@@ -399,7 +419,7 @@ func (a *App) routes() {
 		if a.icmpAvailable {
 			native = append(native[:3], append([]string{"icmp"}, native[3:]...)...)
 		}
-		respond(w, 200, Object{"runtime": "go", "checkQueue": Object{"supported": false}, "subscriptions": subscriptionCapabilities(), "apiVersion": 1, "probeSource": "server", "monitoring": Object{"types": monitorTypes, "nativeTypes": native, "proxyHealth": a.config.ProxyHealthURL != "", "minimumIntervalSec": 5, "minimumTimeoutMs": 100, "maximumTimeoutMs": 120000, "sslMode": "tls-handshake"}, "themes": Object{"storage": "filesystem", "installationAvailable": true}})
+		respond(w, 200, Object{"runtime": "go", "checkQueue": Object{"supported": false}, "subscriptions": subscriptionCapabilities(), "apiVersion": 1, "probeSource": "server", "monitoring": Object{"types": monitorTypes, "nativeTypes": native, "proxyHealth": a.config.ProxyHealthURL != "", "outboundProxies": len(a.outbound.profiles) > 0, "minimumIntervalSec": 5, "minimumTimeoutMs": 100, "maximumTimeoutMs": 120000, "sslMode": "tls-handshake"}, "themes": Object{"storage": "filesystem", "installationAvailable": true}})
 		return nil
 	})
 	a.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { respond(w, 404, Object{"error": "not_found"}) })

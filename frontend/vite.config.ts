@@ -31,11 +31,11 @@ const backendProxy: ProxyOptions = {
 
 export default defineConfig({
   root: realpathSync(fileURLToPath(new URL('.', import.meta.url))),
-  // Served from the site root. A sub-path base would force the router, every
-  // asset URL and every favicon reference to carry a prefix for no benefit -
-  // the app owns the whole origin.
-  // 应用占用整个域名，从根路径提供资源，避免路由、资源和图标额外添加前缀。
-  base: '/',
+  // The server mounts the HTML entry; chunks and fonts resolve relative to their importer.
+  // 服务端为 HTML 入口加前缀，分包和字体相对于引用它们的文件加载。
+  experimental: {
+    renderBuiltUrl: (_file, { hostType }) => ({ relative: hostType !== 'html' }),
+  },
   plugins: [{
     name: 'polaris-error-pages',
     apply: 'build',

@@ -1,3 +1,4 @@
+import { appPath, basePath } from '../../lib/base-path';
 import { requestJson } from '@/api/client';
 import { Button } from '@heroui/react';
 import { X } from 'lucide-react';
@@ -52,8 +53,8 @@ export function ThemeSandbox({ preview, onReady, className }: { preview: ThemePr
         if (!/^themes\/[a-z0-9-]+\/[0-9A-Za-z.+-]+\/[a-f0-9]{64}\/[0-9a-f-]{36}$/.test(preview.prefix)) throw new Error(t('previewInvalid'));
         if (!preview.definition.entry || preview.definition.entry.startsWith('/') || preview.definition.entry.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\\'))) throw new Error(t('previewInvalid'));
         const encodedEntry = preview.definition.entry.split('/').map(encodeURIComponent).join('/');
-        const assetUrl = new URL(`/theme/${preview.prefix}/${encodedEntry}`, window.location.origin);
-        if (assetUrl.origin !== window.location.origin || !assetUrl.pathname.startsWith('/theme/')) throw new Error(t('previewInvalid'));
+        const assetUrl = new URL(appPath(`/theme/${preview.prefix}/${encodedEntry}`), window.location.origin);
+        if (assetUrl.origin !== window.location.origin || !assetUrl.pathname.startsWith(appPath('/theme/'))) throw new Error(t('previewInvalid'));
         const response = await fetch(assetUrl, { credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw new Error(`${t('previewLoadFailed')} (${response.status})`);
         const html = await response.text();
@@ -69,10 +70,10 @@ export function ThemeSandbox({ preview, onReady, className }: { preview: ThemePr
   const srcDoc = useMemo(() => {
     if (entry.html === null) return null;
     const entryDirectory = preview.definition.entry.includes('/') ? preview.definition.entry.slice(0, preview.definition.entry.lastIndexOf('/') + 1) : '';
-    const baseHref = `/theme/${preview.prefix}/${entryDirectory.split('/').map(encodeURIComponent).join('/')}`;
+    const baseHref = `${basePath}/theme/${preview.prefix}/${entryDirectory.split('/').map(encodeURIComponent).join('/')}`;
     const capabilities = preview.definition.capabilities.join(' ');
     const safeOptions = JSON.stringify(preview.values ?? {}).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
-    const sdk = `<script src="/polaris-theme-sdk.js" data-nonce="${nonce}" data-capabilities="${capabilities}"><\/script><script>window.polarisTheme = Object.freeze({...window.polarisTheme, options:${safeOptions}});<\/script>`;
+    const sdk = `<script src="${basePath}/polaris-theme-sdk.js" data-nonce="${nonce}" data-capabilities="${capabilities}"><\/script><script>window.polarisTheme = Object.freeze({...window.polarisTheme, options:${safeOptions}});<\/script>`;
     const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' ${window.location.origin}; style-src 'unsafe-inline' ${window.location.origin}; img-src data: ${window.location.origin}; font-src data: ${window.location.origin}; connect-src 'none'; media-src ${window.location.origin}; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri ${window.location.origin}">`;
     // 预览使用受控资源根目录和 CSP，不采用主题自带的 base。 / Use a controlled asset root and CSP for previews, not the theme’s base.
     const html = entry.html.replace(/<base\b[^>]*>/gi, '');

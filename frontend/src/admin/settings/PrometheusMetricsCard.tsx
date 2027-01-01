@@ -1,3 +1,4 @@
+import { basePath } from '../../lib/base-path';
 import { useApiErrorMessage } from '@/api/useApiErrorMessage';
 import { Modal } from '@/components/ui/MotionOverlays';
 import { toast } from '@/components/ui/toast';
@@ -35,7 +36,7 @@ export function PrometheusMetricsCard({
   const [copiedKey, setCopiedKey] = useState<'endpoint' | 'token' | 'config' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin = typeof window !== 'undefined' ? window.location.origin + basePath : '';
   const endpointUrl = `${origin}/metrics`;
 
   const tokenCheck = useMemo(() => validateMetricsToken(tokenInput), [tokenInput]);
