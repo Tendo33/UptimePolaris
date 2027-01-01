@@ -97,7 +97,16 @@ export function buildSeedStatements(at = Math.floor(Date.now() / 1000)) {
     statements.push(`INSERT INTO agents(id,name,token,active,group_id,options_json,created_at,updated_at) VALUES(${id},${q(machine.name)},${q(machine.token)},${machine.key === 'awaitingInstall' ? 0 : 1},${q(DEMO_IDS.agentGroups[machine.group])},${q(JSON.stringify({ probe_enabled: machine.key !== 'awaitingInstall' }))},${at},${at}) ON CONFLICT(id) DO UPDATE SET name=excluded.name,active=excluded.active,group_id=excluded.group_id,options_json=excluded.options_json,updated_at=excluded.updated_at;`);
     for (const tag of machine.tags) statements.push(`INSERT OR IGNORE INTO agent_tag_links(agent_id,tag_id) VALUES(${id},${q(DEMO_IDS.agentTags[tag])});`);
   }
-  statements.push(`INSERT INTO presentation_state(id,config_json,revision,updated_at) VALUES('main',${q(JSON.stringify({ agentEnabled: true, workerService: 'uptime-polaris', domains: [{ hostname: '127.0.0.1', page: 'agent' }, { hostname: 'localhost', page: 'agent' }], pages: { monitor: { theme: null, themeOptions: {} }, agent: { theme: null, themeOptions: {} } } }))},'demo-agent-page',${at}) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,revision=excluded.revision,updated_at=excluded.updated_at;`);
+  const presentation = {
+    agentEnabled: true, aiEnabled: false, aiOnMonitorPage: true, workerService: 'uptime-polaris',
+    domains: [{ hostname: '127.0.0.1', page: 'agent' }, { hostname: 'localhost', page: 'agent' }],
+    pages: {
+      monitor: { theme: null, themeOptions: {} },
+      agent: { theme: null, themeOptions: {} },
+      ai: { theme: null, themeOptions: {} },
+    },
+  };
+  statements.push(`INSERT INTO presentation_state(id,config_json,revision,updated_at) VALUES('main',${q(JSON.stringify(presentation))},'demo-agent-page',${at}) ON CONFLICT(id) DO UPDATE SET config_json=excluded.config_json,revision=excluded.revision,updated_at=excluded.updated_at;`);
   statements.push(`UPDATE agents SET is_public=CASE WHEN id IN (${agentFleet.filter(machine => machine.key !== 'awaitingInstall').map(machine => q(DEMO_IDS.agents[machine.key])).join(',')}) THEN 1 ELSE 0 END;`);
   for (const machine of agentFleet.filter(item => item.key !== 'awaitingInstall')) {
     const id = q(DEMO_IDS.agents[machine.key]);
