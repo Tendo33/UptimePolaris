@@ -7,12 +7,15 @@ const require = createRequire(import.meta.url);
 const { transformSync } = require('../../frontend/node_modules/esbuild');
 const React = { Fragment: 'Fragment', createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) };
 const components = new Proxy({}, { get: (_, key) => key });
+const pathModule = transformSync(readFileSync('frontend/src/lib/base-path.ts', 'utf8'), { loader: 'ts', format: 'cjs' }).code;
+const mountedPaths = Function('module', 'document', pathModule + '\nreturn module.exports;')({}, { documentElement: { dataset: { polarisBase: '/polaris' } } });
 const all = (tree, predicate) => Array.isArray(tree) ? tree.flatMap(child => all(child, predicate)) : !tree || typeof tree !== 'object' ? [] : [...(predicate(tree) ? [tree] : []), ...all(tree.props.children, predicate)];
 
 function load(file, modules = {}) {
   const code = transformSync(readFileSync(`frontend/src/admin/subscriptions/${file}`, 'utf8'), { loader: 'tsx', format: 'cjs', jsx: 'transform' }).code;
   const module = { exports: {} };
   const defaults = {
+    '../../lib/base-path': mountedPaths,
     react: { useRef: value => ({ current: value }), useState: value => [typeof value === 'function' ? value() : value, () => {}], useEffect() {} },
     'react-router': { Link: 'Link', useNavigate: () => () => {}, useSearchParams: () => [new URLSearchParams(), () => {}] },
     'use-intl': { useTranslations: () => Object.assign(key => key, { has: () => true }), useFormatter: () => ({ relativeTime: () => 'soon', dateTime: () => 'date', number: String }) },
@@ -50,6 +53,9 @@ test('configuration shares the detail shell and refreshes the subscription after
   });
   const tree = SubscriptionDetail({ id: 'one' });
   assert.equal(all(tree, node => node.type === 'AdminPage').length, 1);
+  const [download] = all(tree.props.actions, node => node.props.key === 'export');
+  assert.equal(download.props.href, '/polaris/api/admin/subscriptions/one/config/export');
+  assert.equal(tree.props.back.href, '/admin/subscriptions');
   assert.equal(all(tree, node => node.type === 'DetailTabs')[0].props.active, 'config');
   const editor = all(tree, node => node.type === 'SubscriptionConfigEditor')[0];
   assert.equal(editor.props.id, 'one');
